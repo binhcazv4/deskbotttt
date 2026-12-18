@@ -27,6 +27,11 @@ static TERM: AtomicBool = AtomicBool::new(false);
 
 enum Ev { Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
 
+fn running(comm: &str) -> bool {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten()
+        .any(|e| std::fs::read_to_string(e.path().join("comm")).map(|c| c.trim() == comm).unwrap_or(false))
+}
+
 fn env(k: &str) -> Option<String> { std::env::var(k).ok().filter(|v| !v.is_empty()) }
 
 fn log(s: &str) {
@@ -43,6 +48,11 @@ struct Face { child: Option<(Child, ChildStdin)>, state: String }
 
 impl Face {
     fn start(&mut self) {
+        // the shell must have let go of the hwcomposer first (j2-deskbot only asks it to quit)
+        for _ in 0..100 {
+            if !running("cheip-shell") { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("./deskbot"));
         let mut cmd = Command::new(exe);
         cmd.arg("--face").stdin(Stdio::piped());
