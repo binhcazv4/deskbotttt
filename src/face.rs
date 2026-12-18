@@ -12,7 +12,7 @@
 
 use crate::font::GLYPH;
 use libloading::Library;
-use std::ffi::{c_void, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -125,17 +125,17 @@ api! {
     eglMakeCurrent: fn(P, P, P, P) -> u32;
     eglSwapBuffers: fn(P, P) -> u32;
     glCreateShader: fn(u32) -> u32;
-    glShaderSource: fn(u32, i32, *const *const i8, *const i32);
+    glShaderSource: fn(u32, i32, *const *const c_char, *const i32);
     glCompileShader: fn(u32);
     glGetShaderiv: fn(u32, u32, *mut i32);
-    glGetShaderInfoLog: fn(u32, i32, *mut i32, *mut i8);
+    glGetShaderInfoLog: fn(u32, i32, *mut i32, *mut c_char);
     glCreateProgram: fn() -> u32;
     glAttachShader: fn(u32, u32);
     glLinkProgram: fn(u32);
     glGetProgramiv: fn(u32, u32, *mut i32);
     glUseProgram: fn(u32);
-    glGetAttribLocation: fn(u32, *const i8) -> i32;
-    glGetUniformLocation: fn(u32, *const i8) -> i32;
+    glGetAttribLocation: fn(u32, *const c_char) -> i32;
+    glGetUniformLocation: fn(u32, *const c_char) -> i32;
     glUniform1i: fn(i32, i32);
     glUniform1f: fn(i32, f32);
     glUniform2f: fn(i32, f32, f32);
@@ -246,7 +246,7 @@ impl Gpu {
             let mut ok = 0;
             (gl.glGetShaderiv)(s, 0x8B81, &mut ok);
             if ok == 0 {
-                let mut buf = [0i8; 1024];
+                let mut buf = [0 as c_char; 1024];
                 let mut len = 0;
                 (gl.glGetShaderInfoLog)(s, 1024, &mut len, buf.as_mut_ptr());
                 let msg: Vec<u8> = buf[..len.max(0) as usize].iter().map(|b| *b as u8).collect();
