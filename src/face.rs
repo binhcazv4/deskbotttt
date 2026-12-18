@@ -79,7 +79,8 @@ fn words(c: &mut Canvas, s: &str, bg: u32) {
     c.px.iter_mut().for_each(|p| *p = bg);
     c.label("D E S K B O T", if land { 24 } else { 80 }, 2, col);
     c.label(s, if land { 340 } else { 602 }, if s.len() > 22 { 1 } else { 2 }, 0xffffffff);
-    c.label("GIU DE NOI", if land { 420 } else { 771 }, 2, col);
+    c.label("CHAM: TRO CHUYEN", if land { 400 } else { 760 }, 2, col);
+    c.label("GIU: NOI MOT CAU", if land { 452 } else { 816 }, 1, col);
     c.label("CHAM GOC TREN PHAI DE THOAT", if land { 490 } else { 888 }, 1, 0xffb6a293);
     for i in -12..=12 { c.oval(w - 42 + i, 42 + i, 2, 2, col); c.oval(w - 42 + i, 42 - i, 2, 2, col); }
 }

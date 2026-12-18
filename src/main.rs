@@ -331,7 +331,16 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     let mut gen = 0u32;
     let mut packet = vec![0u8; 1500];
     let mut pcm = vec![0i16; (rate as usize) * 120 / 1000];
-    let listen = |ws: &mut Ws, state: &str| ws.send(Message::text(json!({"type": "listen", "session_id": sid, "state": state, "mode": "manual"}).to_string()));
+    // conversation: a tap starts it; the server hears when a turn ends (auto mode),
+    // after each answer it listens again; a tap while it speaks cuts it short, a tap while
+    // it listens ends the conversation. Holding is one sentence (manual mode), as before.
+    let mut talk = false;
+    let mut down_at: Option<Instant> = None;
+    let mut think_since: Option<Instant> = None;
+    // what the mic sent this turn: frames, loudest sample, and the sound itself for checking
+    let (mut frames, mut loudest, mut take): (u32, i32, Vec<u8>) = (0, 0, Vec::new());
+    let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string()));
+    let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
     face.show("READY");
     let result = loop {
         if TERM.load(Ordering::Relaxed) { break Ok(End::Exit); }
@@ -344,6 +353,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                     out = Some(audio("aplay", rate).map_err(|e| format!("aplay: {e}"))?);
                     face.show("SPEAKING");
                 }
+                think_since = None;
                 face.send(&format!("@LVL {}", (peak(&bytes) * 100 / 12000).min(100)));
                 if let Some(o) = &mut out { if let Some(i) = &mut o.stdin { let _ = i.write_all(&bytes); } }
             }
@@ -353,12 +363,17 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                 for k in ["type", "state", "text", "emotion"] { if let Some(v) = msg.get(k) { short.insert(k.into(), v.clone()); } }
                 log(&format!("server: {}", Value::Object(short)));
                 match (msg["type"].as_str(), msg["state"].as_str()) {
+                    (Some("stt"), _) => { think_since = None; face.show("DANG NGHI"); }
+                    (Some("tts"), Some("start")) => { think_since = None; }
                     (Some("tts"), Some("stop")) => {
                         if let Some(mut o) = out.take() {
                             drop(o.stdin.take());
                             let _ = o.wait();
                         }
-                        face.show("READY");
+                        if talk && mic.is_some() {
+                            listen(&mut ws, "start", "auto").map_err(|e| e.to_string())?;
+                            face.show("LISTENING");
+                        } else { face.show("READY"); }
                     }
                     (Some("goodbye"), _) => break Ok(End::Lost),
                     _ => {}
@@ -369,6 +384,13 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(e) => { log(&format!("ws: {e}")); break Ok(End::Lost); }
         }
+        // heard nothing back: say so instead of thinking forever
+        if think_since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
+            think_since = None;
+            log("no answer from the server");
+            face.show("KHONG NGHE RO");
+            if !talk { std::thread::sleep(Duration::from_millis(1200)); face.show("READY"); }
+        }
         // everything else that came meanwhile
         loop {
             let e = match rx.try_recv() { Ok(e) => e, Err(_) => break };
@@ -376,6 +398,22 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                 Ev::Exit => return finish(mic, out, Ok(End::Exit)),
                 Ev::Home => return finish(mic, out, Ok(End::Home)),
                 Ev::Rot(r) => face.send(&format!("@ROT {r}")),
+                Ev::Down if talk => {
+                    if let Some(mut o) = out.take() {
+                        // cut the answer short and listen again
+                        stop_child(&mut o);
+                        send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"})).map_err(|e| e.to_string())?;
+                        listen(&mut ws, "start", "auto").map_err(|e| e.to_string())?;
+                        face.show("LISTENING");
+                    } else {
+                        talk = false;
+                        if let Some(mut m) = mic.take() { stop_child(&mut m); }
+                        gen += 1;
+                        listen(&mut ws, "stop", "auto").map_err(|e| e.to_string())?;
+                        log(&format!("conversation over: {frames} frames, peak {loudest}"));
+                        face.show("READY");
+                    }
+                }
                 Ev::Down if mic.is_none() && out.is_none() => {
                     let mut m = audio("arecord", 16000).map_err(|e| format!("arecord: {e}"))?;
                     gen += 1;
@@ -386,21 +424,42 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                         while so.read_exact(&mut f).is_ok() { if tx.send(Ev::Mic(g, f.clone())).is_err() { break; } }
                     });
                     mic = Some(m);
-                    listen(&mut ws, "start").map_err(|e| e.to_string())?;
+                    (frames, loudest) = (0, 0);
+                    take.clear();
+                    down_at = Some(Instant::now());
+                    listen(&mut ws, "start", "manual").map_err(|e| e.to_string())?;
                     face.show("LISTENING");
                 }
-                Ev::Up if mic.is_some() => {
-                    stop_child(mic.as_mut().unwrap());
-                    mic = None;
-                    gen += 1;
-                    listen(&mut ws, "stop").map_err(|e| e.to_string())?;
-                    face.show("DANG NGHI");
+                Ev::Up if mic.is_some() && !talk => {
+                    let short = down_at.take().is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+                    if short {
+                        // a tap: carry on as a conversation, the server finds the ends of turns
+                        talk = true;
+                        listen(&mut ws, "start", "auto").map_err(|e| e.to_string())?;
+                        log("conversation");
+                        face.show("LISTENING");
+                    } else {
+                        stop_child(mic.as_mut().unwrap());
+                        mic = None;
+                        gen += 1;
+                        listen(&mut ws, "stop", "manual").map_err(|e| e.to_string())?;
+                        log(&format!("sent {frames} frames ({:.1} s), peak {loudest}", frames as f32 * 0.06));
+                        let _ = std::fs::write("/run/deskbot-last.raw", &take);
+                        think_since = Some(Instant::now());
+                        face.show("DANG NGHI");
+                    }
                 }
                 Ev::Mic(g, f) if g == gen && mic.is_some() => {
+                    // no echo cancelling: while it speaks the mic is not sent
+                    if out.is_some() { continue; }
                     let samples: Vec<i16> = f.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
                     let n = unsafe { (opus.encode)(enc, samples.as_ptr(), 960, packet.as_mut_ptr(), 1500) };
                     if n <= 0 { break; }
-                    face.send(&format!("@LVL {}", (peak(&f) * 100 / 8000).min(100)));
+                    let p = peak(&f);
+                    frames += 1;
+                    loudest = loudest.max(p);
+                    if take.len() < 16000 * 2 * 30 { take.extend_from_slice(&f); }
+                    face.send(&format!("@LVL {}", (p * 100 / 8000).min(100)));
                     ws.send(Message::binary(packet[..n as usize].to_vec())).map_err(|e| e.to_string())?;
                 }
                 _ => {}
