@@ -1,6 +1,7 @@
 #!/bin/sh
 d=$(dirname "$0")
-/usr/bin/aplay "$@" & p=$!
+# sh nối stdin của lệnh chạy nền vào /dev/null: chuyển rõ ràng stdin vào
+/usr/bin/aplay "$@" <&0 & p=$!
 trap "kill $p 2>/dev/null" TERM INT HUP
 sleep 0.15; "$d/j2mix" spk-on
 wait $p; r=$?; wait $p 2>/dev/null
