@@ -9,12 +9,12 @@ DIR=${DESKBOT_DIR:-/data/deskbot}
 LOG=/data/arch-boot/deskbot.log
 
 shell_back() {
-	rm -f /data/arch-boot/no-shell
+	rm -f /run/j2-app
 	for p in $($BB ps -o pid,args | $BB awk '/busybox sleep 2147483647/ && !/awk/ {print $1}'); do kill $p; done
 }
 shell_off() {
 	# no waiting here: DeskBot connects meanwhile, its face waits for the shell to be gone
-	touch /data/arch-boot/no-shell
+	touch /run/j2-app
 	/usr/bin/pkill -x cheip-shell
 	echo 0 > /sys/class/backlight/panel/bl_power
 }

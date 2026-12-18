@@ -7,7 +7,7 @@ test -e /usr/lib/libopus.so.0 || { echo "Thiếu libopus"; exit 1; }
 test -w /dev/fb0 || { echo "Không ghi được fb0"; exit 1; }
 grep -qx j2-touch /sys/class/input/event*/device/name || { echo "Thiếu j2-touch"; exit 1; }
 if [ "${1:-}" = --check ]; then arecord -l; aplay -l; exit; fi
-flag=/data/arch-boot/no-shell
+flag=/run/j2-app
 owned=0
 if [ -x /usr/local/sbin/j2-shell ] && [ ! -e "$flag" ]; then
   touch "$flag"
