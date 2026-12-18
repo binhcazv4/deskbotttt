@@ -238,4 +238,7 @@ def main():
         accel(False)
         face.stdin.close()
         face.wait()
-if __name__=='__main__': main()
+if __name__=='__main__':
+    # TERM (j2-deskbot --quit, Recent) chạy qua finally: tắt cảm biến, đóng face
+    signal.signal(signal.SIGTERM,lambda *a: sys.exit(0))
+    main()
