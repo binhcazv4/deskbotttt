@@ -3,6 +3,16 @@
 [Tải bản ARMv7](dist/DeskBot-J2.tar.gz?raw=true) · [Mã nguồn](dist/DeskBot-J2-source.zip?raw=true)
 Bản thử cho Arch Linux ARMv7, kernel 3.18, fb0 RGBA 540×960 và j2-touch. Chạy qua SSH khi màn hình đang bật. Đóng ứng dụng đang dùng màn hình và lưu công việc trước khi chạy. Không flash boot, không sửa inittab.
 
+## Bản Rust + GPU (nhánh j2-gpu)
+
+Một binary `deskbot` (Rust): client Xiaozhi (OTA, WebSocket TLS, Opus qua dlopen libopus) và mặt động vẽ bằng GPU (`deskbot --face`, libhybris EGL + cửa sổ hwcomposer từ libj2hwc, giống PPSSPP). Không có GPU thì vẽ tĩnh lên fb0. Không cần Python.
+
+- Mở từ icon trong shell (`/usr/local/bin/j2-deskbot`): shell tắt trong lúc chạy. Home: chạy nền (SIGSTOP), shell quay lại. Back hoặc X: thoát.
+- Tự xoay theo gia tốc kế; ngược chiều thì `DESKBOT_ROT_FLIP=1`, tắt bằng `DESKBOT_ROTATE=0`.
+- Âm thanh MTK: `bin/arecord`, `bin/aplay` mở stream rồi mới bật switch mixer (`bin/j2mix`).
+- Cài: giải nén `DeskBot-J2.tar.gz` (artifact của GitHub Actions) vào `/data`, `install -m755 /data/deskbot/j2-deskbot /usr/local/bin/`. Cần `opus`, `alsa-utils`, `ca-certificates`.
+- Log: `/data/arch-boot/deskbot.log`.
+
 ## Cài từ PC cùng Wi-Fi với J2
 
 Đặt file tar.gz trong thư mục hiện tại. Đặt biến J2_KEY thành đường dẫn khóa SSH và J2_IP thành địa chỉ của J2.

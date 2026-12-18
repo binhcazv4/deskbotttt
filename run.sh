@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-for cmd in python3 arecord aplay; do command -v "$cmd" >/dev/null || { echo "Thiếu $cmd"; exit 1; }; done
-python3 -c 'import ctypes,sys,websocket; assert sys.version_info >= (3,9); ctypes.CDLL("libopus.so.0")'
+for cmd in arecord aplay; do command -v "$cmd" >/dev/null || { echo "Thiếu $cmd"; exit 1; }; done
+test -e /usr/lib/libopus.so.0 || { echo "Thiếu libopus"; exit 1; }
 test -w /dev/fb0 || { echo "Không ghi được fb0"; exit 1; }
 grep -qx j2-touch /sys/class/input/event*/device/name || { echo "Thiếu j2-touch"; exit 1; }
 if [ "${1:-}" = --check ]; then arecord -l; aplay -l; exit; fi
@@ -30,4 +30,4 @@ if pgrep -x cheip-shell >/dev/null; then
   sleep 2
   if pgrep -x cheip-shell >/dev/null; then echo "Cheip vẫn chạy"; exit 1; fi
 fi
-LD_LIBRARY_PATH=/usr/local/hybris/lib HYBRIS_ANDROID_SDK_VERSION=25 EGL_PLATFORM=hwcomposer PATH="$PWD/bin:$PATH" MIC=${MIC:-hw:0,1} SPEAKER=${SPEAKER:-plughw:0,0} python3 -B deskbot.py
+LD_LIBRARY_PATH=/usr/local/hybris/lib HYBRIS_ANDROID_SDK_VERSION=25 EGL_PLATFORM=hwcomposer PATH="$PWD/bin:$PATH" MIC=${MIC:-hw:0,1} SPEAKER=${SPEAKER:-plughw:0,0} ./deskbot

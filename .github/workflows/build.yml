@@ -12,26 +12,27 @@ jobs:
       - name: Cross toolchain
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates git gcc-arm-linux-gnueabihf libc6-dev-armhf-cross ccache python3
+          apt-get install -y -qq --no-install-recommends ca-certificates git curl build-essential gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
       - uses: actions/checkout@v4
-      # ccache giữ giữa các lần build
-      - uses: actions/cache@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          path: .ccache
-          key: ccache-armhf-${{ github.sha }}
-          restore-keys: ccache-armhf-
-      - name: Build face
+          targets: armv7-unknown-linux-gnueabihf
+      # registry + target/ giữ giữa các lần build (cả khi build lỗi)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: j2-armv7
+          cache-on-failure: true
+      - name: Build
         env:
-          CC: ccache arm-linux-gnueabihf-gcc
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-        run: |
-          ./build.sh
-          ccache -s
-          python3 -m py_compile deskbot.py
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+          AR_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-ar
+        run: cargo build --release --target armv7-unknown-linux-gnueabihf
       - name: Package
         run: |
           mkdir -p out/deskbot
-          cp -r run.sh j2-deskbot deskbot.py face icon.png bin websocket out/deskbot/
+          cp target/armv7-unknown-linux-gnueabihf/release/deskbot run.sh j2-deskbot icon.png out/deskbot/
+          cp -r bin out/deskbot/
           tar czf DeskBot-J2.tar.gz -C out deskbot
       - uses: actions/upload-artifact@v4
         with:

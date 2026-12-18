@@ -1,0 +1,19 @@
+[package]
+name = "deskbot"
+version = "0.2.0"
+edition = "2021"
+description = "Xiaozhi voice client for the Galaxy J2 Prime (Arch Linux ARM, libhybris)"
+
+[dependencies]
+libc = "0.2"
+libloading = "0.8"
+serde_json = "1"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

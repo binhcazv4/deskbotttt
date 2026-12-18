@@ -22,7 +22,8 @@ state() { $BB awk '{print $3}' /proc/$1/stat 2>/dev/null; }
 
 pid=$(/usr/bin/pgrep -x deskbot | head -1)
 if [ "$1" = "--quit" ]; then
-	[ -n "$pid" ] && { kill -TERM $pid; kill -CONT $pid; sleep 3; kill -9 $pid 2>/dev/null; }
+	[ -n "$pid" ] && { kill -TERM $pid; kill -CONT $pid; for i in 1 2 3 4 5 6; do [ -d /proc/$pid ] || break; sleep 0.5; done; kill -9 $pid 2>/dev/null; }
+	for i in /sys/class/input/input*; do [ "$(cat $i/name 2>/dev/null)" = accelerometer_sensor ] && echo 0 > $i/enable; done
 	exit 0
 fi
 
@@ -34,7 +35,7 @@ else
 	export LD_LIBRARY_PATH=/usr/local/hybris/lib HYBRIS_ANDROID_SDK_VERSION=25 EGL_PLATFORM=hwcomposer
 	cd "$DIR"
 	umask 077
-	$BB setsid python3 -B deskbot.py >> $LOG 2>&1 < /dev/null &
+	$BB setsid ./deskbot >> $LOG 2>&1 < /dev/null &
 	pid=$!
 fi
 # until DeskBot quits or is sent to the background
