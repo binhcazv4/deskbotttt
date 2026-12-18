@@ -210,8 +210,11 @@ impl Opus {
 /// arecord / aplay from PATH (j2-deskbot puts bin/ first: those switch the MTK mixer)
 fn audio(cmd: &str, rate: u32) -> std::io::Result<Child> {
     let dev = env(if cmd == "arecord" { "MIC" } else { "SPEAKER" }).unwrap_or_else(|| "default".into());
+    // the MTK capture hardware is stereo only: asked for mono it hands out both channels
+    // interleaved as if they were one (garbled speech), so record 2 and keep the left (main mic)
+    let ch = if cmd == "arecord" { "2" } else { "1" };
     let mut c = Command::new(cmd);
-    c.args(["-q", "-D", &dev, "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", &rate.to_string()]);
+    c.args(["-q", "-D", &dev, "-t", "raw", "-f", "S16_LE", "-c", ch, "-r", &rate.to_string()]);
     if cmd == "arecord" { c.stdout(Stdio::piped()); } else { c.stdin(Stdio::piped()); }
     c.spawn()
 }
@@ -420,8 +423,14 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                     let (g, tx) = (gen, tx.clone());
                     let mut so = m.stdout.take().unwrap();
                     std::thread::spawn(move || {
-                        let mut f = vec![0u8; 1920];   // 60 ms, 16 kHz mono
-                        while so.read_exact(&mut f).is_ok() { if tx.send(Ev::Mic(g, f.clone())).is_err() { break; } }
+                        let mut st = vec![0u8; 3840];   // 60 ms, 16 kHz stereo
+                        let mut n = 0;
+                        while so.read_exact(&mut st).is_ok() {
+                            n += 1;
+                            // left channel; the first 0.3 s holds the click of the mic switching on
+                            let f: Vec<u8> = if n <= 5 { vec![0u8; 1920] } else { st.chunks_exact(4).flat_map(|c| [c[0], c[1]]).collect() };
+                            if tx.send(Ev::Mic(g, f)).is_err() { break; }
+                        }
                     });
                     mic = Some(m);
                     (frames, loudest) = (0, 0);
