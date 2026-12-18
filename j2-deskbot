@@ -1,0 +1,47 @@
+#!/usr/local/bin/busybox sh
+# DeskBot on the hwcomposer (GPU), the same way as j2-psp: the shell gives up
+# the screen while it runs.
+#   j2-deskbot          open, or continue DeskBot left in the background
+#   j2-deskbot --quit   end it (closed from the recent apps)
+# Home in DeskBot freezes it (SIGSTOP), Back ends it; either way the shell comes back.
+BB=/usr/local/bin/busybox
+DIR=${DESKBOT_DIR:-/data/deskbot}
+LOG=/data/arch-boot/deskbot.log
+
+shell_back() {
+	rm -f /data/arch-boot/no-shell
+	for p in $($BB ps -o pid,args | $BB awk '/busybox sleep 2147483647/ && !/awk/ {print $1}'); do kill $p; done
+}
+shell_off() {
+	touch /data/arch-boot/no-shell
+	/usr/bin/pkill -x cheip-shell
+	for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/pgrep -x cheip-shell >/dev/null || break; sleep 0.5; done
+	echo 0 > /sys/class/backlight/panel/bl_power
+}
+state() { $BB awk '{print $3}' /proc/$1/stat 2>/dev/null; }
+
+pid=$(/usr/bin/pgrep -x deskbot | head -1)
+if [ "$1" = "--quit" ]; then
+	[ -n "$pid" ] && { kill -TERM $pid; kill -CONT $pid; sleep 3; kill -9 $pid 2>/dev/null; }
+	exit 0
+fi
+
+shell_off
+if [ -n "$pid" ]; then
+	kill -CONT $pid
+else
+	export HOME=/root PATH="$DIR/bin:$PATH" MIC=${MIC:-hw:0,1} SPEAKER=${SPEAKER:-plughw:0,0}
+	export LD_LIBRARY_PATH=/usr/local/hybris/lib HYBRIS_ANDROID_SDK_VERSION=25 EGL_PLATFORM=hwcomposer
+	cd "$DIR"
+	umask 077
+	$BB setsid python3 -B deskbot.py >> $LOG 2>&1 < /dev/null &
+	pid=$!
+fi
+# until DeskBot quits or is sent to the background
+while :; do
+	s=$(state $pid)
+	[ -z "$s" ] && break
+	[ "$s" = T ] && break
+	sleep 0.5
+done
+shell_back

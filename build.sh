@@ -1,3 +1,4 @@
 #!/bin/sh
+# face cần glibc động (dlopen EGL/GLES của libhybris), không build static/musl được nữa
 set -eu
-"${ZIG:-zig}" cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -Os -s face.c -o face
+"${CC:-arm-linux-gnueabihf-gcc}" -march=armv7-a -mfpu=neon -mfloat-abi=hard -O2 -s face.c -o face -ldl

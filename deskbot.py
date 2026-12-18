@@ -1,10 +1,12 @@
-import ctypes as c, json, os, sys, uuid, time, queue, threading, struct
+import ctypes as c, json, os, sys, uuid, time, queue, threading, struct, signal
 import subprocess as sp
 from pathlib import Path
 from urllib.request import Request, urlopen
 import websocket
 
 env=os.getenv
+# tên tiến trình 'deskbot' để launcher/shell tìm (pgrep -x)
+c.CDLL(None).prctl(15,b'deskbot',0,0,0)
 events=queue.Queue()
 opus=c.CDLL('libopus.so.0')
 ptr=c.c_void_p
@@ -72,10 +74,62 @@ def touch():
                 if kind==3 and key==1: y=val
                 if kind==1 and key==330: pressed=bool(val)
                 if kind==0 and key==0 and pressed!=old:
-                    events.put('exit' if pressed and x>=440 and y<100 else 'down' if pressed else 'up')
+                    r=view['rot']
+                    lx,ly,w=(959-y,x,960) if r==90 else (y,539-x,960) if r==270 else (x,y,540)
+                    events.put('exit' if pressed and lx>=w-100 and ly<100 else 'down' if pressed else 'up')
                     old=pressed
     except Exception:
         events.put('exit')
+
+view={'rot':0}
+ACCEL='/sys/class/sensors/accelerometer_sensor/raw_data'
+
+def accel(on):
+    for p in Path('/sys/class/input').glob('input*'):
+        try:
+            if (p/'name').read_text().strip()=='accelerometer_sensor': (p/'enable').write_text('1' if on else '0')
+        except OSError: pass
+
+def rotate(show):
+    # tự xoay theo gia tốc kế (~512 = 1 g): 0 dọc, 90/270 ngang; nằm phẳng thì giữ nguyên
+    flip=env('DESKBOT_ROT_FLIP')=='1'
+    seen=None
+    while True:
+        time.sleep(0.4)
+        try: x,y,z=(int(v) for v in open(ACCEL).read().split(',')[:3])
+        except (OSError,ValueError): continue
+        if abs(y)>abs(x)+120 and abs(y)>250: r=0
+        elif abs(x)>abs(y)+120 and abs(x)>250: r=(90 if x>0 else 270) if not flip else (270 if x>0 else 90)
+        else: continue
+        if r==seen and r!=view['rot']:
+            view['rot']=r
+            show('@ROT %d'%r)
+        seen=r
+
+def keys():
+    # Home (gpio_keys) -> chạy nền (SIGSTOP), Back (j2-touchkeys) -> thoát
+    def watch(dev):
+        try:
+            with open('/dev/input/'+dev,'rb',buffering=0) as f:
+                while True:
+                    _,_,kind,key,val=struct.unpack('<llHHi',f.read(16))
+                    if kind==1 and val==1:
+                        if key in (102,172): events.put('home')
+                        elif key==158: events.put('exit')
+        except Exception: pass
+    for p in Path('/sys/class/input').glob('event*'):
+        try: name=(p/'device/name').read_text().strip()
+        except OSError: continue
+        if name in ('gpio_keys','j2-touchkeys','mtk-kpd'):
+            threading.Thread(target=watch,args=(p.name,),daemon=True).start()
+
+def suspend():
+    accel(False)
+    os.kill(os.getpid(),signal.SIGSTOP)
+    accel(True)
+    # tiếp tục: bỏ các chạm/phím cũ trong lúc shell dùng màn hình
+    time.sleep(0.3)
+    while not events.empty(): events.get()
 
 def audio(cmd,rate):
     return sp.Popen([cmd,'-q','-D',env('MIC' if cmd=='arecord' else 'SPEAKER','default'),
@@ -112,6 +166,7 @@ def session(ws,sid,rate,show):
             try: e=events.get(block=mic is None)
             except queue.Empty: continue
             if e=='exit': return True
+            if e=='home': return 'home'
             if e=='down' and not mic and not out:
                 mic=audio('arecord',16000)
                 listen('start')
@@ -150,26 +205,37 @@ def session(ws,sid,rate,show):
         if dec: free_dec(dec)
 
 def main():
-    face=sp.Popen(['./face'],stdin=sp.PIPE,text=True)
+    face=sp.Popen([str(Path(__file__).resolve().parent/'face')],stdin=sp.PIPE,text=True)
+    lock=threading.Lock()
     def show(s):
-        print(s,flush=True)
-        print(s,file=face.stdin,flush=True)
+        with lock:
+            if not s.startswith('@'): print(s,flush=True)
+            try: print(s,file=face.stdin,flush=True)
+            except (BrokenPipeError,ValueError): pass
     threading.Thread(target=touch,daemon=True).start()
+    keys()
+    if env('DESKBOT_ROTATE','1')=='1' and Path(ACCEL).exists():
+        accel(True)
+        threading.Thread(target=rotate,args=(show,),daemon=True).start()
     try:
         while True:
             show('DANG KET NOI')
             try:
                 link=connect(show)
                 if link:
-                    try:
-                        if session(*link,show): break
+                    try: r=session(*link,show)
                     finally: link[0].close(timeout=1)
+                    if r is True: break
+                    if r=='home': suspend(); continue
             except Exception as exc:
                 show('ERROR '+type(exc).__name__)
                 time.sleep(3)
             while not events.empty():
-                if events.get()=='exit': return
+                e=events.get()
+                if e=='exit': return
+                if e=='home': suspend()
     finally:
+        accel(False)
         face.stdin.close()
         face.wait()
 if __name__=='__main__': main()

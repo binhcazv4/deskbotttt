@@ -1,0 +1,39 @@
+name: DeskBot J2 (armv7)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Cross toolchain
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git gcc-arm-linux-gnueabihf libc6-dev-armhf-cross ccache python3
+      - uses: actions/checkout@v4
+      # ccache giữ giữa các lần build
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-armhf-${{ github.sha }}
+          restore-keys: ccache-armhf-
+      - name: Build face
+        env:
+          CC: ccache arm-linux-gnueabihf-gcc
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: |
+          ./build.sh
+          ccache -s
+          python3 -m py_compile deskbot.py
+      - name: Package
+        run: |
+          mkdir -p out/deskbot
+          cp -r run.sh j2-deskbot deskbot.py face icon.png bin websocket out/deskbot/
+          tar czf DeskBot-J2.tar.gz -C out deskbot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskBot-J2
+          path: DeskBot-J2.tar.gz

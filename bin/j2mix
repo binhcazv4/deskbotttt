@@ -1,0 +1,9 @@
+#!/bin/sh
+# MTK: switch chỉ có tác dụng khi stream đã mở
+c(){ amixer -q -c0 cset "name=$1" "$2"; }
+case "$1" in
+mic-on) c Audio_PGA1_Setting 24Db; c Audio_MicSource1_Setting ADC1; c Audio_ADC_1_Switch On; c Audio_ADC_2_Switch On; c Audio_Preamp1_Switch IN_ADC1; c Audio_Preamp2_Switch IN_ADC1;;
+mic-off) c Audio_Preamp1_Switch OPEN; c Audio_Preamp2_Switch OPEN; c Audio_ADC_1_Switch Off; c Audio_ADC_2_Switch Off;;
+spk-on) c Audio_Speaker_PGA_gain "${SPK_GAIN:-12Db}"; c Speaker_Amp_Switch On;;
+spk-off) c Speaker_Amp_Switch Off;;
+esac

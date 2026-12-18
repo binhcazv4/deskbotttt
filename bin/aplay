@@ -1,0 +1,8 @@
+#!/bin/sh
+d=$(dirname "$0")
+/usr/bin/aplay "$@" & p=$!
+trap "kill $p 2>/dev/null" TERM INT HUP
+sleep 0.15; "$d/j2mix" spk-on
+wait $p; r=$?; wait $p 2>/dev/null
+"$d/j2mix" spk-off
+exit $r
