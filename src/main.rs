@@ -21,6 +21,7 @@ use tungstenite::{Message, WebSocket};
 
 type Ws = WebSocket<MaybeTlsStream<std::net::TcpStream>>;
 
+const OUT_RATE: u32 = 16000;
 const ACCEL: &str = "/sys/class/sensors/accelerometer_sensor/raw_data";
 static ROT: AtomicU32 = AtomicU32::new(0);
 static TERM: AtomicBool = AtomicBool::new(false);
@@ -321,6 +322,10 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     let opus = Opus::load()?;
     let mut err = 0;
     let enc = unsafe { (opus.enc_create)(16000, 1, 2048, &mut err) };
+    // the answer is decoded straight to 16 kHz: playing 24 kHz on the MTK DL1 (SRAM buffer)
+    // panics the kernel (page fault in balance_dirty_pages); 16 kHz has always been safe
+    let _ = rate;
+    let rate = OUT_RATE;
     let dec = unsafe { (opus.dec_create)(rate as i32, 1, &mut err) };
     if enc.is_null() || dec.is_null() { return Err("opus".into()); }
     struct Free<'a>(&'a Opus, *mut libc::c_void, *mut libc::c_void);
