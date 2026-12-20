@@ -1,0 +1,31 @@
+#!/bin/bash
+# Forced command of the J2 DeskBot SSH key. Runs only commands listed in
+# ~/.config/j2-pc/commands ("name | description | bash"). Protocol:
+#   list            -> one "name<TAB>description" line per command
+#   run NAME [ARG]  -> runs it; ARG reaches the command only as "$1"
+export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+CONF=${J2_PC_COMMANDS:-$HOME/.config/j2-pc/commands}
+
+# helpers usable inside commands
+mpris_player() { busctl --user list --no-legend 2>/dev/null | awk '/org.mpris.MediaPlayer2\./{print $1; exit}'; }
+mpris() { local p; p=$(mpris_player); [ -n "$p" ] || { echo "no media player"; return 1; }
+  busctl --user call "$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player "$1" && echo "ok $1"; }
+
+entries() { sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' "$CONF"; }
+trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+read -r verb name arg <<<"$SSH_ORIGINAL_COMMAND"
+case "$verb" in
+  list)
+    entries | while IFS='|' read -r n d _; do printf '%s\t%s\n' "$(trim "$n")" "$(trim "$d")"; done ;;
+  run)
+    [[ "$name" =~ ^[a-z0-9_-]+$ ]] || { echo "bad name"; exit 2; }
+    arg=${arg:0:200}
+    while IFS='|' read -r n _ cmd; do
+      [ "$(trim "$n")" = "$name" ] || continue
+      timeout 20 bash -c "$(declare -f mpris_player mpris); $cmd" _ "$arg" 2>&1 | head -c 1000
+      exit "${PIPESTATUS[0]}"
+    done < <(entries)
+    echo "unknown command $name"; exit 2 ;;
+  *) echo "usage: list | run NAME [ARG]"; exit 2 ;;
+esac

@@ -1,0 +1,16 @@
+# Lệnh J2 DeskBot (Xiaozhi) được phép chạy trên máy tính.
+# Mỗi dòng:  tên | mô tả cho AI | lệnh bash
+# Lệnh nhận tham số (nếu có) qua "$1", không bao giờ ghép thẳng vào lệnh.
+# Sửa xong là có hiệu lực ở lần kết nối sau của DeskBot (mở lại app).
+status      | Xem máy tính: thời gian chạy, âm lượng, trình phát nhạc         | echo "up $(uptime -p)"; wpctl get-volume @DEFAULT_AUDIO_SINK@; mpris_player
+play-pause  | Phát hoặc tạm dừng nhạc/video                                   | mpris PlayPause
+next        | Bài tiếp theo                                                   | mpris Next
+previous    | Bài trước                                                       | mpris Previous
+volume      | Đặt âm lượng máy tính, tham số 0-100                            | v=${1//[^0-9]/}; wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ "${v:-50}%"; wpctl get-volume @DEFAULT_AUDIO_SINK@
+volume-up   | Tăng âm lượng máy tính 10%                                      | wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 10%+; wpctl get-volume @DEFAULT_AUDIO_SINK@
+volume-down | Giảm âm lượng máy tính 10%                                      | wpctl set-volume @DEFAULT_AUDIO_SINK@ 10%-; wpctl get-volume @DEFAULT_AUDIO_SINK@
+mute        | Bật/tắt tiếng máy tính                                          | wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; wpctl get-volume @DEFAULT_AUDIO_SINK@
+lock        | Khoá màn hình máy tính                                          | loginctl lock-sessions && echo locked
+notify      | Hiện thông báo trên máy tính, tham số là nội dung               | notify-send -a DeskBot J2 "$1" && echo sent
+suspend     | Cho máy tính ngủ. Chỉ khi người dùng nói rõ "máy tính"          | systemctl suspend && echo suspending
+poweroff    | Tắt máy tính. Chỉ khi người dùng nói rõ "tắt máy tính"          | systemctl poweroff && echo "powering off"

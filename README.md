@@ -5,9 +5,9 @@ Bản thử cho Arch Linux ARMv7, kernel 3.18, fb0 RGBA 540×960 và j2-touch. C
 
 ## Bản Rust + GPU (nhánh j2-gpu)
 
-Một binary `deskbot` (Rust): client Xiaozhi (OTA, WebSocket TLS, Opus qua dlopen libopus) và mặt động vẽ bằng GPU (`deskbot --face`, libhybris EGL + cửa sổ hwcomposer từ libj2hwc, giống PPSSPP). Không có GPU thì vẽ tĩnh lên fb0. Không cần Python.
+Một binary `deskbot` (Rust): client Xiaozhi (OTA, WebSocket TLS, Opus qua dlopen libopus) và mặt động vẽ bằng GPU (`deskbot --face`, libhybris EGL + cửa sổ hwcomposer từ libj2hwc, giống PPSSPP). Không có GPU thì vẫn có hoạt ảnh trên fb0. Xiaozhi không cần Python.
 
-- Mở từ icon trong shell (`/usr/local/bin/j2-deskbot`): shell tắt trong lúc chạy. Home: chạy nền (SIGSTOP), shell quay lại. Back hoặc X: thoát.
+- Mở từ icon trong shell (`/usr/local/bin/j2-deskbot`): shell tắt trong lúc chạy. Home: chạy nền (SIGSTOP), shell quay lại. Back: thoát.
 - Tự xoay theo gia tốc kế; ngược chiều thì `DESKBOT_ROT_FLIP=1`, tắt bằng `DESKBOT_ROTATE=0`.
 - Âm thanh MTK: `bin/arecord`, `bin/aplay` mở stream rồi mới bật switch mixer (`bin/j2mix`).
 - Cài: giải nén `DeskBot-J2.tar.gz` (artifact của GitHub Actions) vào `/data`, `install -m755 /data/deskbot/j2-deskbot /usr/local/bin/`. Cần `opus`, `alsa-utils`, `ca-certificates`.
@@ -23,32 +23,109 @@ ssh -i "$J2_KEY" root@$J2_IP
 cd /data
 tar xzf DeskBot-J2.tar.gz
 cd deskbot
-pacman -S --needed python opus alsa-utils ca-certificates
+pacman -S --needed opus alsa-utils ca-certificates
 ./run.sh --check
 ```
 
-Cần Python 3.9 trở lên. Đã kèm websocket-client 1.8.0. Nếu không có thiết bị capture/playback, cần cấu hình driver và mixer MTK trước. Thử ghi và phát lại trên J2 trước khi chạy.
+## Mặt và giọng nói
 
-```sh
-arecord -D default -f S16_LE -c 1 -r 16000 -d 3 /tmp/j2-test.wav
-aplay /tmp/j2-test.wav
-./run.sh
-```
+Chỉ hiển thị mắt. Khi chờ, mắt chớp và đổi biểu cảm. Lúc nghe, mắt nhướng theo mic. Khi nghĩ, mắt nhìn lên và xoáy. Khi trả lời, mắt nhún theo âm lượng và nhận cảm xúc từ Xiaozhi. Mắt cụp xuống sau khi nheo là lỗi.
 
-Có thể chọn thiết bị bằng biến MIC và SPEAKER, ví dụ `MIC=plughw:0,0 SPEAKER=plughw:0,0 ./run.sh` nếu card 0, device 0 phù hợp. Loa phải phát được mono 24 kHz hoặc tần số server trả về.
+Trên J2 chỉ phát PCM **16 kHz**. Phát 24 kHz trực tiếp từng làm kernel panic. Mic thu stereo và lấy kênh trái.
 
-## Kết nối
+### Xiaozhi mặc định
 
-Mặc định client gửi ID ngẫu nhiên lưu trong file identity và thông tin tương thích board ESP32 mô phỏng tới https://api.tenclass.net/xiaozhi/ota/ để lấy URL WebSocket v1 và token. Không nạp firmware. Nếu hiện MA, nhập mã vào mục thêm thiết bị trên xiaozhi.me. Chờ READY. Dịch vụ có thể yêu cầu xác thực phần cứng mà bản này chưa hỗ trợ. Đảm bảo ngày giờ đúng cho TLS. Giữ kín file identity.
+Mặc định client gửi ID ngẫu nhiên lưu trong file identity và thông tin tương thích board ESP32 mô phỏng tới https://api.tenclass.net/xiaozhi/ota/ để lấy URL WebSocket v1 và token. Không nạp firmware. Nếu log có MA, nhập mã vào mục thêm thiết bị trên xiaozhi.me. Xem log riêng trên J2 bằng `grep " MA " /data/arch-boot/deskbot.log`. Dịch vụ có thể yêu cầu xác thực phần cứng mà bản này chưa hỗ trợ. Đảm bảo ngày giờ đúng cho TLS. Giữ kín file identity.
 
 Với backend Xiaozhi riêng, đặt XIAOZHI_WS thành URL đầy đủ, ví dụ `XIAOZHI_WS=wss://example.org/xiaozhi/v1/ ./run.sh`. Nếu cần, cấp XIAOZHI_TOKEN qua môi trường. Chỉ dùng ws:// trong mạng thử tin cậy. Khi đặt URL riêng, client bỏ qua OTA.
 
-Giữ màn hình khi READY, nói khi thấy LISTENING, thả để gửi kết thúc câu. Âm thanh truyền trực tiếp tới backend khi giữ. Chờ SPEAKING kết thúc. Chạm X góc phải trên để thoát hoặc Ctrl+C qua SSH. Khi đang kết nối có thể phải chờ hết timeout.
+Giữ để nói và thả để gửi, hoặc chạm nhanh để trò chuyện tự động. Chạm lần nữa để kết thúc. Back thoát, Home tạm dừng.
 
-Launcher tạm tạo /data/arch-boot/no-shell nếu chưa có và dừng cheip-shell bằng TERM. Khi thoát bình thường, launcher xóa cờ do nó tạo để BusyBox có thể chạy lại shell. Nếu mất điện khi chạy và trước đó không có cờ, xóa cờ này qua SSH rồi khởi động lại khi cần.
+### Muse Gadget SDK trên J2
 
-## Kiểm thử và build lại
+Chạy trực tiếp qua Wi-Fi. Không có máy chuyển tiếp. Chỉ dùng voice-call, không chạy dịch vụ thực thi lệnh từ xa. Dùng phiên bản [SDK đã thử](https://github.com/meta/muse-gadget-sdk/tree/8dc5508a6942bbadd88c2e8cd77f230300dc5678/linux). Cài trên J2 nếu chưa có thư mục muse-sdk.
 
-Chạy `python3 test.py` trên Linux có libopus và websockets 16 để thử với WebSocket cục bộ và PCM giả. Chạy `./build.sh` với Zig 0.13.0 để biên dịch lại face. Chương trình face hỗ trợ `echo READY | ./face test > ready.rgba` để xuất khung hình. Giao diện dùng bitmap DejaVu Sans Mono Bold.
+```sh
+cd /data/deskbot
+pacman -S --needed python python-websockets python-cryptography
+export PYTHONPATH="$PWD/muse-sdk"
+python -m musegadget info
+```
 
-Chưa thử trên J2 thật. Chưa xác minh đường âm thanh MTK, hiển thị khi chuyển từ hwcomposer về fb0, tọa độ cảm ứng, khôi phục shell và kích hoạt tài khoản thật.
+Thư mục muse-sdk chứa musegadget/ từ linux/src của SDK và LICENSE. CI đóng gói cả hai. Để tự build, sao chép hai mục này từ commit trên trước khi chạy.
+
+Cần tài khoản Muse, SDK token, ứng dụng Muse, VM đang được cấp và quyền truy cập voice. Làm theo [ghép đôi một lần cho thiết bị thiếu Bluetooth LE](https://github.com/meta/muse-gadget-sdk/blob/8dc5508a6942bbadd88c2e8cd77f230300dc5678/linux/docs/raspberry-pi-2-headless.md). Dùng `python -m musegadget` thay cho `musegadget` trên J2. Giữ dữ liệu ghép đôi ở /var/lib/musegadget, quyền riêng cho root. Không đưa thông tin đăng nhập vào repo.
+
+Sau ghép đôi, đóng DeskBot bằng Back rồi chạy trên J2 với MUSE_VM_ID là ID chính xác của VM được cấp.
+
+```sh
+cd /data/deskbot
+umask 077
+printf '%s\n' "${MUSE_VM_ID:?}" >muse-vm
+echo muse >backend
+```
+
+Mở lại app, chạm để gọi, chờ mắt nhướng rồi nói. Chạm lần nữa để dừng cuộc gọi. Khi loa phát, mic gửi khoảng lặng để tránh vọng. Nếu lỗi, kiểm tra log. Chuyển lại bằng `echo xiaozhi >/data/deskbot/backend` và mở lại app.
+
+## Kiểm thử
+
+`PYTHONPATH=muse-sdk python test_muse.py` thử PCM hai chiều ngoại tuyến. Build Rust bằng `cargo build --release --target armv7-unknown-linux-gnueabihf` với toolchain như workflow. Chạy thử GPU và chuyển đổi âm thanh trên J2 chưa xác nhận được cuộc gọi Muse khi chưa ghép đôi.
+
+## Cử chỉ và màn hình
+
+- Vuốt ngang trong 20% trên cùng, đi ít nhất 1/7 chiều rộng để cười. Vuốt lại trong 1,7 giây để hiện tim. Vùng này không mở mic. Chạm bên dưới để nói.
+- Khi chờ, lắc để mắt xoáy. Úp khoảng 0,7 giây để khép mắt và giảm xuống 4 fps. Lật lại để mở mắt. Đây là hiệu ứng nghỉ, không tắt mic khi đang gọi và không suspend hệ thống.
+- Khi không sạc và pin còn tối đa 15%, mắt ngái ngủ. Cắm sạc hiện tim nếu đang chờ. Kiểm tra mỗi 15 giây.
+- EGL đọc kích thước surface và vẽ mắt trực tiếp. Khi chạy thử với DESKBOT_AUDIT=1, đọc lại từng khung trước khi đổi buffer. Không bật tùy chọn này khi dùng bình thường.
+
+## Âm lượng và trò chuyện khi tắt màn hình
+
+- Phím âm lượng chỉnh 0–10. Mặc định 8, lưu riêng ở /data/deskbot/volume. Mức 0 tắt tiếng loa, mic vẫn hoạt động. Ampli mặc định 8 dB, tín hiệu đi qua bộ lọc trầm, giới hạn đỉnh và hàng đợi PCM 16 kHz. Khi mạng khựng, luồng phát bù khoảng lặng.
+- Chạm nhanh vào giữa mặt để bắt đầu cuộc trò chuyện tự động. Bấm nguồn để tắt hoặc bật màn hình. Trong cuộc gọi, mic vẫn truyền tiếng khi nghe, màn hình tắt sẽ bỏ qua chạm. Back thoát hoặc Home tạm dừng. Mất mạng làm kết thúc phiên, không tự mở lại mic.
+- Khi tắt màn hình, dừng vẽ và tắt gia tốc kế. Khi hết phiên, tạm ngừng kết nối và cho phép j2-sleepd đưa máy vào suspend. Phím nguồn bật lại màn hình. Khi chờ với màn hình sáng, giảm xuống 10 fps ngoài lúc chớp mắt hoặc phản ứng.
+- Chỉ bật DESKBOT_DEBUG_AUDIO=1 khi cần lưu mẫu mic thủ công ở /run/deskbot-last.raw. Không bật khi dùng hằng ngày.
+
+## Chuyển động của mắt
+
+Khi mở hoặc trở lại từ Home, mắt mở dần trong 0,64 giây. Khi Back hoặc Home, mắt khép trong 0,4 giây. Phím âm lượng thay đổi chiều cao mắt theo mức 0–10, nhướng lên khi tăng, hạ xuống khi giảm, khép mỏng khi tắt tiếng. Hiệu ứng không bật lại màn hình đang tắt.
+
+## Thử nghiệm từ khóa ngoại tuyến
+
+Chưa bật nghe nền. Trên J2, thư viện Hey Muse do linux/wakeword/build.sh của SDK biên dịch với CC và CXX cho armv7 hard-float xử lý được PCM mono 16 kHz. Với 60 giây im lặng, wrapper Python dùng khoảng 0,71 giây CPU. Đây không phải phép đo mức pin hoặc độ chính xác. Mở mic liên tục sẽ ngăn j2-sleepd suspend vì tiến trình thu giữ PCM RUNNING. Chưa xác minh khả năng đánh thức từ suspend bằng VOW của MTK.
+
+Bản J2 bổ sung wake_local.py với libmuse_wakeword.so ARMv7 và lệnh j2-wake. Dùng `j2-wake on` nếu muốn tự mở phiên thoại sau từ khóa Hey Muse lúc đang cắm sạc và tắt màn hình ở trạng thái chờ. Dùng `j2-wake off` để tắt. Không phải chế độ nhận diện trong suspend. Chỉ sau khi nhận diện mới mở phiên thoại, nhưng mô hình thực nghiệm có thể khớp nhầm. Chế độ này mặc định tắt. Độ sáng giảm khi chờ 45 giây (20 giây nếu pin yếu).
+
+## Xiaozhi điều khiển J2 và máy tính (MCP)
+
+Client báo `features.mcp` trong `hello`. Server Xiaozhi tự lấy danh sách tool trên thiết bị (`src/mcp.rs`). Không có tool chạy lệnh tuỳ ý.
+
+- J2: `self.get_device_status`, `self.audio_speaker.set_volume`, `self.screen.set_brightness`, `self.screen.set_power`, `self.face.set_emotion`.
+- Máy tính: `self.pc.wake` (Wake-on-LAN), `self.pc.run` (lệnh do máy tính định nghĩa).
+
+### Cài phía máy tính
+
+```sh
+install -Dm755 pc/j2-pc-agent ~/.local/bin/j2-pc-agent
+install -Dm644 pc/commands.example ~/.config/j2-pc/commands
+```
+
+Trên J2 tạo khoá riêng `ssh-keygen -t ed25519 -N "" -f /root/.ssh/pc_agent`. Thêm khoá công khai vào `~/.ssh/authorized_keys` của máy tính, giới hạn chỉ chạy agent:
+
+```
+restrict,command="/home/USER/.local/bin/j2-pc-agent" ssh-ed25519 AAAA... j2-deskbot-agent
+```
+
+Tạo `/data/deskbot/pc` trên J2:
+
+```
+host=USER@IP_MAY_TINH
+mac=MAC_CARD_MANG
+broadcast=192.168.1.255
+key=/root/.ssh/pc_agent
+```
+
+### Thêm lệnh
+
+Sửa `~/.config/j2-pc/commands` trên máy tính. Mỗi dòng có dạng `tên | mô tả cho AI | lệnh bash`, tham số nhận qua `"$1"`. Mở lại DeskBot để Xiaozhi thấy lệnh mới. Không cần build lại. J2 lưu danh sách gần nhất ở `/data/deskbot/pc-commands`, dùng khi máy tính đang tắt.
+
+Wake-on-LAN cần bật trong BIOS và card mạng (`nmcli con modify "<kết nối>" 802-3-ethernet.wake-on-lan magic`). Tắt máy và ngủ qua SSH cần polkit cho phép, xem `pc/50-j2-deskbot.rules`.

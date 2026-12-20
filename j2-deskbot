@@ -9,10 +9,15 @@ DIR=${DESKBOT_DIR:-/data/deskbot}
 LOG=/data/arch-boot/deskbot.log
 
 shell_back() {
+	if [ -f /run/j2-deskbot-brightness ]; then cat /run/j2-deskbot-brightness >/sys/class/backlight/panel/brightness && rm -f /run/j2-deskbot-brightness; fi
+	rm -f /run/j2-deskbot-active
+	echo 0 > /sys/class/backlight/panel/bl_power
+	[ ! -e /run/cheip-screen-off ] || /usr/libexec/cheip/cheip-helper ui on
 	rm -f /run/j2-app
 	for p in $($BB ps -o pid,args | $BB awk '/busybox sleep 2147483647/ && !/awk/ {print $1}'); do kill $p; done
 }
 shell_off() {
+	touch /run/j2-deskbot-active
 	# no waiting here: DeskBot connects meanwhile, its face waits for the shell to be gone
 	touch /run/j2-app
 	/usr/bin/pkill -x cheip-shell

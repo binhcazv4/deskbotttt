@@ -1,2 +1,12 @@
 target/
 identity
+backend
+muse-vm
+muse-sdk/
+__pycache__/
+wake-on-charge
+libmuse_wakeword.so
+volume
+volume.tmp
+pc-commands
+/pc.conf

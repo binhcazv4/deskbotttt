@@ -6,7 +6,11 @@
 //! (`deskbot --face`, see face.rs).
 
 mod face;
-mod font;
+mod mcp;
+mod muse;
+mod playback;
+mod power;
+use playback::Speaker;
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -26,7 +30,8 @@ const ACCEL: &str = "/sys/class/sensors/accelerometer_sensor/raw_data";
 static ROT: AtomicU32 = AtomicU32::new(0);
 static TERM: AtomicBool = AtomicBool::new(false);
 
-enum Ev { Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
+static DARK:AtomicBool=AtomicBool::new(false);
+enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
 
 fn running(comm: &str) -> bool {
     std::fs::read_dir("/proc").into_iter().flatten().flatten()
@@ -48,6 +53,26 @@ fn log(s: &str) {
 struct Face { child: Option<(Child, ChildStdin)>, state: String }
 
 impl Face {
+    fn screen(&mut self,dark:bool){
+        if DARK.load(Ordering::Relaxed)==dark{return}
+        if std::fs::write("/sys/class/backlight/panel/bl_power",if dark{"4"}else{"0"}).is_err(){return}
+        DARK.store(dark,Ordering::Relaxed);
+        if dark{
+            self.send("@DARK");
+            accel(false);
+        }else{
+            self.send("@LIGHT");
+            if env("DESKBOT_ROTATE").as_deref()!=Some("0"){accel(true);}
+        }
+        log(if dark{"display off"}else{"display on"});
+    }
+    fn volume(&mut self,v:u32,up:bool){
+        if !DARK.load(Ordering::Relaxed){
+            self.send(&format!("@VOL {} {v}",if up{"+"}else{"-"}));
+        }
+    }
+    fn toggle(&mut self){self.screen(!DARK.load(Ordering::Relaxed));}
+
     fn start(&mut self) {
         // the shell must have let go of the hwcomposer first (j2-deskbot only asks it to quit)
         for _ in 0..100 {
@@ -74,8 +99,9 @@ impl Face {
         }
     }
     fn stop(&mut self) {
-        if let Some((mut c, stdin)) = self.child.take() {
-            drop(stdin);
+        if let Some((mut c, mut stdin)) = self.child.take() {
+            // Keep the pipe open until the child has finished its closing frames.
+            let _=writeln!(stdin,"@BYE");
             for _ in 0..20 {
                 if let Ok(Some(_)) = c.try_wait() { return; }
                 std::thread::sleep(Duration::from_millis(100));
@@ -85,6 +111,7 @@ impl Face {
         }
     }
     fn send(&mut self, s: &str) {
+        if DARK.load(Ordering::Relaxed) && (s.starts_with("@LVL") || s.starts_with("@ACT")){return}
         if let Some((_, stdin)) = &mut self.child { let _ = writeln!(stdin, "{s}"); }
     }
     fn show(&mut self, s: &str) {
@@ -121,16 +148,37 @@ fn start_input(tx: &Sender<Ev>) {
         match name.as_str() {
             "j2-touch" => { std::thread::spawn(move || {
                 let (mut x, mut y, mut pressed, mut old) = (0, 0, false, false);
+                let mut pet=None;
+                let mut stroked=false;
+                let (pw,ph)=std::fs::read_to_string("/sys/class/graphics/fb0/modes").ok().and_then(|s|{
+                    let (w,h)=s.split_once(':')?.1.split_once('x')?;
+                    Some((w.parse::<i32>().ok()?,h.split(|c:char|!c.is_ascii_digit()).next()?.parse::<i32>().ok()?))
+                }).unwrap_or((540,960));
                 events(&dev, |kind, code, val| {
                     match (kind, code) {
                         (3, 0) => x = val,
                         (3, 1) => y = val,
                         (1, 330) => pressed = val != 0,
-                        (0, 0) if pressed != old => {
-                            old = pressed;
-                            // panel place -> place in the turned picture
-                            let (lx, ly, w) = match ROT.load(Ordering::Relaxed) { 90 => (959 - y, x, 960), 270 => (y, 539 - x, 960), _ => (x, y, 540) };
-                            let _ = tx.send(if pressed && lx >= w - 100 && ly < 100 { Ev::Exit } else if pressed { Ev::Down } else { Ev::Up });
+                        (0, 0) => {
+                            let (lx,ly,w,h)=match ROT.load(Ordering::Relaxed){
+                                90=>(ph-1-y,x,ph,pw),270=>(y,pw-1-x,ph,pw),_=>(x,y,pw,ph)
+                            };
+                            if DARK.load(Ordering::Relaxed) {
+                                if !pressed && old && pet.is_none(){let _=tx.send(Ev::Up);}
+                                pet=None;
+                            } else if pressed && !old {
+                                if ly<h/5 {
+                                    pet=Some(lx);
+                                    stroked=false;
+                                } else {let _=tx.send(Ev::Down);}
+                            } else if let Some(start)=pet {
+                                if !stroked && (lx-start).abs()>=w/7{
+                                    stroked=true;
+                                    let _=tx.send(Ev::Act("pet"));
+                                }
+                                if !pressed {pet=None;}
+                            } else if !pressed && old {let _=tx.send(Ev::Up);}
+                            old=pressed;
                         }
                         _ => {}
                     }
@@ -140,7 +188,11 @@ fn start_input(tx: &Sender<Ev>) {
             "gpio_keys" | "j2-touchkeys" | "mtk-kpd" => { std::thread::spawn(move || {
                 events(&dev, |kind, code, val| {
                     if kind == 1 && val == 1 {
-                        match code { 102 | 172 => { let _ = tx.send(Ev::Home); } 158 => { let _ = tx.send(Ev::Exit); } _ => {} }
+                        match code { 114 | 115 => {
+                            let up=code==115;
+                            let level=playback::adjust(up);
+                            if !DARK.load(Ordering::Relaxed){let _=tx.send(Ev::Volume(level,up));}
+                        }, 116=>{let _=tx.send(Ev::Power);},102 | 172 => { let _ = tx.send(Ev::Home); } 158 => { let _ = tx.send(Ev::Exit); } _ => {} }
                     }
                 });
             }); }
@@ -165,12 +217,38 @@ fn start_rotate(tx: &Sender<Ev>) {
     let tx = tx.clone();
     std::thread::spawn(move || {
         let mut seen = None;
+        let mut down=false;
+        let mut stable=0;
+        let mut bump=None;
+        let mut cooldown=Instant::now();
         loop {
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(100));
+            if DARK.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(900));
+                down=false;stable=0;continue;
+            }
             let Ok(t) = std::fs::read_to_string(ACCEL) else { continue };
             let v: Vec<i32> = t.trim().split(',').filter_map(|x| x.trim().parse().ok()).collect();
             if v.len() < 3 { continue; }
-            let (x, y) = (v[0], v[1]);
+            let (x,y,z)=(v[0],v[1],v[2]);
+            let now=Instant::now();
+            let force=x as f32*x as f32+y as f32*y as f32+z as f32*z as f32;
+            if force>850.*850. && now>=cooldown{
+                if bump.is_some_and(|last|now.duration_since(last)<Duration::from_millis(650)){
+                    let _=tx.send(Ev::Act("shake"));
+                    bump=None;
+                    cooldown=now+Duration::from_secs(2);
+                }else {bump=Some(now);}
+            }
+            if (!down && z< -435 && force<650.*650.) || (down && z> -300){
+                stable+=1;
+                if stable>=if down{2}else{7}{
+                    down=!down;
+                    stable=0;
+                    let _=tx.send(Ev::Act(if down{"down"}else{"up"}));
+                }
+            }else{stable=0;}
+
             let r = if y.abs() > x.abs() + 120 && y.abs() > 250 { 0 }
                 else if x.abs() > y.abs() + 120 && x.abs() > 250 { if (x > 0) != flip { 90 } else { 270 } }
                 else { continue };
@@ -290,7 +368,7 @@ fn connect() -> Result<Link, String> {
     let (mut ws, _) = tungstenite::connect(req).map_err(|e| format!("ws: {e}"))?;
     set_timeout(&ws, Some(Duration::from_secs(12)));
     ws.send(Message::text(json!({"type": "hello", "version": 1, "transport": "websocket",
-        "audio_params": {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}}).to_string()))
+        "features": {"mcp": true}, "audio_params": {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}}).to_string()))
         .map_err(|e| e.to_string())?;
     let hello: Value = loop {
         match ws.read().map_err(|e| format!("hello: {e}"))? {
@@ -318,7 +396,7 @@ fn set_timeout(ws: &Ws, t: Option<Duration>) {
 
 enum End { Exit, Home, Lost }
 
-fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>, rx: &Receiver<Ev>) -> Result<End, String> {
+fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>, rx: &Receiver<Ev>,wake:bool) -> Result<End, String> {
     let opus = Opus::load()?;
     let mut err = 0;
     let enc = unsafe { (opus.enc_create)(16000, 1, 2048, &mut err) };
@@ -335,7 +413,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     // short reads: the socket, the screen and the mic are served in one loop
     set_timeout(&ws, Some(Duration::from_millis(30)));
     let mut mic: Option<Child> = None;
-    let mut out: Option<Child> = None;
+    let mut out: Option<Speaker> = None;
     let mut gen = 0u32;
     let mut packet = vec![0u8; 1500];
     let mut pcm = vec![0i16; (rate as usize) * 120 / 1000];
@@ -350,38 +428,48 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string()));
     let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
     face.show("READY");
+    let mut wake_at=wake.then(Instant::now);
+    if wake {let _=tx.send(Ev::Down);let _=tx.send(Ev::Up);}
     let result = loop {
+        if wake_at.is_some_and(|t|t.elapsed()>Duration::from_secs(12)) {break Ok(End::Lost)}
         if TERM.load(Ordering::Relaxed) { break Ok(End::Exit); }
+        if DARK.load(Ordering::Relaxed)&&mic.is_none()&&out.is_none()&&face.state=="READY"{break Ok(End::Lost)}
         match ws.read() {
             Ok(Message::Binary(b)) => {
+                    wake_at=None;
                 let n = unsafe { (opus.decode)(dec, b.as_ptr(), b.len() as i32, pcm.as_mut_ptr(), pcm.len() as i32, 0) };
                 if n < 0 { break Err("decode".into()); }
                 let bytes: Vec<u8> = pcm[..n as usize].iter().flat_map(|s| s.to_le_bytes()).collect();
                 if out.is_none() {
-                    out = Some(audio("aplay", rate).map_err(|e| format!("aplay: {e}"))?);
+                    out = Some(Speaker::open().map_err(|e| format!("aplay: {e}"))?);
                     face.show("SPEAKING");
                 }
                 think_since = None;
                 face.send(&format!("@LVL {}", (peak(&bytes) * 100 / 12000).min(100)));
-                if let Some(o) = &mut out { if let Some(i) = &mut o.stdin { let _ = i.write_all(&bytes); } }
+                if let Some(o)=&out {if let Err(e)=o.push(&bytes){break Err(e.to_string())}}
             }
             Ok(Message::Text(t)) => {
                 let msg: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 let mut short = serde_json::Map::new();
                 for k in ["type", "state", "text", "emotion"] { if let Some(v) = msg.get(k) { short.insert(k.into(), v.clone()); } }
                 log(&format!("server: {}", Value::Object(short)));
+                if let Some(e)=msg["emotion"].as_str() {face.send(&format!("@EMO {}",e.lines().next().unwrap_or("")));}
                 match (msg["type"].as_str(), msg["state"].as_str()) {
-                    (Some("stt"), _) => { think_since = None; face.show("DANG NGHI"); }
+                    (Some("stt"), _) => { wake_at=None;think_since = None; face.show("DANG NGHI"); }
                     (Some("tts"), Some("start")) => { think_since = None; }
                     (Some("tts"), Some("stop")) => {
-                        if let Some(mut o) = out.take() {
-                            drop(o.stdin.take());
-                            let _ = o.wait();
+                        if let Some(o) = out.take() {
+                            o.drain();
                         }
                         if talk && mic.is_some() {
                             listen(&mut ws, "start", "auto").map_err(|e| e.to_string())?;
                             face.show("LISTENING");
                         } else { face.show("READY"); }
+                    }
+                    (Some("mcp"), _) => {
+                        if let Some(p) = mcp::handle(face, &msg["payload"]) {
+                            send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p})).map_err(|e| e.to_string())?;
+                        }
                     }
                     (Some("goodbye"), _) => break Ok(End::Lost),
                     _ => {}
@@ -405,11 +493,14 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
             match e {
                 Ev::Exit => return finish(mic, out, Ok(End::Exit)),
                 Ev::Home => return finish(mic, out, Ok(End::Home)),
+                Ev::Volume(v,up) => face.volume(v,up),
+                Ev::Power => face.toggle(),
+                Ev::Act(k) => face.send(&format!("@ACT {k}")),
                 Ev::Rot(r) => face.send(&format!("@ROT {r}")),
                 Ev::Down if talk => {
-                    if let Some(mut o) = out.take() {
+                    if let Some(o) = out.take() {
                         // cut the answer short and listen again
-                        stop_child(&mut o);
+                        drop(o);
                         send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"})).map_err(|e| e.to_string())?;
                         listen(&mut ws, "start", "auto").map_err(|e| e.to_string())?;
                         face.show("LISTENING");
@@ -458,7 +549,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                         gen += 1;
                         listen(&mut ws, "stop", "manual").map_err(|e| e.to_string())?;
                         log(&format!("sent {frames} frames ({:.1} s), peak {loudest}", frames as f32 * 0.06));
-                        let _ = std::fs::write("/run/deskbot-last.raw", &take);
+                        if env("DESKBOT_DEBUG_AUDIO").is_some(){let _=std::fs::write("/run/deskbot-last.raw",&take);}
                         think_since = Some(Instant::now());
                         face.show("DANG NGHI");
                     }
@@ -470,9 +561,10 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                     let n = unsafe { (opus.encode)(enc, samples.as_ptr(), 960, packet.as_mut_ptr(), 1500) };
                     if n <= 0 { break; }
                     let p = peak(&f);
+                    face.send(&format!("@LVL {}", (p * 100 / 8000).min(100)));
                     frames += 1;
                     loudest = loudest.max(p);
-                    if take.len() < 16000 * 2 * 30 { take.extend_from_slice(&f); }
+                    if env("DESKBOT_DEBUG_AUDIO").is_some() && take.len() < 16000 * 2 * 30 { take.extend_from_slice(&f); }
                     face.send(&format!("@LVL {}", (p * 100 / 8000).min(100)));
                     ws.send(Message::binary(packet[..n as usize].to_vec())).map_err(|e| e.to_string())?;
                 }
@@ -483,8 +575,9 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     finish(mic, out, result)
 }
 
-fn finish(mic: Option<Child>, out: Option<Child>, r: Result<End, String>) -> Result<End, String> {
-    for mut c in [mic, out].into_iter().flatten() { stop_child(&mut c); }
+fn finish(mic: Option<Child>, out: Option<Speaker>, r: Result<End, String>) -> Result<End, String> {
+    drop(out);
+    if let Some(mut c)=mic {stop_child(&mut c);}
     r
 }
 
@@ -498,6 +591,9 @@ fn wait(rx: &Receiver<Ev>, face: &mut Face, d: Duration) -> Option<End> {
         match rx.recv_timeout(left.min(Duration::from_millis(200))) {
             Ok(Ev::Exit) => return Some(End::Exit),
             Ok(Ev::Home) => return Some(End::Home),
+            Ok(Ev::Volume(v,up)) => face.volume(v,up),
+            Ok(Ev::Power) => face.toggle(),
+            Ok(Ev::Act(k)) => face.send(&format!("@ACT {k}")),
             Ok(Ev::Rot(r)) => face.send(&format!("@ROT {r}")),
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Some(End::Exit),
@@ -509,6 +605,8 @@ fn wait(rx: &Receiver<Ev>, face: &mut Face, d: Duration) -> Option<End> {
 fn suspend(face: &mut Face, rx: &Receiver<Ev>) {
     accel(false);
     face.stop();
+    face.screen(false);
+    accel(false);
     log("home: background");
     unsafe { libc::kill(libc::getpid(), libc::SIGSTOP) };
     log("resume");
@@ -527,27 +625,42 @@ fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
     let (tx, rx) = channel();
+    playback::init();
     let mut face = Face { child: None, state: String::new() };
     face.start();
     start_input(&tx);
     start_rotate(&tx);
     loop {
+        if TERM.load(Ordering::Relaxed){break;}
+        let mut wake=false;
+        if DARK.load(Ordering::Relaxed){
+            let (end,hit)=power::wait_dark(&mut face,&rx);
+            wake=hit;
+            match end{Some(End::Exit)=>break,Some(End::Home)=>{suspend(&mut face,&rx);continue},_=>{}}
+        }
         face.show("DANG KET NOI");
-        let end = match connect() {
+        let end = if std::fs::read_to_string("backend").unwrap_or_default().trim()=="muse" {
+            if wake {let _=tx.send(Ev::Down);}
+            match muse::session(&mut face,&rx) {
+                Ok(end)=>Some(end),
+                Err(e)=>{log(&format!("Muse: {e}"));face.show("ERROR");wait(&rx,&mut face,Duration::from_secs(3))}
+            }
+        } else {match connect() {
             Ok(Link::Activate(code)) => { face.show(&format!("MA {code}")); wait(&rx, &mut face, Duration::from_secs(10)) }
-            Ok(Link::Ready(ws, sid, rate)) => match session(ws, sid, rate, &mut face, &tx, &rx) {
+            Ok(Link::Ready(ws, sid, rate)) => match session(ws, sid, rate, &mut face, &tx, &rx,wake) {
                 Ok(End::Lost) => None,
                 Ok(e) => Some(e),
                 Err(e) => { log(&format!("error: {e}")); face.show("ERROR"); wait(&rx, &mut face, Duration::from_secs(3)) }
             },
             Err(e) => { log(&format!("error: {e}")); face.show(&format!("ERROR {}", e.split(':').next().unwrap_or("?"))); wait(&rx, &mut face, Duration::from_secs(3)) }
-        };
+        }};
         match end {
             Some(End::Exit) => break,
             Some(End::Home) => suspend(&mut face, &rx),
             _ => {}
         }
     }
+    face.screen(false);
     accel(false);
     face.stop();
 }

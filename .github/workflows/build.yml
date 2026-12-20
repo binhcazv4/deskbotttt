@@ -31,8 +31,12 @@ jobs:
       - name: Package
         run: |
           mkdir -p out/deskbot
-          cp target/armv7-unknown-linux-gnueabihf/release/deskbot run.sh j2-deskbot icon.png out/deskbot/
+          cp target/armv7-unknown-linux-gnueabihf/release/deskbot run.sh j2-deskbot wake_local.py muse_voice.py icon.png out/deskbot/
           cp -r bin out/deskbot/
+          git clone --filter=blob:none --no-checkout https://github.com/meta/muse-gadget-sdk.git sdk
+          git -C sdk checkout 8dc5508a6942bbadd88c2e8cd77f230300dc5678 -- linux/src/musegadget LICENSE
+          mkdir out/deskbot/muse-sdk
+          cp -r sdk/linux/src/musegadget sdk/LICENSE out/deskbot/muse-sdk/
           tar czf DeskBot-J2.tar.gz -C out deskbot
       - uses: actions/upload-artifact@v4
         with:
