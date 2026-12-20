@@ -26,7 +26,11 @@ fn pc_commands() -> Vec<(String, String)> {
         Ok(t) => { let _ = std::fs::write("pc-commands", &t); t }
         Err(_) => rd("pc-commands"),
     };
-    text.lines().filter_map(|l| l.split_once('\t')).map(|(n, d)| (n.to_string(), d.to_string())).collect()
+    text.lines().filter_map(|l| {
+        let mut c = l.split('\t');
+        let (n, d) = (c.next()?, c.next()?);
+        Some((n.to_string(), if c.next() == Some("confirm") { format!("{d} (NGUY HIỂM: cần người dùng xác nhận)") } else { d.to_string() }))
+    }).collect()
 }
 
 fn wake() -> Result<Value, String> {
@@ -59,10 +63,11 @@ fn tools() -> Value {
         let list: Vec<String> = cmds.iter().map(|(n, d)| format!("{n}: {d}")).collect();
         let names: Vec<&String> = cmds.iter().map(|(n, _)| n).collect();
         t.as_array_mut().unwrap().push(json!({"name": "self.pc.run",
-            "description": format!("Điều khiển máy tính (PC, không phải điện thoại này). Lệnh có sẵn:\n{}", list.join("\n")),
+            "description": format!("Điều khiển máy tính (PC, không phải điện thoại này). Lệnh nguy hiểm trả về CONFIRM <mã>: khi đó PHẢI hỏi lại người dùng, chỉ khi họ đồng ý rõ ràng mới gọi lại cùng command với confirm=<mã>; họ từ chối thì thôi. Lệnh có sẵn:\n{}", list.join("\n")),
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string", "enum": names},
-                "arg": {"type": "string", "description": "tham số nếu lệnh cần (số hoặc nội dung ngắn)"}},
+                "arg": {"type": "string", "description": "tham số nếu lệnh cần (số hoặc nội dung ngắn)"},
+                "confirm": {"type": "string", "description": "mã xác nhận, chỉ sau khi người dùng đồng ý"}},
                 "required": ["command"]}}));
     }
     t
@@ -156,6 +161,10 @@ pub fn handle(face: &mut Face, req: &Value) -> Option<Value> {
                 },
                 "self.pc.wake" => wake(),
                 "self.pc.run" => match a["command"].as_str().filter(|c| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                    Some(_) if a["confirm"].as_str().is_some_and(|c| !c.is_empty()) => {
+                        let code: String = a["confirm"].as_str().unwrap().chars().filter(|c| c.is_ascii_digit()).take(6).collect();
+                        pc_ssh(&format!("confirm {code}")).map(|o| json!({"output": o}))
+                    }
                     Some(c) => {
                         let arg: String = a["arg"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect();
                         pc_ssh(&format!("run {c} {arg}")).map(|o| json!({"output": o}))

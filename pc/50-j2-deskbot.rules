@@ -1,11 +1,13 @@
-// /etc/polkit-1/rules.d/50-j2-deskbot.rules: lets user "b" suspend/power off without a password,
+// /etc/polkit-1/rules.d/50-j2-deskbot.rules: lets user "b" suspend/reboot/power off without a password,
 // also from SSH (the J2 DeskBot). Change the user name before installing.
 polkit.addRule(function(action, subject) {
     if (subject.user == "b" &&
         (action.id == "org.freedesktop.login1.suspend" ||
          action.id == "org.freedesktop.login1.suspend-multiple-sessions" ||
          action.id == "org.freedesktop.login1.power-off" ||
-         action.id == "org.freedesktop.login1.power-off-multiple-sessions")) {
+         action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+         action.id == "org.freedesktop.login1.reboot" ||
+         action.id == "org.freedesktop.login1.reboot-multiple-sessions")) {
         return polkit.Result.YES;
     }
 });

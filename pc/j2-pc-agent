@@ -1,31 +1,67 @@
 #!/bin/bash
 # Forced command of the J2 DeskBot SSH key. Runs only commands listed in
-# ~/.config/j2-pc/commands ("name | description | bash"). Protocol:
-#   list            -> one "name<TAB>description" line per command
-#   run NAME [ARG]  -> runs it; ARG reaches the command only as "$1"
-export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+# ~/.config/j2-pc/commands ("name | description | bash"; a name written "!name"
+# must be confirmed). Protocol:
+#   list            -> "name<TAB>description[<TAB>confirm]" per command
+#   run NAME [ARG]  -> runs it; ARG reaches the command only as "$1".
+#                      A "!" command only answers CONFIRM <code>
+#   confirm CODE    -> runs the pending "!" command if CODE matches within 60 s
+uid=$(id -u)
+export XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
+export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} DISPLAY=${DISPLAY:-:0}
 CONF=${J2_PC_COMMANDS:-$HOME/.config/j2-pc/commands}
+PENDING=$XDG_RUNTIME_DIR/j2-pc-pending
 
 # helpers usable inside commands
 mpris_player() { busctl --user list --no-legend 2>/dev/null | awk '/org.mpris.MediaPlayer2\./{print $1; exit}'; }
 mpris() { local p; p=$(mpris_player); [ -n "$p" ] || { echo "no media player"; return 1; }
   busctl --user call "$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player "$1" && echo "ok $1"; }
+launch() { setsid -f "$@" >/dev/null 2>&1 </dev/null; echo "opened $1"; }
 
 entries() { sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' "$CONF"; }
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
+# find NAME -> sets CMD, DESC, DANGER
+find_cmd() {
+  local n d c
+  while IFS='|' read -r n d c; do
+    n=$(trim "$n"); DANGER=
+    [ "${n#!}" != "$n" ] && { DANGER=1; n=${n#!}; }
+    [ "$n" = "$1" ] && { CMD=$c; DESC=$(trim "$d"); return 0; }
+  done < <(entries)
+  return 1
+}
+
+exec_cmd() {
+  timeout 20 bash -c "$(declare -f mpris_player mpris launch); $1" _ "$2" 2>&1 | head -c 1000
+  exit "${PIPESTATUS[0]}"
+}
+
 read -r verb name arg <<<"$SSH_ORIGINAL_COMMAND"
 case "$verb" in
   list)
-    entries | while IFS='|' read -r n d _; do printf '%s\t%s\n' "$(trim "$n")" "$(trim "$d")"; done ;;
+    entries | while IFS='|' read -r n d _; do
+      n=$(trim "$n"); d=$(trim "$d")
+      if [ "${n#!}" != "$n" ]; then printf '%s\t%s\tconfirm\n' "${n#!}" "$d"; else printf '%s\t%s\n' "$n" "$d"; fi
+    done ;;
   run)
     [[ "$name" =~ ^[a-z0-9_-]+$ ]] || { echo "bad name"; exit 2; }
     arg=${arg:0:200}
-    while IFS='|' read -r n _ cmd; do
-      [ "$(trim "$n")" = "$name" ] || continue
-      timeout 20 bash -c "$(declare -f mpris_player mpris); $cmd" _ "$arg" 2>&1 | head -c 1000
-      exit "${PIPESTATUS[0]}"
-    done < <(entries)
-    echo "unknown command $name"; exit 2 ;;
-  *) echo "usage: list | run NAME [ARG]"; exit 2 ;;
+    find_cmd "$name" || { echo "unknown command $name"; exit 2; }
+    if [ -n "$DANGER" ]; then
+      code=$((RANDOM % 9000 + 1000))
+      umask 077; printf '%s\n%s\n%s\n' "$code" "$(date +%s)" "$name" > "$PENDING"; printf '%s' "$arg" >> "$PENDING"
+      echo "CONFIRM $code: chưa chạy. Hỏi lại người dùng có chắc muốn \"$DESC\" không; chỉ khi họ đồng ý rõ ràng mới gọi lại với confirm=$code (hết hạn sau 60 giây)."
+      exit 0
+    fi
+    exec_cmd "$CMD" "$arg" ;;
+  confirm)
+    [ -f "$PENDING" ] || { echo "nothing to confirm"; exit 2; }
+    { read -r code; read -r at; read -r pname; IFS= read -r parg; } < "$PENDING"
+    rm -f "$PENDING"
+    [ "$name" = "$code" ] || { echo "wrong code, cancelled"; exit 2; }
+    [ $(( $(date +%s) - at )) -le 60 ] || { echo "expired, ask again"; exit 2; }
+    find_cmd "$pname" || { echo "unknown command"; exit 2; }
+    exec_cmd "$CMD" "$parg" ;;
+  *) echo "usage: list | run NAME [ARG] | confirm CODE"; exit 2 ;;
 esac

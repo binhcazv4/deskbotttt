@@ -128,6 +128,8 @@ key=/root/.ssh/pc_agent
 
 Sửa `~/.config/j2-pc/commands` trên máy tính. Mỗi dòng có dạng `tên | mô tả cho AI | lệnh bash`, tham số nhận qua `"$1"`. Mở lại DeskBot để Xiaozhi thấy lệnh mới. Không cần build lại. J2 lưu danh sách gần nhất ở `/data/deskbot/pc-commands`, dùng khi máy tính đang tắt.
 
+Đặt `!` trước tên lệnh (ví dụ `!poweroff`) để bắt xác nhận. Lần gọi đầu chỉ trả mã; Xiaozhi phải hỏi lại và gửi `confirm=<mã>` trong 60 giây thì lệnh mới chạy.
+
 Wake-on-LAN cần bật trong BIOS và card mạng (`nmcli con modify "<kết nối>" 802-3-ethernet.wake-on-lan magic`). Tắt máy và ngủ qua SSH cần polkit cho phép, xem `pc/50-j2-deskbot.rules`.
 
 ### Ngủ và đánh thức
