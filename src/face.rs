@@ -208,8 +208,8 @@ impl Sdl {
             let say = |s: &str| println!("@IN {s}");
             match kind {
                 0x100 => say("exit"),                    // SDL_QUIT
-                0x700 if self.finger.is_none() => {      // FINGERDOWN: x @28, y @32 (0..1)
-                    let (x, y) = (fl(28), fl(32));
+                0x700 if self.finger.is_none() => {      // FINGERDOWN: x @24, y @28 (0..1)
+                    let (x, y) = (fl(24), fl(28));
                     if x > 0.82 && y < 0.08 { say("exit"); continue; }   // top-right corner
                     // bottom edge: swipe up = home, like the shell
                     let edge = y > 0.95;
@@ -218,8 +218,8 @@ impl Sdl {
                     self.finger = Some((if edge { -2. } else { x }, y, top));
                 }
                 0x702 => if let Some((x0, y0, true)) = self.finger {  // FINGERMOTION
-                    if x0 == -2. { if y0 - fl(32) > 0.12 { say("exit"); self.finger = Some((-1., 0., true)); } }
-                    else if x0 >= 0. && (fl(28) - x0).abs() >= 1. / 7. { say("pet"); self.finger = Some((-1., 0., true)); }
+                    if x0 == -2. { if y0 - fl(28) > 0.12 { say("exit"); self.finger = Some((-1., 0., true)); } }
+                    else if x0 >= 0. && (fl(24) - x0).abs() >= 1. / 7. { say("pet"); self.finger = Some((-1., 0., true)); }
                 },
                 0x701 => {                               // FINGERUP
                     if let Some((_, _, false)) = self.finger { say("up"); }
