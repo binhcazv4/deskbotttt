@@ -132,6 +132,7 @@ Wake-on-LAN cần bật trong BIOS và card mạng (`nmcli con modify "<kết n�
 
 ### Ngủ và đánh thức
 
-- Giọng nói: "ngủ đi" hoặc "tắt màn hình". Xiaozhi gọi `self.screen.set_power`. DeskBot ngắt cuộc trò chuyện, tắt màn hình, rồi `j2-sleepd` cho máy ngủ.
+- Tắt màn hình mà vẫn nói chuyện: đang trò chuyện (chạm nhanh) thì bấm nút nguồn, hoặc nói "tắt màn hình nhưng vẫn nói chuyện". Khi trò chuyện kết thúc (chạm, Xiaozhi chào tạm biệt hoặc hết thời gian), máy mới ngủ.
+- Giọng nói: "ngủ đi" hoặc "đi ngủ". Xiaozhi gọi `self.screen.set_power`. DeskBot ngắt cuộc trò chuyện, tắt màn hình, rồi `j2-sleepd` cho máy ngủ.
 - Từ máy khác: `ssh j2 j2-deskbot --sleep` / `ssh j2 j2-deskbot --wake` (SIGUSR2 / SIGUSR1). Gói SSH đánh thức SoC qua WoWLAN, sau đó màn hình bật và Xiaozhi kết nối lại trong khoảng 3 giây. Nếu DeskBot chưa chạy, `--wake` sẽ mở nó.
 - Khi máy đã ngủ, mic tắt nên không gọi được bằng giọng nói. Ngoại lệ là "Hey Muse" khi đang cắm sạc (`j2-wake on`). Kernel chưa nhận từ khoá trong suspend (VOW).

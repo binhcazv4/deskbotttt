@@ -81,8 +81,8 @@ fn base_tools() -> Value {
          "description": "Đặt độ sáng màn hình, 0-100.",
          "inputSchema": obj(json!({"brightness": {"type": "integer", "minimum": 0, "maximum": 100}}), &["brightness"])},
         {"name": "self.screen.set_power",
-         "description": "Cho robot (điện thoại này) đi ngủ: on=false tắt màn hình, ngắt cuộc trò chuyện, máy vào chế độ ngủ tiết kiệm pin. Dùng khi người dùng nói \"ngủ đi\", \"đi ngủ\", \"tắt màn hình\", \"tạm biệt nhé\". Sau khi ngủ, đánh thức bằng nút nguồn, chạm, \"Hey Muse\" (khi cắm sạc) hoặc lệnh từ máy tính. on=true bật màn hình.",
-         "inputSchema": obj(json!({"on": {"type": "boolean"}}), &["on"])},
+         "description": "Màn hình của robot (điện thoại này). on=false, keep_talking=false: đi ngủ, ngắt trò chuyện, tiết kiệm pin (\"ngủ đi\", \"đi ngủ\", \"tạm biệt\"). on=false, keep_talking=true: chỉ tắt màn hình, vẫn tiếp tục nói chuyện (\"tắt màn hình đi\", \"tắt màn nhưng vẫn nói chuyện\"). on=true: bật màn hình.",
+         "inputSchema": obj(json!({"on": {"type": "boolean"}, "keep_talking": {"type": "boolean"}}), &["on"])},
         {"name": "self.face.set_emotion",
          "description": "Đổi biểu cảm đôi mắt trên màn hình.",
          "inputSchema": obj(json!({"emotion": {"type": "string", "enum":
@@ -142,7 +142,12 @@ pub fn handle(face: &mut Face, req: &Value) -> Option<Value> {
                     None => Err("brightness?".into()),
                 },
                 "self.screen.set_power" => match a["on"].as_bool() {
-                    Some(on) => { face.screen(!on); Ok(json!({"screen_on": on})) }
+                    Some(on) => {
+                        let keep = a["keep_talking"].as_bool().unwrap_or(false);
+                        if !on && !keep { HANGUP.store(true, Ordering::Relaxed); }
+                        face.screen(!on);
+                        Ok(json!({"screen_on": on, "still_talking": !on && keep}))
+                    }
                     None => Err("on?".into()),
                 },
                 "self.face.set_emotion" => match a["emotion"].as_str() {

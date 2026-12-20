@@ -31,6 +31,8 @@ static ROT: AtomicU32 = AtomicU32::new(0);
 static TERM: AtomicBool = AtomicBool::new(false);
 /// screen asked from outside (j2-deskbot --wake / --sleep): 1 on, 2 off
 static SCREEN_REQ: AtomicU32 = AtomicU32::new(0);
+/// end the conversation once the screen is dark (voice "sleep", --sleep); a dark screen alone keeps talking
+pub static HANGUP: AtomicBool = AtomicBool::new(false);
 
 static DARK:AtomicBool=AtomicBool::new(false);
 enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
@@ -64,6 +66,7 @@ impl Face {
             accel(false);
         }else{
             self.send("@LIGHT");
+            HANGUP.store(false,Ordering::Relaxed);
             if env("DESKBOT_ROTATE").as_deref()!=Some("0"){accel(true);}
         }
         log(if dark{"display off"}else{"display on"});
@@ -436,8 +439,10 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
         if wake_at.is_some_and(|t|t.elapsed()>Duration::from_secs(12)) {break Ok(End::Lost)}
         if TERM.load(Ordering::Relaxed) { break Ok(End::Exit); }
         // screen off (power key, voice tool, remote): let the answer finish, then hang up so the phone can sleep
-        if DARK.load(Ordering::Relaxed)&&out.is_none()&&(talk||(mic.is_none()&&face.state=="READY")){
+        if DARK.load(Ordering::Relaxed)&&out.is_none()&&(HANGUP.load(Ordering::Relaxed)||(!talk&&mic.is_none()&&face.state=="READY")){
+            HANGUP.store(false,Ordering::Relaxed);
             if talk { let _=listen(&mut ws,"stop","auto"); }
+            log("screen off: conversation over");
             break Ok(End::Lost)
         }
         match ws.read() {
@@ -647,6 +652,7 @@ fn main() {
         let dark = DARK.load(Ordering::Relaxed);
         if (r == 1 && dark) || (r == 2 && !dark) {
             log(if r == 1 { "remote: screen on" } else { "remote: screen off" });
+            if r == 2 { HANGUP.store(true, Ordering::Relaxed); }
             if tx.send(Ev::Power).is_err() { break; }
         }
     }); }
