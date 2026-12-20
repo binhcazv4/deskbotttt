@@ -153,9 +153,11 @@ impl Face {
 /// input_event on 32-bit ARM: timeval (8), type u16, code u16, value i32
 fn events(dev: &str, mut f: impl FnMut(u16, u16, i32)) {
     let Ok(mut file) = std::fs::File::open(format!("/dev/input/{dev}")) else { return };
-    let mut b = [0u8; 16];
+    // timeval is 8 bytes on armv7, 16 on aarch64
+    const T: usize = 2 * std::mem::size_of::<libc::c_long>();
+    let mut b = [0u8; T + 8];
     while file.read_exact(&mut b).is_ok() {
-        f(u16::from_ne_bytes([b[8], b[9]]), u16::from_ne_bytes([b[10], b[11]]), i32::from_ne_bytes([b[12], b[13], b[14], b[15]]));
+        f(u16::from_ne_bytes([b[T], b[T + 1]]), u16::from_ne_bytes([b[T + 2], b[T + 3]]), i32::from_ne_bytes([b[T + 4], b[T + 5], b[T + 6], b[T + 7]]));
     }
 }
 
@@ -212,7 +214,11 @@ fn start_input(tx: &Sender<Ev>) {
                 });
             }); }
             // Home (gpio_keys) -> background, Back (j2-touchkeys) -> end
-            "gpio_keys" | "j2-touchkeys" | "mtk-kpd" => { std::thread::spawn(move || {
+            // V50S, full screen on KMS: power key goes back to the shell
+            "pm8941_pwrkey" => { std::thread::spawn(move || {
+                events(&dev, |kind, code, val| { if kind == 1 && code == 116 && val == 1 { let _ = tx.send(Ev::Exit); } });
+            }); }
+            "gpio_keys" | "gpio-keys" | "pm8941_resin" | "j2-touchkeys" | "mtk-kpd" => { std::thread::spawn(move || {
                 events(&dev, |kind, code, val| {
                     if kind == 1 && val == 1 {
                         match code { 114 | 115 => {

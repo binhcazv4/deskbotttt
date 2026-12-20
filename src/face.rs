@@ -168,7 +168,7 @@ impl Sdl {
         let lib = libloading::os::unix::Library::open(Some("libSDL2-2.0.so.0"), libc::RTLD_NOW | libc::RTLD_GLOBAL)
             .map(Library::from).map_err(|e| e.to_string())?;
         macro_rules! f { ($n:literal, $t:ty) => { *lib.get::<$t>($n).map_err(|e| e.to_string())? } }
-        std::env::set_var("SDL_VIDEODRIVER", "wayland");
+        if std::env::var_os("SDL_VIDEODRIVER").is_none() { std::env::set_var("SDL_VIDEODRIVER", "wayland"); }
         std::env::set_var("SDL_TOUCH_MOUSE_EVENTS", "0");
         std::env::set_var("SDL_MOUSE_TOUCH_EVENTS", "0");
         let init = f!(b"SDL_Init\0", unsafe extern "C" fn(u32) -> i32);
@@ -185,6 +185,8 @@ impl Sdl {
         if win.is_null() { return Err("SDL window".into()); }
         if ctx(win).is_null() { return Err("SDL GL context".into()); }
         interval(1);
+        if let Ok(stop) = lib.get::<unsafe extern "C" fn()>(b"SDL_StopTextInput\0") { stop(); }
+        if let Ok(cur) = lib.get::<unsafe extern "C" fn(i32) -> i32>(b"SDL_ShowCursor\0") { cur(0); }
         Ok(Sdl {
             swap: f!(b"SDL_GL_SwapWindow\0", unsafe extern "C" fn(P)),
             poll: f!(b"SDL_PollEvent\0", unsafe extern "C" fn(*mut u8) -> i32),
@@ -246,7 +248,7 @@ impl Gpu {
                 .map(Library::from)
                 .map_err(|e| e.to_string())
         };
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("SDL_VIDEODRIVER").is_some() {
             let sdl = Sdl::open()?;
             let gl = Gl::load(vec![glob("libEGL.so.1")?, glob("libGLESv2.so.2")?])?;
             return Gpu::program(gl, std::ptr::null_mut(), std::ptr::null_mut(), Some(sdl));
