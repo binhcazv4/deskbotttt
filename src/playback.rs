@@ -82,32 +82,40 @@ impl Speaker {
             if sink.write_all(&[0; BLOCK * 8]).is_err() {
                 return;
             }
-            let mut deadline = Instant::now() + Duration::from_millis(100);
+            // Jitter buffer: start (and restart after running dry) only with ~240 ms queued,
+            // then write as soon as data comes; aplay's pipe blocks when ALSA is full.
+            // Writing silence for late packets used to cut words apart (stutter).
+            const START: usize = BLOCK * 12;
             let mut eof = false;
+            let mut primed = false;
             loop {
-                while !eof && queue.len() < BLOCK {
-                    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                let need = if primed { 1 } else { START };
+                let wait_until = Instant::now() + Duration::from_millis(if primed { 400 } else { 300 });
+                while !eof && queue.len() < need {
+                    match rx.recv_timeout(wait_until.saturating_duration_since(Instant::now())) {
                         Ok(data) => queue.extend(data),
                         Err(RecvTimeoutError::Disconnected) => eof = true,
                         Err(RecvTimeoutError::Timeout) => break,
                     }
                 }
-                if eof && queue.is_empty() {
-                    let mut tail = [0; BLOCK];
-                    f.process(&mut tail, 0);
-                    let _ = sink.write_all(&tail);
-                    break;
+                while let Ok(data) = rx.try_recv() { queue.extend(data); }
+                if queue.is_empty() {
+                    if eof {
+                        let mut tail = [0; BLOCK];
+                        f.process(&mut tail, 0);
+                        let _ = sink.write_all(&tail);
+                        break;
+                    }
+                    primed = false; // ran dry: buffer again before going on
+                    continue;
                 }
-                let mut block = [0; BLOCK];
-                for (to, from) in block.iter_mut().zip(queue.drain(..queue.len().min(BLOCK))) {
-                    *to = from;
-                }
+                primed = true;
+                let n = queue.len() & !1;
+                let mut block: Vec<u8> = queue.drain(..n).collect();
                 f.process(&mut block, VOLUME.load(Ordering::Relaxed));
                 if sink.write_all(&block).is_err() {
                     break;
                 }
-                deadline += Duration::from_millis(20);
-                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
             }
         });
         Ok(Self {
