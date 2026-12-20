@@ -34,8 +34,15 @@ static SCREEN_REQ: AtomicU32 = AtomicU32::new(0);
 /// end the conversation once the screen is dark (voice "sleep", --sleep); a dark screen alone keeps talking
 pub static HANGUP: AtomicBool = AtomicBool::new(false);
 
+/// the face's window sends touch back (Wayland)
+static TOUCH: std::sync::OnceLock<std::sync::Mutex<Sender<Ev>>> = std::sync::OnceLock::new();
 static DARK:AtomicBool=AtomicBool::new(false);
 enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
+
+/// battery class dir: J2 `battery`, V50S `qcom-battery`
+pub fn bat() -> &'static str {
+    if Path::new("/sys/class/power_supply/qcom-battery").exists() { "/sys/class/power_supply/qcom-battery" } else { "/sys/class/power_supply/battery" }
+}
 
 fn running(comm: &str) -> bool {
     std::fs::read_dir("/proc").into_iter().flatten().flatten()
@@ -80,13 +87,15 @@ impl Face {
 
     fn start(&mut self) {
         // the shell must have let go of the hwcomposer first (j2-deskbot only asks it to quit)
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
         for _ in 0..100 {
-            if !running("cheip-shell") { break; }
+            if wayland || !running("cheip-shell") { break; }
             std::thread::sleep(Duration::from_millis(50));
         }
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("./deskbot"));
         let mut cmd = Command::new(exe);
         cmd.arg("--face").stdin(Stdio::piped());
+        if wayland { cmd.stdout(Stdio::piped()); }
         unsafe {
             use std::os::unix::process::CommandExt;
             // the face goes when DeskBot goes, even when killed
@@ -95,6 +104,19 @@ impl Face {
         match cmd.spawn() {
             Ok(mut c) => {
                 let stdin = c.stdin.take().unwrap();
+                if let (Some(out), Some(tx)) = (c.stdout.take(), TOUCH.get()) {
+                    let tx = tx.lock().unwrap().clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                            let e = match l.as_str() {
+                                "@IN down" => Ev::Down, "@IN up" => Ev::Up,
+                                "@IN pet" => Ev::Act("pet"), "@IN exit" => Ev::Exit, _ => continue,
+                            };
+                            if tx.send(e).is_err() { break; }
+                        }
+                    });
+                }
                 self.child = Some((c, stdin));
                 self.send(&format!("@ROT {}", ROT.load(Ordering::Relaxed)));
                 let s = self.state.clone();
@@ -689,6 +711,7 @@ fn main() {
         libc::signal(libc::SIGUSR2, off as extern "C" fn(i32) as usize);
     }
     let (tx, rx) = channel();
+    let _ = TOUCH.set(std::sync::Mutex::new(tx.clone()));
     playback::init();
     let mut face = Face { child: None, state: String::new() };
     face.start();

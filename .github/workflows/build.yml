@@ -2,6 +2,7 @@ name: DeskBot J2 (armv7)
 
 on:
   push:
+    branches-ignore: [v50s]
   workflow_dispatch:
 
 jobs:

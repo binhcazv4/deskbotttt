@@ -70,7 +70,6 @@ macro_rules! api {
     };
 }
 api! {
-    j2_hwc_window: fn() -> P;
     eglGetDisplay: fn(P) -> P;
     eglInitialize: fn(P, *mut i32, *mut i32) -> u32;
     eglChooseConfig: fn(P, *const i32, *mut P, i32, *mut i32) -> u32;
@@ -153,7 +152,83 @@ void main(){
   gl_FragColor=vec4(vec3(ink),1.0);
 }";
 
+/// SDL2 window on Wayland (V50S, inside cheip-shell): touch comes back to the
+/// parent as "@IN ..." lines on stdout.
+struct Sdl {
+    _lib: Library,
+    win: P,
+    swap: unsafe extern "C" fn(P),
+    poll: unsafe extern "C" fn(*mut u8) -> i32,
+    size: unsafe extern "C" fn(P, *mut i32, *mut i32),
+    finger: Option<(f32, f32, bool)>,
+}
+
+impl Sdl {
+    unsafe fn open() -> Result<Sdl, String> {
+        let lib = libloading::os::unix::Library::open(Some("libSDL2-2.0.so.0"), libc::RTLD_NOW | libc::RTLD_GLOBAL)
+            .map(Library::from).map_err(|e| e.to_string())?;
+        macro_rules! f { ($n:literal, $t:ty) => { *lib.get::<$t>($n).map_err(|e| e.to_string())? } }
+        std::env::set_var("SDL_VIDEODRIVER", "wayland");
+        std::env::set_var("SDL_TOUCH_MOUSE_EVENTS", "0");
+        std::env::set_var("SDL_MOUSE_TOUCH_EVENTS", "0");
+        let init = f!(b"SDL_Init\0", unsafe extern "C" fn(u32) -> i32);
+        let attr = f!(b"SDL_GL_SetAttribute\0", unsafe extern "C" fn(i32, i32) -> i32);
+        let create = f!(b"SDL_CreateWindow\0", unsafe extern "C" fn(*const c_char, i32, i32, i32, i32, u32) -> P);
+        let ctx = f!(b"SDL_GL_CreateContext\0", unsafe extern "C" fn(P) -> P);
+        let interval = f!(b"SDL_GL_SetSwapInterval\0", unsafe extern "C" fn(i32) -> i32);
+        if init(0x20) != 0 { return Err("SDL_Init".into()); }
+        attr(21, 4); // CONTEXT_PROFILE_MASK = ES
+        attr(17, 2); // MAJOR
+        attr(18, 0); // MINOR
+        // SDL_WINDOW_OPENGL | FULLSCREEN_DESKTOP | ALLOW_HIGHDPI
+        let win = create(c"DeskBot".as_ptr(), 0, 0, 1080, 2340, 0x2 | 0x1001 | 0x2000);
+        if win.is_null() { return Err("SDL window".into()); }
+        if ctx(win).is_null() { return Err("SDL GL context".into()); }
+        interval(1);
+        Ok(Sdl {
+            swap: f!(b"SDL_GL_SwapWindow\0", unsafe extern "C" fn(P)),
+            poll: f!(b"SDL_PollEvent\0", unsafe extern "C" fn(*mut u8) -> i32),
+            size: f!(b"SDL_GL_GetDrawableSize\0", unsafe extern "C" fn(P, *mut i32, *mut i32)),
+            _lib: lib, win, finger: None,
+        })
+    }
+    fn drawable(&self) -> (i32, i32) {
+        let (mut w, mut h) = (0, 0);
+        unsafe { (self.size)(self.win, &mut w, &mut h) };
+        (w, h)
+    }
+    /// touch: top fifth = stroke (pet), the rest = hold to talk
+    fn events(&mut self) {
+        let mut e = [0u8; 64];
+        while unsafe { (self.poll)(e.as_mut_ptr()) } != 0 {
+            let kind = u32::from_ne_bytes(e[0..4].try_into().unwrap());
+            let fl = |o: usize| f32::from_ne_bytes(e[o..o + 4].try_into().unwrap());
+            let say = |s: &str| println!("@IN {s}");
+            match kind {
+                0x100 => say("exit"),                    // SDL_QUIT
+                0x700 if self.finger.is_none() => {      // FINGERDOWN: x @28, y @32 (0..1)
+                    let (x, y) = (fl(28), fl(32));
+                    let top = y < 0.2;
+                    if !top { say("down"); }
+                    self.finger = Some((x, y, top));
+                }
+                0x702 => if let Some((x0, _, true)) = self.finger {  // FINGERMOTION
+                    if x0 >= 0. && (fl(28) - x0).abs() >= 1. / 7. { say("pet"); self.finger = Some((-1., 0., true)); }
+                },
+                0x701 => {                               // FINGERUP
+                    if let Some((_, _, false)) = self.finger { say("up"); }
+                    self.finger = None;
+                }
+                _ => {}
+            }
+        }
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    }
+}
+
 struct Gpu {
+    sdl: Option<Sdl>,
     gl: Gl,
     dpy: P,
     surf: P,
@@ -171,13 +246,15 @@ impl Gpu {
                 .map(Library::from)
                 .map_err(|e| e.to_string())
         };
-        let libs = vec![
-            glob("libj2hwc.so")?,
-            glob("libEGL.so.1")?,
-            glob("libGLESv2.so.2")?,
-        ];
-        let gl = Gl::load(libs)?;
-        let win = (gl.j2_hwc_window)();
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let sdl = Sdl::open()?;
+            let gl = Gl::load(vec![glob("libEGL.so.1")?, glob("libGLESv2.so.2")?])?;
+            return Gpu::program(gl, std::ptr::null_mut(), std::ptr::null_mut(), Some(sdl));
+        }
+        let hwc = glob("libj2hwc.so")?;
+        let j2_hwc_window = *hwc.get::<unsafe extern "C" fn() -> P>(b"j2_hwc_window\0").map_err(|e| e.to_string())?;
+        let gl = Gl::load(vec![hwc, glob("libEGL.so.1")?, glob("libGLESv2.so.2")?])?;
+        let win = j2_hwc_window();
         if win.is_null() {
             return Err("no hwcomposer window".into());
         }
@@ -200,6 +277,9 @@ impl Gpu {
         if surf.is_null() || ctx.is_null() || (gl.eglMakeCurrent)(dpy, surf, surf, ctx) == 0 {
             return Err("egl surface".into());
         }
+        Gpu::program(gl, dpy, surf, None)
+    }
+    unsafe fn program(gl: Gl, dpy: P, surf: P, sdl: Option<Sdl>) -> Result<Gpu, String> {
         let sh = |kind: u32, src: &str| -> Result<u32, String> {
             let s = (gl.glCreateShader)(kind);
             let c = CString::new(src).unwrap();
@@ -251,8 +331,10 @@ impl Gpu {
             u[i] = (gl.glGetUniformLocation)(pr, c.as_ptr());
         }
         let (mut w, mut h) = (0, 0);
+        if let Some(s) = &sdl { (w, h) = s.drawable(); } else {
         (gl.eglQuerySurface)(dpy, surf, 0x3057, &mut w);
         (gl.eglQuerySurface)(dpy, surf, 0x3056, &mut h);
+        }
         if w <= 0 || h <= 0 {
             return Err("surface dimensions".into());
         }
@@ -260,6 +342,7 @@ impl Gpu {
         eprintln!("face: surface {w}x{h}");
         let audit = std::env::var_os("DESKBOT_AUDIT").map(|_| vec![0; w as usize * h as usize]);
         Ok(Gpu {
+            sdl,
             gl,
             dpy,
             surf,
@@ -314,6 +397,7 @@ impl Gpu {
                 eprintln!("face: audit {} frames lit={count}", self.frames);
             }
         }
+        if let Some(s) = &self.sdl { (s.swap)(s.win); return true; }
         (g.eglSwapBuffers)(self.dpy, self.surf) != 0
     }
 }
@@ -635,7 +719,7 @@ pub fn run() -> i32 {
         if a.t >= power_at {
             power_at = a.t + 15.;
             let read = |k: &str| {
-                std::fs::read_to_string(format!("/sys/class/power_supply/battery/{k}"))
+                std::fs::read_to_string(format!("{}/{k}", crate::bat()))
                     .unwrap_or_default()
             };
             let plugged = matches!(read("status").trim(), "Charging" | "Full");
@@ -648,7 +732,13 @@ pub fn run() -> i32 {
         if a.mood == Mood::Ready {
             dim.check(a.low);
         }
+        let (mut w, mut h) = (w, h);
         if let Some(g) = &mut gpu {
+            if let Some(s) = &mut g.sdl {
+                s.events();
+                let (dw, dh) = s.drawable();
+                if dw > 0 && dh > 0 { (w, h) = (dw as usize, dh as usize); unsafe { (g.gl.glViewport)(0, 0, dw, dh) }; }
+            }
             if !unsafe { g.frame(&a, rot, w, h) } {
                 return 3;
             }

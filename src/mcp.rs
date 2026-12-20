@@ -3,7 +3,7 @@
 use super::*;
 
 const BL: &str = "/sys/class/backlight/panel";
-const BAT: &str = "/sys/class/power_supply/battery";
+
 
 /// /data/deskbot/pc: "host=user@ip", "mac=aa:bb:..", "key=/root/.ssh/pc_agent" lines
 fn pc_conf(k: &str) -> Option<String> {
@@ -103,10 +103,10 @@ fn status() -> Value {
         .and_then(|s| s.split_whitespace().skip_while(|w| *w != "inet").nth(1).map(|a| a.split('/').next().unwrap_or("").to_string()))
         .unwrap_or_default();
     let up = rd("/proc/uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let temp = rd(&format!("{BAT}/temp")).parse::<f32>().ok().map(|t| t / 10.0);
+    let temp = rd(&format!("{}/temp", crate::bat())).parse::<f32>().ok().map(|t| t / 10.0);
     json!({
-        "battery_percent": rd(&format!("{BAT}/capacity")).parse::<u32>().ok(),
-        "battery_status": rd(&format!("{BAT}/status")),
+        "battery_percent": rd(&format!("{}/capacity", crate::bat())).parse::<u32>().ok(),
+        "battery_status": rd(&format!("{}/status", crate::bat())),
         "battery_temp_c": temp,
         "volume": playback::level() * 10,
         "brightness": b * 100 / max,

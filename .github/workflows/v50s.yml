@@ -1,0 +1,35 @@
+name: DeskBot V50S (aarch64)
+
+on:
+  push:
+    branches: [v50s]
+  workflow_dispatch:
+
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: v50s-aarch64
+          cache-on-failure: true
+      - run: cargo build --release
+      - name: Compiler cache stats
+        run: sccache --show-stats
+      - name: Package
+        run: |
+          mkdir -p out/deskbot
+          cp target/release/deskbot icon.png out/deskbot/
+          tar czf DeskBot-V50S.tar.gz -C out deskbot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskBot-V50S
+          path: DeskBot-V50S.tar.gz
