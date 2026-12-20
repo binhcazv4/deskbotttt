@@ -401,6 +401,30 @@ fn set_timeout(ws: &Ws, t: Option<Duration>) {
 
 enum End { Exit, Home, Lost }
 
+/// Mic cleanup for the server's speech recognition: the J2 mic is clean but quiet
+/// (speech peaks ~4000) with a DC offset. High-pass ~80 Hz, then gain up to 6x
+/// toward peaks of ~14000: drops at once on loud frames, rises slowly.
+struct Agc { x1: f32, y1: f32, gain: f32 }
+impl Default for Agc { fn default() -> Self { Agc { x1: 0., y1: 0., gain: 2.5 } } }
+impl Agc {
+    fn process(&mut self, f: &[u8]) -> Vec<i16> {
+        let mut v: Vec<f32> = f.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32).collect();
+        for x in v.iter_mut() {
+            let y = 0.969 * (self.y1 + *x - self.x1);
+            self.x1 = *x; self.y1 = y; *x = y;
+        }
+        let peak = v.iter().fold(0f32, |m, x| m.max(x.abs())).max(300.);
+        let want = (14000. / peak).clamp(1., 6.);
+        self.gain = if want < self.gain { want } else { self.gain + (want - self.gain) * 0.04 };
+        v.iter().map(|x| {
+            let y = x * self.gain;
+            // soft knee above 24000 instead of clipping
+            let y = if y.abs() > 24000. { y.signum() * (24000. + (y.abs() - 24000.) * 0.2) } else { y };
+            y.clamp(-32767., 32767.) as i16
+        }).collect()
+    }
+}
+
 fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>, rx: &Receiver<Ev>,wake:bool) -> Result<End, String> {
     let opus = Opus::load()?;
     let mut err = 0;
@@ -432,6 +456,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     let (mut frames, mut loudest, mut take): (u32, i32, Vec<u8>) = (0, 0, Vec::new());
     let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string()));
     let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
+    let mut agc = Agc::default();
     face.show("READY");
     let mut wake_at=wake.then(Instant::now);
     if wake {let _=tx.send(Ev::Down);let _=tx.send(Ev::Up);}
@@ -591,7 +616,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                 Ev::Mic(g, f) if g == gen && mic.is_some() => {
                     // no echo cancelling: while it speaks the mic is not sent
                     if out.is_some() { continue; }
-                    let samples: Vec<i16> = f.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                    let samples = agc.process(&f);
                     let n = unsafe { (opus.encode)(enc, samples.as_ptr(), 960, packet.as_mut_ptr(), 1500) };
                     if n <= 0 { break; }
                     let p = peak(&f);
