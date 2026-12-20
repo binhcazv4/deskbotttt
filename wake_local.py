@@ -18,7 +18,7 @@ def powered():
     return False
 
 def enabled():
-    return Path('wake-on-charge').is_file() and powered()
+    return Path('wake-on-charge').is_file() and (os.getenv('WAKE_ANY_POWER')=='1' or powered())
 
 def main():
     if not enabled():

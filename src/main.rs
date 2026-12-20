@@ -435,7 +435,27 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     face.show("READY");
     let mut wake_at=wake.then(Instant::now);
     if wake {let _=tx.send(Ev::Down);let _=tx.send(Ev::Up);}
+    // "Hey Muse" while waiting with the screen on; a tap takes the mic back first
+    struct Det(Option<Child>);
+    impl Drop for Det { fn drop(&mut self) { if let Some(mut d) = self.0.take() { stop_child(&mut d); } } }
+    let mut det = Det(None);
+    let mut det_at = Instant::now();
     let result = loop {
+        if let Some(d) = det.0.as_mut() {
+            if let Ok(Some(st)) = d.try_wait() {
+                det.0 = None;
+                det_at = Instant::now();
+                if st.success() && mic.is_none() && out.is_none() {
+                    log("hey muse");
+                    let _ = tx.send(Ev::Down); let _ = tx.send(Ev::Up);
+                }
+            }
+        } else if mic.is_none() && out.is_none() && !talk && think_since.is_none() && wake_at.is_none()
+            && face.state == "READY" && !DARK.load(Ordering::Relaxed)
+            && det_at.elapsed() > Duration::from_secs(2) {
+            det_at = Instant::now();
+            det.0 = power::detector(true);
+        }
         if wake_at.is_some_and(|t|t.elapsed()>Duration::from_secs(12)) {break Ok(End::Lost)}
         if TERM.load(Ordering::Relaxed) { break Ok(End::Exit); }
         // screen off (power key, voice tool, remote): let the answer finish, then hang up so the phone can sleep
@@ -501,6 +521,9 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
         // everything else that came meanwhile
         loop {
             let e = match rx.try_recv() { Ok(e) => e, Err(_) => break };
+            if matches!(e, Ev::Down | Ev::Exit | Ev::Home | Ev::Power) {
+                if let Some(mut d) = det.0.take() { stop_child(&mut d); det_at = Instant::now(); }
+            }
             match e {
                 Ev::Exit => return finish(mic, out, Ok(End::Exit)),
                 Ev::Home => return finish(mic, out, Ok(End::Home)),
@@ -583,6 +606,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
             }
         }
     };
+    drop(det);
     finish(mic, out, result)
 }
 

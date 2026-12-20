@@ -48,6 +48,23 @@ impl Drop for Dim {
 }
 
 // Only start the local detector after explicit opt-in, while no backend is connected.
+/// "Hey Muse" detector (wake_local.py); exits 0 on a match. any_power: also on battery (screen on)
+pub fn detector(any_power: bool) -> Option<Child> {
+    if !Path::new("wake-on-charge").is_file() { return None; }
+    let mut cmd = Command::new("/usr/bin/python");
+    if any_power { cmd.env("WAKE_ANY_POWER", "1"); }
+    cmd.args(["-B", "wake_local.py"])
+        .env_remove("LD_LIBRARY_PATH")
+        .env("PYTHONPATH", "muse-sdk")
+        .env("MUSE_WAKEWORD_LIBRARY", "/data/deskbot/libmuse_wakeword.so")
+        .stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) });
+    }
+    cmd.spawn().ok()
+}
+
 pub fn wait_dark(face: &mut Face, rx: &Receiver<Ev>) -> (Option<End>, bool) {
     let mut detector = if Path::new("wake-on-charge").is_file() {
         let mut cmd = Command::new("/usr/bin/python");
