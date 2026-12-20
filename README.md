@@ -129,3 +129,9 @@ key=/root/.ssh/pc_agent
 Sửa `~/.config/j2-pc/commands` trên máy tính. Mỗi dòng có dạng `tên | mô tả cho AI | lệnh bash`, tham số nhận qua `"$1"`. Mở lại DeskBot để Xiaozhi thấy lệnh mới. Không cần build lại. J2 lưu danh sách gần nhất ở `/data/deskbot/pc-commands`, dùng khi máy tính đang tắt.
 
 Wake-on-LAN cần bật trong BIOS và card mạng (`nmcli con modify "<kết nối>" 802-3-ethernet.wake-on-lan magic`). Tắt máy và ngủ qua SSH cần polkit cho phép, xem `pc/50-j2-deskbot.rules`.
+
+### Ngủ và đánh thức
+
+- Giọng nói: "ngủ đi" hoặc "tắt màn hình". Xiaozhi gọi `self.screen.set_power`. DeskBot ngắt cuộc trò chuyện, tắt màn hình, rồi `j2-sleepd` cho máy ngủ.
+- Từ máy khác: `ssh j2 j2-deskbot --sleep` / `ssh j2 j2-deskbot --wake` (SIGUSR2 / SIGUSR1). Gói SSH đánh thức SoC qua WoWLAN, sau đó màn hình bật và Xiaozhi kết nối lại trong khoảng 3 giây. Nếu DeskBot chưa chạy, `--wake` sẽ mở nó.
+- Khi máy đã ngủ, mic tắt nên không gọi được bằng giọng nói. Ngoại lệ là "Hey Muse" khi đang cắm sạc (`j2-wake on`). Kernel chưa nhận từ khoá trong suspend (VOW).

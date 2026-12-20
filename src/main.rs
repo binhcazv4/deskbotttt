@@ -29,6 +29,8 @@ const OUT_RATE: u32 = 16000;
 const ACCEL: &str = "/sys/class/sensors/accelerometer_sensor/raw_data";
 static ROT: AtomicU32 = AtomicU32::new(0);
 static TERM: AtomicBool = AtomicBool::new(false);
+/// screen asked from outside (j2-deskbot --wake / --sleep): 1 on, 2 off
+static SCREEN_REQ: AtomicU32 = AtomicU32::new(0);
 
 static DARK:AtomicBool=AtomicBool::new(false);
 enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
@@ -433,7 +435,11 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
     let result = loop {
         if wake_at.is_some_and(|t|t.elapsed()>Duration::from_secs(12)) {break Ok(End::Lost)}
         if TERM.load(Ordering::Relaxed) { break Ok(End::Exit); }
-        if DARK.load(Ordering::Relaxed)&&mic.is_none()&&out.is_none()&&face.state=="READY"{break Ok(End::Lost)}
+        // screen off (power key, voice tool, remote): let the answer finish, then hang up so the phone can sleep
+        if DARK.load(Ordering::Relaxed)&&out.is_none()&&(talk||(mic.is_none()&&face.state=="READY")){
+            if talk { let _=listen(&mut ws,"stop","auto"); }
+            break Ok(End::Lost)
+        }
         match ws.read() {
             Ok(Message::Binary(b)) => {
                     wake_at=None;
@@ -623,6 +629,10 @@ fn main() {
         libc::signal(libc::SIGTERM, term as extern "C" fn(i32) as usize);
         libc::signal(libc::SIGINT, term as extern "C" fn(i32) as usize);
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        extern "C" fn on(_: i32) { SCREEN_REQ.store(1, Ordering::Relaxed); }
+        extern "C" fn off(_: i32) { SCREEN_REQ.store(2, Ordering::Relaxed); }
+        libc::signal(libc::SIGUSR1, on as extern "C" fn(i32) as usize);
+        libc::signal(libc::SIGUSR2, off as extern "C" fn(i32) as usize);
     }
     let (tx, rx) = channel();
     playback::init();
@@ -630,6 +640,16 @@ fn main() {
     face.start();
     start_input(&tx);
     start_rotate(&tx);
+    // the power key's path: every loop already knows Ev::Power (toggle)
+    { let tx = tx.clone(); std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let r = SCREEN_REQ.swap(0, Ordering::Relaxed);
+        let dark = DARK.load(Ordering::Relaxed);
+        if (r == 1 && dark) || (r == 2 && !dark) {
+            log(if r == 1 { "remote: screen on" } else { "remote: screen off" });
+            if tx.send(Ev::Power).is_err() { break; }
+        }
+    }); }
     loop {
         if TERM.load(Ordering::Relaxed){break;}
         let mut wake=false;

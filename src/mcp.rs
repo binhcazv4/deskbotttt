@@ -81,7 +81,7 @@ fn base_tools() -> Value {
          "description": "Đặt độ sáng màn hình, 0-100.",
          "inputSchema": obj(json!({"brightness": {"type": "integer", "minimum": 0, "maximum": 100}}), &["brightness"])},
         {"name": "self.screen.set_power",
-         "description": "Tắt (on=false) hoặc bật (on=true) màn hình. Tắt màn hình sẽ kết thúc cuộc trò chuyện để tiết kiệm pin.",
+         "description": "Cho robot (điện thoại này) đi ngủ: on=false tắt màn hình, ngắt cuộc trò chuyện, máy vào chế độ ngủ tiết kiệm pin. Dùng khi người dùng nói \"ngủ đi\", \"đi ngủ\", \"tắt màn hình\", \"tạm biệt nhé\". Sau khi ngủ, đánh thức bằng nút nguồn, chạm, \"Hey Muse\" (khi cắm sạc) hoặc lệnh từ máy tính. on=true bật màn hình.",
          "inputSchema": obj(json!({"on": {"type": "boolean"}}), &["on"])},
         {"name": "self.face.set_emotion",
          "description": "Đổi biểu cảm đôi mắt trên màn hình.",
