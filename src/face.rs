@@ -181,7 +181,11 @@ impl Sdl {
         attr(17, 2); // MAJOR
         attr(18, 0); // MINOR
         // SDL_WINDOW_OPENGL | FULLSCREEN_DESKTOP | ALLOW_HIGHDPI
-        let win = create(c"DeskBot".as_ptr(), 0, 0, 1080, 2340, 0x2 | 0x1001 | 0x2000);
+        // KMS: whole screen. Wayland: a plain resizable window, the shell
+        // gives it the app area (fullscreen + HiDPI drew off-centre there)
+        let kms = std::env::var("SDL_VIDEODRIVER").is_ok_and(|v| v == "kmsdrm");
+        let flags = if kms { 0x2 | 0x1001 } else { 0x2 | 0x20 };
+        let win = create(c"DeskBot".as_ptr(), 0, 0, 432, 936, flags);
         if win.is_null() { return Err("SDL window".into()); }
         if ctx(win).is_null() { return Err("SDL GL context".into()); }
         interval(1);
