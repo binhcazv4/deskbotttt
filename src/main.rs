@@ -65,6 +65,8 @@ struct Face { child: Option<(Child, ChildStdin)>, state: String }
 
 impl Face {
     fn screen(&mut self,dark:bool){
+        // a borrowed face: the shell owns the screen and the power key
+        if borrowed(){return}
         if DARK.load(Ordering::Relaxed)==dark{return}
         if std::fs::write("/sys/class/backlight/panel/bl_power",if dark{"4"}else{"0"}).is_err(){return}
         DARK.store(dark,Ordering::Relaxed);
@@ -88,14 +90,32 @@ impl Face {
     fn start(&mut self) {
         // the shell must have let go of the hwcomposer first (j2-deskbot only asks it to quit)
         let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let borrowed = std::env::var_os("DESKBOT_FACE").is_some_and(|v| !v.is_empty());
         for _ in 0..100 {
-            if wayland || !running("cheip-shell") { break; }
+            if wayland || borrowed || !running("cheip-shell") { break; }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("./deskbot"));
-        let mut cmd = Command::new(exe);
-        cmd.arg("--face").stdin(Stdio::piped());
-        if wayland { cmd.stdout(Stdio::piped()); }
+        // DESKBOT_FACE: another program is the face (MORPH OS: the shell's own
+        // two eyes become DeskBot's); same lines on stdin, same @IN on stdout
+        let other = std::env::var_os("DESKBOT_FACE").filter(|v| !v.is_empty());
+        let mut cmd = match &other {
+            // "morph": the eyes of the running shell, through its socket
+            Some(face) if face == "morph" => {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("./deskbot"));
+                let mut c = Command::new(exe);
+                c.arg("--relay");
+                c
+            }
+            Some(face) => Command::new(face),
+            None => {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("./deskbot"));
+                let mut c = Command::new(exe);
+                c.arg("--face");
+                c
+            }
+        };
+        cmd.stdin(Stdio::piped());
+        if wayland || other.is_some() { cmd.stdout(Stdio::piped()); }
         unsafe {
             use std::os::unix::process::CommandExt;
             // the face goes when DeskBot goes, even when killed
@@ -704,8 +724,32 @@ fn suspend(face: &mut Face, rx: &Receiver<Ev>) {
     if Path::new(ACCEL).exists() && env("DESKBOT_ROTATE").as_deref() != Some("0") { accel(true); }
 }
 
+fn borrowed() -> bool { std::env::var_os("DESKBOT_FACE").is_some_and(|v| !v.is_empty()) }
+
+/// The face lives in cheip-shell (MORPH OS): carry the lines both ways
+fn relay() -> i32 {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+    let Ok(sock) = UnixStream::connect("/run/cheip-morph.sock") else { return 1 };
+    let Ok(back) = sock.try_clone() else { return 1 };
+    std::thread::spawn(move || {
+        let mut out = std::io::stdout();
+        for l in BufReader::new(back).lines().map_while(Result::ok) {
+            if writeln!(out, "{l}").and_then(|_| out.flush()).is_err() { break; }
+        }
+        std::process::exit(0);
+    });
+    let mut sock = sock;
+    for l in std::io::stdin().lock().lines().map_while(Result::ok) {
+        if writeln!(sock, "{l}").is_err() { return 0; }
+        if l == "@BYE" { break; }
+    }
+    0
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--face") { std::process::exit(face::run()); }
+    if std::env::args().nth(1).as_deref() == Some("--relay") { std::process::exit(relay()); }
     unsafe {
         extern "C" fn term(_: i32) { TERM.store(true, Ordering::Relaxed); }
         libc::signal(libc::SIGTERM, term as extern "C" fn(i32) as usize);
@@ -721,8 +765,10 @@ fn main() {
     playback::init();
     let mut face = Face { child: None, state: String::new() };
     face.start();
-    start_input(&tx);
-    start_rotate(&tx);
+    if !borrowed() {
+        start_input(&tx);
+        start_rotate(&tx);
+    }
     // the power key's path: every loop already knows Ev::Power (toggle)
     { let tx = tx.clone(); std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(250));
