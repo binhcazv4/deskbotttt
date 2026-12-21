@@ -37,6 +37,9 @@ pub static HANGUP: AtomicBool = AtomicBool::new(false);
 /// the face's window sends touch back (Wayland)
 static TOUCH: std::sync::OnceLock<std::sync::Mutex<Sender<Ev>>> = std::sync::OnceLock::new();
 static DARK:AtomicBool=AtomicBool::new(false);
+/// the sudo password typed on the face (MORPH): Some(None) = cancelled
+pub static PASS: (std::sync::Mutex<Option<Option<String>>>, std::sync::Condvar) =
+    (std::sync::Mutex::new(None), std::sync::Condvar::new());
 enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
 
 /// battery class dir: J2 `battery`, V50S `qcom-battery`
@@ -129,6 +132,13 @@ impl Face {
                     std::thread::spawn(move || {
                         use std::io::BufRead;
                         for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                            // the password never goes through the event loop or the log
+                            if let Some(p) = l.strip_prefix("@IN pass ").map(|p| Some(p.to_string()))
+                                .or((l == "@IN pass-cancel").then_some(None)) {
+                                *PASS.0.lock().unwrap() = Some(p);
+                                PASS.1.notify_all();
+                                continue;
+                            }
                             let e = match l.as_str() {
                                 "@IN down" => Ev::Down, "@IN up" => Ev::Up,
                                 "@IN pet" => Ev::Act("pet"), "@IN exit" => Ev::Exit, _ => continue,

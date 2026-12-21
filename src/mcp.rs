@@ -1,5 +1,7 @@
-//! MCP over the Xiaozhi WebSocket: the server's LLM calls these tools on the J2.
-//! A fixed list only; there is no tool that runs arbitrary commands.
+//! MCP over the Xiaozhi WebSocket: the server's LLM calls these tools.
+//! The phone's own tools are a fixed list; on the computer (through the
+//! forced-command key) it may also run any command as the user. sudo needs
+//! the password typed on the phone (MORPH face): it goes over SSH only.
 use super::*;
 
 const BL: &str = "/sys/class/backlight/panel";
@@ -18,6 +20,50 @@ fn pc_ssh(cmd: &str) -> Result<String, String> {
         .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
     if o.status.success() { Ok(text) } else if o.status.code() == Some(255) { Err("máy tính không kết nối được (đang tắt?)".into()) } else { Err(text) }
+}
+
+/// a verb of the PC agent with text on its stdin: (output, exit code)
+fn pc_ssh_in(verb: &str, input: &str) -> Result<(String, i32), String> {
+    use std::io::Write as _;
+    let host = pc_conf("host").ok_or("no host in pc")?;
+    let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
+    let mut c = Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &host, verb])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    if let Some(mut i) = c.stdin.take() { let _ = i.write_all(input.as_bytes()); }
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    let code = o.status.code().unwrap_or(1);
+    if code == 255 { return Err("máy tính không kết nối được (đang tắt?)".into()); }
+    Ok((String::from_utf8_lossy(&o.stdout).trim().to_string(), code))
+}
+
+/// the face asks for the password; None when cancelled, not typed in 90 s,
+/// or the face cannot ask (only the MORPH face can)
+fn ask_password(face: &mut Face, what: &str) -> Option<String> {
+    if std::env::var("DESKBOT_FACE").as_deref() != Ok("morph") { return None; }
+    *PASS.0.lock().unwrap() = None;
+    let short: String = what.chars().take(80).collect();
+    face.send(&format!("@PASS Máy tính cần mật khẩu sudo: {short}"));
+    let g = PASS.0.lock().unwrap();
+    let (mut g, _) = PASS.1.wait_timeout_while(g, Duration::from_secs(90), |p| p.is_none()).unwrap();
+    let p = g.take().flatten();
+    drop(g);
+    face.send("@PASSEND");
+    p
+}
+
+fn pc_shell(face: &mut Face, cmd: &str) -> Result<Value, String> {
+    let (out, code) = pc_ssh_in("sh", cmd)?;
+    if code != 3 || !out.contains("NEED_SUDO_PASSWORD") { return Ok(json!({"output": out})); }
+    for _ in 0..2 {
+        let Some(pw) = ask_password(face, cmd) else {
+            return Err("lệnh cần sudo nhưng không có mật khẩu (người dùng huỷ hoặc không nhập)".into());
+        };
+        let (out, code) = pc_ssh_in("sh-pass", &format!("{pw}\n{cmd}"))?;
+        // a wrong password: ask once more
+        if code == 3 || out.contains("incorrect password") || out.contains("Sorry, try again") { continue; }
+        return Ok(json!({"output": out}));
+    }
+    Err("mật khẩu sudo sai".into())
 }
 
 /// command list, fresh when the PC answers, else the last one seen
@@ -58,6 +104,23 @@ fn tools() -> Value {
         t.as_array_mut().unwrap().push(json!({"name": "self.pc.wake",
             "description": "Bật máy tính (PC) bằng Wake-on-LAN khi nó đang tắt hoặc ngủ.",
             "inputSchema": {"type": "object", "properties": {}, "required": []}}));
+    }
+    if pc_conf("host").is_some() {
+        let obj = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+        for tool in [
+            json!({"name": "self.pc.shell",
+                "description": "Chạy một lệnh bash bất kỳ trên máy tính (PC) của người dùng, trả về kết nối ra và [exit N]. Dùng khi không có lệnh sẵn trong self.pc.run. Lệnh có sudo thì điện thoại tự hỏi mật khẩu người dùng trên màn hình, đừng hỏi mật khẩu bằng lời. Trước lệnh xoá dữ liệu, tắt máy hay thay đổi lớn: nói rõ sẽ làm gì và chờ người dùng đồng ý.",
+                "inputSchema": obj(json!({"command": {"type": "string", "description": "lệnh bash"}}), &["command"])}),
+            json!({"name": "self.pc.apps",
+                "description": "Danh sách ứng dụng trên máy tính (id và tên); running=true: chỉ những ứng dụng đang chạy.",
+                "inputSchema": obj(json!({"running": {"type": "boolean"}}), &[])}),
+            json!({"name": "self.pc.open_app",
+                "description": "Mở một ứng dụng trên máy tính theo tên hoặc id (xem self.pc.apps).",
+                "inputSchema": obj(json!({"app": {"type": "string"}}), &["app"])}),
+            json!({"name": "self.pc.close_app",
+                "description": "Tắt một ứng dụng đang chạy trên máy tính theo tên hoặc id.",
+                "inputSchema": obj(json!({"app": {"type": "string"}}), &["app"])}),
+        ] { t.as_array_mut().unwrap().push(tool); }
     }
     if !cmds.is_empty() {
         let list: Vec<String> = cmds.iter().map(|(n, d)| format!("{n}: {d}")).collect();
@@ -160,6 +223,18 @@ pub fn handle(face: &mut Face, req: &Value) -> Option<Value> {
                     None => Err("emotion?".into()),
                 },
                 "self.pc.wake" => wake(),
+                "self.pc.shell" => match a["command"].as_str().filter(|c| !c.trim().is_empty()) {
+                    Some(c) => pc_shell(face, c),
+                    None => Err("command?".into()),
+                },
+                "self.pc.apps" => pc_ssh(if a["running"].as_bool() == Some(true) { "running" } else { "apps" }).map(|o| json!({"apps": o})),
+                "self.pc.open_app" | "self.pc.close_app" => match a["app"].as_str() {
+                    Some(app) => {
+                        let app: String = app.chars().filter(|c| c.is_alphanumeric() || " ._+-".contains(*c)).take(80).collect();
+                        pc_ssh(&format!("{} {app}", if name == "self.pc.open_app" { "open" } else { "close" })).map(|o| json!({"output": o}))
+                    }
+                    None => Err("app?".into()),
+                },
                 "self.pc.run" => match a["command"].as_str().filter(|c| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
                     Some(_) if a["confirm"].as_str().is_some_and(|c| !c.is_empty()) => {
                         let code: String = a["confirm"].as_str().unwrap().chars().filter(|c| c.is_ascii_digit()).take(6).collect();

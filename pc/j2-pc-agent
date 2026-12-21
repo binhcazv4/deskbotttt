@@ -6,6 +6,16 @@
 #   run NAME [ARG]  -> runs it; ARG reaches the command only as "$1".
 #                      A "!" command only answers CONFIRM <code>
 #   confirm CODE    -> runs the pending "!" command if CODE matches within 60 s
+#   sh              -> runs the bash command read from stdin (any command, as
+#                      this user; 90 s, 4000 bytes of output). sudo asks for the
+#                      password through an askpass: without one it answers
+#                      NEED_SUDO_PASSWORD and runs nothing more
+#   sh-pass         -> the same, the first stdin line is the sudo password
+#                      (kept in a 0600 file on tmpfs only while it runs)
+#   apps            -> "id<TAB>name" of the desktop apps
+#   open APP        -> starts an app (desktop id or name)
+#   close APP       -> ends an app's processes (desktop id, name or command)
+#   running         -> the apps that run now
 uid=$(id -u)
 export XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
 export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} DISPLAY=${DISPLAY:-:0}
@@ -37,6 +47,40 @@ exec_cmd() {
   exit "${PIPESTATUS[0]}"
 }
 
+
+# ---- any command, apps --------------------------------------------------
+app_rows() {
+  local f id name exe
+  for f in /usr/share/applications/*.desktop "$HOME"/.local/share/applications/*.desktop; do
+    [ -f "$f" ] || continue
+    grep -qiE '^(NoDisplay|Hidden)=true' "$f" && continue
+    id=$(basename "$f" .desktop)
+    name=$(grep -m1 '^Name=' "$f" | cut -d= -f2-)
+    exe=$(grep -m1 '^Exec=' "$f" | cut -d= -f2- | awk '{print $1}')
+    printf '%s\t%s\t%s\n' "$id" "$name" "${exe##*/}"
+  done | sort -u
+}
+# APP (id, name or command, any case) -> "id<TAB>name<TAB>exe"
+app_find() {
+  local q=${1,,}
+  app_rows | awk -F'\t' -v q="$q" 'tolower($1)==q||tolower($2)==q||tolower($3)==q{print; exit}'
+}
+run_shell() {
+  local cmd pw="$1" ask flag pwf out rc
+  cmd=$(head -c 20000)
+  [ -n "$cmd" ] || { echo "empty command"; exit 2; }
+  umask 077
+  ask=$XDG_RUNTIME_DIR/j2-askpass; flag=$XDG_RUNTIME_DIR/j2-needpass.$$; pwf=$XDG_RUNTIME_DIR/j2-pw.$$
+  printf '#!/bin/sh\nif [ -s "$J2_PWF" ]; then cat "$J2_PWF"; else : > "$J2_FLAG"; exit 1; fi\n' > "$ask"; chmod 700 "$ask"
+  [ -n "$pw" ] && printf '%s\n' "$pw" > "$pwf"
+  out=$(J2_PWF=$pwf J2_FLAG=$flag SUDO_ASKPASS=$ask timeout 90 bash -c "sudo() { command sudo -A \"\$@\"; }; export -f sudo; $(declare -f launch); $cmd" 2>&1 </dev/null)
+  rc=$?
+  rm -f "$pwf"
+  if [ -e "$flag" ]; then rm -f "$flag"; echo "NEED_SUDO_PASSWORD"; exit 3; fi
+  printf '%s\n' "$out" | head -c 4000
+  echo "[exit $rc]"
+}
+
 read -r verb name arg <<<"$SSH_ORIGINAL_COMMAND"
 case "$verb" in
   list)
@@ -63,5 +107,22 @@ case "$verb" in
     [ $(( $(date +%s) - at )) -le 60 ] || { echo "expired, ask again"; exit 2; }
     find_cmd "$pname" || { echo "unknown command"; exit 2; }
     exec_cmd "$CMD" "$parg" ;;
-  *) echo "usage: list | run NAME [ARG] | confirm CODE"; exit 2 ;;
+  sh) run_shell "" ;;
+  sh-pass) IFS= read -r pw; run_shell "$pw" ;;
+  apps) app_rows | cut -f1,2 ;;
+  running)
+    app_rows | while IFS=$'\t' read -r id nm exe; do
+      [ -n "$exe" ] && pgrep -u "$uid" -x "${exe:0:15}" >/dev/null && printf '%s\t%s\n' "$id" "$nm"
+    done ;;
+  open)
+    q="$name${arg:+ $arg}"; row=$(app_find "$q")
+    if [ -n "$row" ]; then id=${row%%$'\t'*}; setsid -f gtk-launch "$id" >/dev/null 2>&1 </dev/null; echo "opened $id"
+    elif command -v "$name" >/dev/null; then launch "$name"
+    else echo "no app $q"; exit 2; fi ;;
+  close)
+    q="$name${arg:+ $arg}"; row=$(app_find "$q"); exe=$(printf '%s' "$row" | cut -f3)
+    exe=${exe:-$name}
+    [[ "$exe" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "bad name"; exit 2; }
+    if pkill -u "$uid" -x "${exe:0:15}"; then echo "closed $exe"; else echo "$exe was not running"; fi ;;
+  *) echo "usage: list | run NAME [ARG] | confirm CODE | sh | sh-pass | apps | running | open APP | close APP"; exit 2 ;;
 esac
