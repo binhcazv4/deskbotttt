@@ -161,6 +161,8 @@ struct Sdl {
     poll: unsafe extern "C" fn(*mut u8) -> i32,
     size: unsafe extern "C" fn(P, *mut i32, *mut i32),
     finger: Option<(f32, f32, bool)>,
+    /// keyboard focus gone: the shell shows another app (or its home)
+    unfocused: bool,
 }
 
 impl Sdl {
@@ -195,7 +197,7 @@ impl Sdl {
             swap: f!(b"SDL_GL_SwapWindow\0", unsafe extern "C" fn(P)),
             poll: f!(b"SDL_PollEvent\0", unsafe extern "C" fn(*mut u8) -> i32),
             size: f!(b"SDL_GL_GetDrawableSize\0", unsafe extern "C" fn(P, *mut i32, *mut i32)),
-            _lib: lib, win, finger: None,
+            _lib: lib, win, finger: None, unfocused: false,
         })
     }
     fn drawable(&self) -> (i32, i32) {
@@ -212,6 +214,11 @@ impl Sdl {
             let say = |s: &str| println!("@IN {s}");
             match kind {
                 0x100 => say("exit"),                    // SDL_QUIT
+                0x200 => match e[12] {                   // WINDOWEVENT: FOCUS_GAINED / LOST
+                    12 => self.unfocused = false,
+                    13 => self.unfocused = true,
+                    _ => {}
+                },
                 0x700 if self.finger.is_none() => {      // FINGERDOWN: x @24, y @28 (0..1)
                     let (x, y) = (fl(24), fl(28));
                     if x > 0.82 && y < 0.08 { say("exit"); continue; }   // top-right corner
@@ -746,6 +753,12 @@ pub fn run() -> i32 {
         if let Some(g) = &mut gpu {
             if let Some(s) = &mut g.sdl {
                 s.events();
+                // in the background or with the panel off nobody sees the face:
+                // no GPU work, look again once a second (stdin still wakes us)
+                if s.unfocused || panel_off() {
+                    wait_input(1.0);
+                    continue;
+                }
                 let (dw, dh) = s.drawable();
                 if dw > 0 && dh > 0 { (w, h) = (dw as usize, dh as usize); unsafe { (g.gl.glViewport)(0, 0, dw, dh) }; }
             }
@@ -790,6 +803,11 @@ pub fn run() -> i32 {
         };
         wait_input((1. / fps - now.elapsed().as_secs_f32()).max(0.));
     }
+}
+
+/// the shell's DPMS (V50S panel); false where there is no such connector
+fn panel_off() -> bool {
+    std::fs::read_to_string("/sys/class/drm/card1-DSI-1/dpms").is_ok_and(|s| s.trim() == "Off")
 }
 
 fn wait_input(secs: f32) {
