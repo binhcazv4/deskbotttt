@@ -26,9 +26,13 @@ systemctl is-active -q sshd || echo "warning: sshd is not running on this comput
 info=$("$@" 'mkdir -p /root/.ssh && chmod 700 /root/.ssh
 [ -f /root/.ssh/pc_agent ] || ssh-keygen -q -t ed25519 -N "" -C deskbot-pc-agent -f /root/.ssh/pc_agent
 echo "KEY $(cat /root/.ssh/pc_agent.pub)"
-echo "FROM ${SSH_CONNECTION%% *}"')
+echo "FROM ${SSH_CONNECTION%% *}"
+set -- $SSH_CONNECTION; echo "PHONE $3"')
 key=$(sed -n 's/^KEY //p' <<<"$info")
 ip=$(sed -n 's/^FROM //p' <<<"$info")
+# the phone's own address: the route to it names this computer's interface
+# (routing to $ip, our own address, gives "lo" and no MAC)
+phoneip=$(sed -n 's/^PHONE //p' <<<"$info")
 [ -n "$key" ] && [ -n "$ip" ] || { echo "could not read the phone's key or address" >&2; exit 1; }
 
 # only the agent, nothing else (same line for every phone)
@@ -39,11 +43,11 @@ if ! grep -qF "$body" "$HOME/.ssh/authorized_keys"; then
 	echo "restrict,command=\"$HOME/.local/bin/j2-pc-agent\" $key" >> "$HOME/.ssh/authorized_keys"
 fi
 
-dev=$(ip -o route get "$ip" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+dev=$(ip -o route get "${phoneip:-$ip}" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
 mac=$(cat "/sys/class/net/$dev/address" 2>/dev/null || true)
 if [ "$mac" = 00:00:00:00:00:00 ]; then mac=; fi
 bc=$(ip -o -4 addr show dev "$dev" | sed -n 's/.* brd \([0-9.]*\).*/\1/p' | head -1)
-me=$(ip -o route get "$ip" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+me=$(ip -o route get "${phoneip:-$ip}" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
 "$@" "mkdir -p '$data' && umask 077 && printf 'host=%s\nkey=/root/.ssh/pc_agent\nmac=%s\nbroadcast=%s\n' '$USER@$me' '$mac' '${bc:-255.255.255.255}' > '$data/pc'
 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -i /root/.ssh/pc_agent '$USER@$me' list | head -3"
 echo "paired: the phone reaches $USER@$me (MAC ${mac:-?}); restart DeskBot to see the new tools"
