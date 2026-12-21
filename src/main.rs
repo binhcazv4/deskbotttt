@@ -35,6 +35,9 @@ static SCREEN_REQ: AtomicU32 = AtomicU32::new(0);
 pub static HANGUP: AtomicBool = AtomicBool::new(false);
 
 static DARK:AtomicBool=AtomicBool::new(false);
+/// the sudo password typed on the face (MORPH): Some(None) = cancelled
+pub static PASS: (std::sync::Mutex<Option<Option<String>>>, std::sync::Condvar) =
+    (std::sync::Mutex::new(None), std::sync::Condvar::new());
 enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
 
 fn running(comm: &str) -> bool {
