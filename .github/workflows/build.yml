@@ -4,6 +4,11 @@ on:
   push:
   workflow_dispatch:
 
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -17,6 +22,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: armv7-unknown-linux-gnueabihf
+      - uses: mozilla-actions/sccache-action@v0.0.9
       # registry + target/ giữ giữa các lần build (cả khi build lỗi)
       - uses: Swatinem/rust-cache@v2
         with:
@@ -28,6 +34,8 @@ jobs:
           CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
           AR_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-ar
         run: cargo build --release --target armv7-unknown-linux-gnueabihf
+      - name: Compiler cache stats
+        run: sccache --show-stats
       - name: Package
         run: |
           mkdir -p out/deskbot
