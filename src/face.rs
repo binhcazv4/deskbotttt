@@ -5,6 +5,11 @@
 //! Shared eye geometry for EGL and the framebuffer fallback.
 #[path = "eyes.rs"]
 mod eyes;
+#[path = "fluid.rs"]
+mod fluid;
+#[path = "morph_engine.rs"]
+#[allow(dead_code)] // the CPU drawing is cheip-shell's
+mod morph_engine;
 use eyes::Pose;
 use libloading::Library;
 use std::ffi::{c_char, c_void, CString};
@@ -571,6 +576,14 @@ impl Fb {
 // -------------------------------------------------------------- main ----
 
 pub fn run() -> i32 {
+    // the V50S (SDL2): the fluid eyes
+    let sdl = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("SDL_VIDEODRIVER").is_some();
+    if sdl && std::env::var_os("DESKBOT_FORCE_SW").is_none() {
+        match fluid::run() {
+            Ok(code) => return code,
+            Err(e) => eprintln!("face: fluid eyes: {e}"),
+        }
+    }
     let gpu = if std::env::var_os("DESKBOT_FORCE_SW").is_some() {
         Err("forced".to_string())
     } else {
