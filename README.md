@@ -146,7 +146,7 @@ Chỉ có khi DeskBot chạy trong giao diện mắt của cheip-shell (`DESKBOT
 - `src/guard.rs`: phân mức lệnh. Chỉ xem: chạy ngay, hiện trên màn hình. Thay đổi: chạm. Nguy hiểm (xoá, flash, tắt máy, mạng, sudo...): giữ 2 giây. Không bao giờ: phân vùng persist/modem/boot_a..., bảng phân vùng, chính DeskBot, lệnh có ký tự ẩn. Luật nằm trong chương trình, không tool hay cài đặt nào đổi được. Đây là danh sách nhận dạng, không phải hộp cát: vẫn phải đọc lệnh trước khi chạm.
 - Mọi kết quả đi qua `redact()` trước khi gửi lên server giọng nói (mật khẩu, token, khoá riêng, mã dài).
 - `src/act.rs`: hỏi, chạy, dừng, nhật ký (`history.jsonl`), hoàn tác cài đặt. Lệnh bash đã chạy không hoàn tác được.
-- Dừng khẩn cấp: giữ phím giảm âm lượng 1,5 giây, hoặc nói "dừng hết".
+- Dừng khẩn cấp: giữ 3 ngón đứng yên 1 giây ở bất cứ đâu (hoặc giữ phím giảm âm lượng 1,5 giây), hoặc nói "dừng hết". Khi có nhiều ngón trên màn hình thì không nút cho phép nào ăn.
 - `src/own.rs`: cài đặt DeskBot tự đổi được (`config.json`, sập trong 60 giây đầu thì tự quay lại bản trước) và lệnh tắt được dạy (`shortcuts.json`).
 - Tool chạy ở luồng riêng. Quá 20 giây (đang chờ chạm) thì trả "chưa xong"; kết quả hiện trên màn hình và ở `self.phone.last_result`.
 
