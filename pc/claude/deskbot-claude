@@ -1,0 +1,441 @@
+"""DeskBot's Claude Code sessions on this computer.
+
+One small server for this user (a socket in XDG_RUNTIME_DIR, 0600). The phone
+reaches it through j2-pc-agent ("claude"). Claude Code runs through the
+official Agent SDK: every permission it asks for goes to the phone, where the
+user touches the answer; nothing here ever answers for the user.
+
+One JSON object per line, both ways.
+ in : {"op":"hello","phone":IP?} {"op":"start","project":P,"text":T,"name":N?,"model":M?}
+      {"op":"resume","project":P,"text":T} {"op":"send","sid":S,"text":T}
+      {"op":"answer","sid":S,"ask":A,"allow":B,"message":M?,"answers":{..}?,"all":B?}
+      {"op":"interrupt","sid":S} {"op":"stop"} {"op":"close","sid":S} {"op":"open","sid":S}
+      {"op":"projects"} {"op":"ping"}
+ out: {"ev":"sessions","list":[{sid,name,project,state,detail,ask,say,text}]}
+      {"ev":"ask",..} {"ev":"done",..} {"ev":"re","n":N,"ok":B,"text":T} {"ev":"pong"}
+"""
+import asyncio
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from prose import redact, split  # noqa: E402
+
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+SOCK = Path(os.environ.get("DESKBOT_CLAUDE_SOCK") or RUN / "deskbot-claude.sock")
+CONF = Path.home() / ".config/j2-pc/claude.json"
+VOICE = ("The user hears your answers through a small voice robot and reads them on a phone. "
+         "End every final answer with one separate line that begins with 'NÓI: ' followed by one or two short "
+         "Vietnamese sentences that say the result in plain words: no code, no paths, no symbols.")
+clients = set()
+sessions = {}
+
+
+def conf():
+    try:
+        return json.loads(CONF.read_text())
+    except Exception:
+        return {}
+
+
+def cli():
+    for p in (conf().get("claude"), shutil.which("claude"), str(Path.home() / ".local/bin/claude")):
+        if p and os.path.exists(p):
+            return p
+
+
+def projects():
+    """name -> folder: the ones named in claude.json, then where Claude Code worked lately"""
+    out = {k: str(Path(v).expanduser()) for k, v in (conf().get("projects") or {}).items()}
+    seen = set(out.values())
+    try:
+        from claude_agent_sdk import list_sessions
+        for s in list_sessions(limit=80):
+            d = getattr(s, "cwd", None)
+            if d and d not in seen and os.path.isdir(d) and "/." not in d and not d.startswith("/tmp") and d != str(Path.home()):
+                seen.add(d)
+                name = os.path.basename(d) or d
+                out.setdefault(name if name not in out else d, d)
+    except Exception as e:
+        print("projects:", e, flush=True)
+    return dict(list(out.items())[:25])
+
+
+def plain(s):
+    import unicodedata
+    s = unicodedata.normalize("NFD", s.lower().replace("đ", "d"))
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in s if not unicodedata.combining(c)))
+
+
+def folder(name):
+    if not name:
+        d = conf().get("default")
+        return str(Path(d).expanduser()) if d else str(Path.home())
+    if name[0] in "/~":
+        p = str(Path(name).expanduser())
+        if os.path.isdir(p):
+            return p
+        raise ValueError(f"không có thư mục {name}")
+    all_ = projects()
+    q = plain(name)
+    hit = [v for k, v in all_.items() if plain(k) == q] or [v for k, v in all_.items() if q and q in plain(k)]
+    if len(set(hit)) == 1:
+        return hit[0]
+    p = Path.home() / name
+    if not hit and p.is_dir():
+        return str(p)
+    raise ValueError(("có nhiều dự án khớp: " if hit else f"không thấy dự án {name}; có: ") + ", ".join(k for k, v in all_.items() if not hit or v in hit))
+
+
+def doing(tool, i):
+    """what the eyes say while it works"""
+    f = os.path.basename(str(i.get("file_path") or i.get("notebook_path") or i.get("path") or ""))
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        return f"đang sửa {f}"
+    if tool == "Read":
+        return f"đang đọc {f}"
+    if tool in ("Grep", "Glob", "LSP"):
+        return "đang tìm trong mã"
+    if tool == "Bash":
+        return "đang chạy: " + redact(str(i.get("description") or i.get("command") or ""))[:60]
+    if tool in ("WebSearch", "WebFetch"):
+        return "đang tra mạng"
+    if tool in ("Task", "Agent"):
+        return "đang giao việc phụ"
+    return f"đang dùng {tool.split('__')[-1]}"
+
+
+def show(tool, i):
+    """(title, the exact thing to approve) for the phone's screen"""
+    if tool == "Bash":
+        return "Chạy lệnh", str(i.get("command", ""))
+    if tool == "Write":
+        return "Ghi file", f"{i.get('file_path')}\n\n{i.get('content', '')}"
+    if tool == "Edit":
+        old = "\n".join("- " + x for x in str(i.get("old_string", "")).split("\n"))
+        new = "\n".join("+ " + x for x in str(i.get("new_string", "")).split("\n"))
+        return "Sửa file", f"{i.get('file_path')}\n\n{old}\n{new}" + ("\n(mọi chỗ giống vậy)" if i.get("replace_all") else "")
+    if tool == "ExitPlanMode":
+        return "Duyệt kế hoạch", str(i.get("plan", ""))
+    if tool == "WebFetch":
+        return "Mở trang web", str(i.get("url", ""))
+    return f"Dùng {tool}", json.dumps(i, ensure_ascii=False, indent=1)
+
+
+class Session:
+    def __init__(self, cwd, name, model=None, resume=False):
+        self.sid = uuid.uuid4().hex[:8]
+        self.cwd, self.name, self.model, self.resume = cwd, name or os.path.basename(cwd) or cwd, model, resume
+        self.real = None        # Claude Code's own session id
+        self.state, self.detail = "work", "đang mở"
+        self.asks = {}          # ask id -> (public dict, future, input)
+        self.say = self.text = ""
+        self.client = None
+        self.task = None
+        self.queue = asyncio.Queue()
+        self.at = time.time()
+        self.stopped = False
+
+    def public(self):
+        a = next(iter(self.asks.values()), None)
+        return {"sid": self.sid, "name": self.name, "project": self.cwd, "state": self.state, "detail": self.detail,
+                "ask": a[0] if a else None, "asks": list(self.asks), "say": self.say, "text": self.text[:6000]}
+
+    def set(self, state, detail=""):
+        self.at = time.time()
+        if (state, detail) != (self.state, self.detail):
+            self.state, self.detail = state, detail
+            tell_sessions()
+
+    async def can(self, tool, inp, ctx):
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+        aid = uuid.uuid4().hex[:8]
+        title, text = show(tool, inp)
+        ask = {"id": aid, "sid": self.sid, "name": self.name, "tool": tool, "title": title, "text": text}
+        if tool == "AskUserQuestion":
+            ask["title"] = "Claude hỏi"
+            ask["questions"] = [{"q": q.get("question", ""), "many": bool(q.get("multiSelect")),
+                                 "options": [{"label": o.get("label", ""), "note": o.get("description", "")} for o in q.get("options", [])]}
+                                for q in inp.get("questions", [])]
+            ask["text"] = "\n\n".join(q["q"] for q in ask["questions"])
+        fut = asyncio.get_running_loop().create_future()
+        self.asks[aid] = (ask, fut, inp)
+        self.set("wait", f"{title}?")
+        tell({"ev": "ask", **ask})
+        alert(self, f"cần bạn: {title}")
+        try:
+            r = await fut
+        finally:
+            self.asks.pop(aid, None)
+        self.set("work", "đang làm tiếp")
+        if not r.get("allow"):
+            return PermissionResultDeny(message=r.get("message") or "Người dùng từ chối trên điện thoại.")
+        if tool == "AskUserQuestion":
+            return PermissionResultAllow(updated_input={**inp, "answers": r.get("answers") or {}})
+        if r.get("all") and tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+            await self.client.set_permission_mode("acceptEdits")
+        return PermissionResultAllow(updated_input=inp)
+
+    async def run(self):
+        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, SystemMessage
+        from claude_agent_sdk import TextBlock, ThinkingBlock, ToolUseBlock
+        o = ClaudeAgentOptions(
+            cwd=self.cwd, cli_path=cli(), permission_mode="default", can_use_tool=self.can,
+            setting_sources=["user", "project", "local"], model=self.model,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": VOICE},
+            # the newest conversation of this folder, as a copy: it may still be open in a terminal
+            continue_conversation=self.resume, fork_session=self.resume)
+        try:
+            async with ClaudeSDKClient(o) as c:
+                self.client = c
+                while True:
+                    text = await self.queue.get()
+                    if text is None:
+                        break
+                    self.set("work", "đang nghĩ")
+                    last = []
+                    await c.query(text)
+                    async for m in c.receive_response():
+                        if isinstance(m, SystemMessage) and m.subtype == "init":
+                            self.real = m.data.get("session_id") or self.real
+                        elif isinstance(m, AssistantMessage) and not m.parent_tool_use_id:
+                            for b in m.content:
+                                if isinstance(b, ToolUseBlock):
+                                    last = []
+                                    self.set("work", doing(b.name, b.input or {}))
+                                elif isinstance(b, TextBlock) and b.text.strip():
+                                    last.append(b.text)
+                                elif isinstance(b, ThinkingBlock):
+                                    self.set("work", "đang nghĩ")
+                        elif isinstance(m, ResultMessage):
+                            self.real = m.session_id or self.real
+                            self.say, self.text = split(m.result or "\n".join(last) or "")
+                            bad = m.is_error and not self.stopped
+                            if self.stopped:
+                                self.say, self.stopped = "Đã dừng.", False
+                            elif bad and not self.say:
+                                self.say = "Claude dừng vì lỗi " + str(m.subtype)
+                            if self.queue.empty():
+                                self.state, self.detail = ("fail" if bad else "done"), ""
+                                self.at = time.time()
+                                tell_sessions()
+                                tell({"ev": "done", "sid": self.sid, "name": self.name, "ok": not bad, "say": self.say, "text": self.text[:6000]})
+                                alert(self, "đã xong" if not bad else "dừng vì lỗi")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            print("session:", repr(e), flush=True)
+            self.say = redact(f"Phiên Claude bị lỗi: {e}")[:300]
+            self.set("fail", self.say[:80])
+            tell({"ev": "done", "sid": self.sid, "name": self.name, "ok": False, "say": self.say, "text": self.say})
+        finally:
+            self.client = None
+            for _, f, _ in list(self.asks.values()):
+                if not f.done():
+                    f.cancel()
+
+
+def tell(d):
+    line = (json.dumps(d, ensure_ascii=False) + "\n").encode()
+    for w in list(clients):
+        try:
+            w.write(line)
+        except Exception:
+            clients.discard(w)
+
+
+def tell_sessions():
+    tell({"ev": "sessions", "list": [s.public() for s in sorted(sessions.values(), key=lambda s: -s.at)]})
+
+
+phone = None
+
+
+def alert(s, what):
+    """the phone may sleep: a packet to its SSH port is what wakes its Wi-Fi"""
+    if not phone:
+        return
+
+    def knock():
+        try:
+            socket.create_connection((phone, 22), 3).close()
+        except OSError:
+            pass
+    asyncio.get_running_loop().run_in_executor(None, knock)
+
+
+def new(cwd, name, model, text, resume=False):
+    s = Session(cwd, name, model, resume)
+    sessions[s.sid] = s
+    # forget old finished ones
+    idle = sorted((x for x in sessions.values() if x.state in ("done", "fail") and x is not s), key=lambda x: x.at)
+    for x in idle[:max(0, len(sessions) - 8)]:
+        close(x)
+    s.queue.put_nowait(text)
+    s.task = asyncio.create_task(s.run())
+    tell_sessions()
+    return s
+
+
+def close(s):
+    sessions.pop(s.sid, None)
+    for _, f, _ in list(s.asks.values()):
+        if not f.done():
+            f.set_result({"allow": False, "message": "Phiên đã đóng."})
+    if s.task:
+        s.task.cancel()
+
+
+async def interrupt(s):
+    for _, f, _ in list(s.asks.values()):
+        if not f.done():
+            f.set_result({"allow": False, "message": "Người dùng bấm dừng."})
+    while not s.queue.empty():
+        s.queue.get_nowait()
+    if s.client and s.state in ("work", "wait"):
+        s.stopped = True
+        await s.client.interrupt()
+
+
+def pick(d):
+    s = sessions.get(d.get("sid") or "")
+    if not s and d.get("name"):
+        q = plain(d["name"])
+        s = next((x for x in sessions.values() if q and q in plain(x.name)), None)
+    if not s and not d.get("sid") and not d.get("name"):
+        s = max(sessions.values(), key=lambda x: x.at, default=None)
+    if not s:
+        raise ValueError("không có phiên Claude nào như vậy")
+    return s
+
+
+async def do(d):
+    global phone
+    op = d.get("op")
+    if op == "hello":
+        phone = d.get("phone") or phone
+        return None
+    if op in ("start", "resume"):
+        text = str(d.get("text") or "").strip()
+        if not text:
+            raise ValueError("chưa có nội dung cho Claude")
+        if not cli():
+            raise ValueError("máy tính chưa cài Claude Code")
+        if sum(x.state in ("work", "wait") for x in sessions.values()) >= 5:
+            raise ValueError("đang có 5 phiên chạy, dừng bớt đã")
+        cwd = folder(d.get("project"))
+        s = new(cwd, d.get("name"), d.get("model") or conf().get("model"), text, op == "resume")
+        return f"đã mở phiên {s.name} ở {cwd}", s.sid
+    if op == "send":
+        s = pick(d)
+        text = str(d.get("text") or "").strip()
+        if not text:
+            raise ValueError("chưa có nội dung")
+        if s.asks:
+            raise ValueError(f"phiên {s.name} đang chờ người dùng xác nhận trên màn hình")
+        busy = s.state == "work"
+        s.queue.put_nowait(text)
+        if s.task is None or s.task.done():
+            raise ValueError("phiên này đã kết thúc, hãy mở phiên mới")
+        if not busy:
+            s.set("work", "đang nghĩ")
+        return f"đã gửi cho {s.name}" + (", Claude sẽ đọc sau khi xong việc đang làm" if busy else ""), s.sid
+    if op == "answer":
+        s = pick(d)
+        a = s.asks.get(d.get("ask") or "")
+        if not a:
+            raise ValueError("câu hỏi này không còn chờ")
+        if not a[1].done():
+            a[1].set_result(d)
+        return "đã trả lời", s.sid
+    if op == "interrupt":
+        s = pick(d)
+        await interrupt(s)
+        return f"đã dừng {s.name}", s.sid
+    if op == "stop":
+        for s in list(sessions.values()):
+            await interrupt(s)
+        return "đã dừng mọi phiên"
+    if op == "close":
+        s = pick(d)
+        close(s)
+        tell_sessions()
+        return f"đã đóng {s.name}"
+    if op == "open":
+        # on the computer's own screen: the same conversation in a terminal
+        s = pick(d)
+        if s.state in ("work", "wait"):
+            raise ValueError("Claude đang làm dở, chờ xong hoặc dừng rồi mở trên máy tính")
+        real, cwd = s.real, s.cwd
+        close(s)
+        tell_sessions()
+        args = [cli()] + (["--resume", real] if real else [])
+        term = conf().get("terminal") or ["kitty", "--directory", "{dir}"]
+        env = {k: v for k, v in os.environ.items() if k != "DESKBOT_JOB"}
+        await asyncio.create_subprocess_exec(*[x.replace("{dir}", cwd) for x in term], *args, cwd=cwd, env=env, start_new_session=True,
+                                             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        return "đã mở trên máy tính"
+    if op == "projects":
+        return "\n".join(f"{k}\t{v}" for k, v in projects().items())
+    raise ValueError(f"op {op}?")
+
+
+async def client(r, w):
+    clients.add(w)
+    try:
+        tell_sessions()
+        while line := await r.readline():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("op") == "ping":
+                w.write(b'{"ev":"pong"}\n')
+                continue
+            try:
+                res, ok = await do(d), True
+            except Exception as e:
+                res, ok = str(e), False
+            if res is None:
+                continue
+            text, sid = res if isinstance(res, tuple) else (res, None)
+            w.write((json.dumps({"ev": "re", "n": d.get("n"), "ok": ok, "text": text, "sid": sid}, ensure_ascii=False) + "\n").encode())
+            await w.drain()
+    except (ConnectionError, asyncio.LimitOverrunError):
+        pass
+    finally:
+        clients.discard(w)
+        w.close()
+
+
+async def main():
+    if SOCK.exists():
+        try:
+            socket.socket(socket.AF_UNIX).connect(str(SOCK))
+            return
+        except OSError:
+            SOCK.unlink()
+    os.umask(0o077)
+    srv = await asyncio.start_unix_server(client, str(SOCK), limit=1 << 20)
+    print("ready", flush=True)
+    idle = time.time()
+    while True:
+        await asyncio.sleep(30)
+        if clients or sessions:
+            idle = time.time()
+        # nobody and nothing for ten minutes: go; the next call starts it again
+        if time.time() - idle > 600:
+            srv.close()
+            SOCK.unlink(missing_ok=True)
+            return
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

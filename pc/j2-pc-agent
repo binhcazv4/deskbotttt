@@ -30,6 +30,10 @@
 #   when-exit PATTERN -> a desktop notification once no process matches PATTERN
 #   watch           -> streams "NOTE<TAB>app<TAB>summary<TAB>body" for each desktop
 #                      notification, until the connection drops
+#   claude          -> the Claude Code sessions (JSON lines both ways, see
+#                      claude/deskbot-claude); starts their server when needed
+#   say             -> speaks: stdin text to 16 kHz mono S16 PCM on stdout
+#   stop            -> ends the commands started by "sh" that still run
 #   modes | mode NAME -> work modes from ~/.config/j2-pc/modes
 #                      ("name | description | bash", one per line)
 uid=$(id -u)
@@ -42,7 +46,7 @@ PENDING=$XDG_RUNTIME_DIR/j2-pc-pending
 mpris_player() { busctl --user list --no-legend 2>/dev/null | awk '/org.mpris.MediaPlayer2\./{print $1; exit}'; }
 mpris() { local p; p=$(mpris_player); [ -n "$p" ] || { echo "no media player"; return 1; }
   busctl --user call "$p" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player "$1" && echo "ok $1"; }
-launch() { setsid -f "$@" >/dev/null 2>&1 </dev/null; echo "opened $1"; }
+launch() { env -u DESKBOT_JOB setsid -f "$@" >/dev/null 2>&1 </dev/null; echo "opened $1"; }
 
 entries() { sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' "$CONF"; }
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
@@ -89,7 +93,7 @@ run_shell() {
   ask=$XDG_RUNTIME_DIR/j2-askpass; flag=$XDG_RUNTIME_DIR/j2-needpass.$$; pwf=$XDG_RUNTIME_DIR/j2-pw.$$
   printf '#!/bin/sh\nif [ -s "$J2_PWF" ]; then cat "$J2_PWF"; else : > "$J2_FLAG"; exit 1; fi\n' > "$ask"; chmod 700 "$ask"
   [ -n "$pw" ] && printf '%s\n' "$pw" > "$pwf"
-  out=$(J2_PWF=$pwf J2_FLAG=$flag SUDO_ASKPASS=$ask timeout 90 bash -c "sudo() { command sudo -A \"\$@\"; }; export -f sudo; $(declare -f launch); $cmd" 2>&1 </dev/null)
+  out=$(J2_PWF=$pwf J2_FLAG=$flag SUDO_ASKPASS=$ask DESKBOT_JOB=1 timeout 90 bash -c "sudo() { command sudo -A \"\$@\"; }; export -f sudo; $(declare -f launch); $cmd" 2>&1 </dev/null)
   rc=$?
   rm -f "$pwf"
   if [ -e "$flag" ]; then rm -f "$flag"; echo "NEED_SUDO_PASSWORD"; exit 3; fi
@@ -293,6 +297,25 @@ for line in mon.stdout:
         flush(); inside=False
 flush()
 ' ;;
+  claude)
+    D=$HOME/.local/share/deskbot-claude; PY=$D/venv/bin/python
+    [ -x "$PY" ] || { echo '{"ev":"re","ok":false,"text":"PC chưa cài phần Claude (pc/claude/install)"}'; exit 4; }
+    if ! systemctl --user is-active -q deskbot-claude; then
+      systemctl --user reset-failed deskbot-claude 2>/dev/null
+      systemd-run --user --quiet --collect --unit=deskbot-claude --setenv=WAYLAND_DISPLAY="$WAYLAND_DISPLAY" --setenv=DISPLAY="$DISPLAY" \
+        --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin" "$PY" "$D/deskbot-claude" >/dev/null 2>&1
+    fi
+    DESKBOT_PHONE=${SSH_CONNECTION%% *} exec "$PY" -u "$D/link.py" ;;
+  say)
+    D=$HOME/.local/share/deskbot-claude
+    [ -x "$D/venv/bin/python" ] && ls "$D"/voice/*.onnx >/dev/null 2>&1 || exit 4
+    exec "$D/venv/bin/python" "$D/deskbot-say" ;;
+  stop)
+    n=0
+    for p in /proc/[0-9]*; do
+      [ -O "$p" ] && [ "${p#/proc/}" != $$ ] && tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx DESKBOT_JOB=1 && kill "${p#/proc/}" 2>/dev/null && n=$((n+1))
+    done 2>/dev/null
+    echo "stopped $n" ;;
   modes)
     MODES=$HOME/.config/j2-pc/modes; [ -f "$MODES" ] || { echo "no modes (~/.config/j2-pc/modes)"; exit 0; }
     sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$MODES" | while IFS='|' read -r n d _; do printf '%s\t%s\n' "$(trim "$n")" "$(trim "$d")"; done ;;
@@ -301,5 +324,5 @@ flush()
     line=$(sed -e '/^[[:space:]]*#/d' "$MODES" 2>/dev/null | while IFS='|' read -r n d c; do [ "$(trim "$n")" = "$name" ] && { printf '%s' "$c"; break; }; done)
     [ -n "$line" ] || { echo "no mode $name"; exit 2; }
     timeout 30 bash -c "$(declare -f launch um press); $line" 2>&1 | head -c 1000; echo "mode $name on" ;;
-  *) echo "usage: list | run NAME [ARG] | confirm CODE | sh | sh-pass | apps | running | open APP | close APP | windows | win ACTION [WINDOW] | type | key COMBO | clip-get | clip-set | screen | screen-text | stats | at SECONDS | at-list | at-cancel NAME | when-exit PATTERN | watch | modes | mode NAME"; exit 2 ;;
+  *) echo "usage: list | run NAME [ARG] | confirm CODE | sh | sh-pass | apps | running | open APP | close APP | windows | win ACTION [WINDOW] | type | key COMBO | clip-get | clip-set | screen | screen-text | stats | at SECONDS | at-list | at-cancel NAME | when-exit PATTERN | watch | claude | say | stop | modes | mode NAME"; exit 2 ;;
 esac

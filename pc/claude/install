@@ -1,0 +1,21 @@
+#!/bin/bash
+# Claude Code by voice: installs the session server and the local Vietnamese
+# voice for this user, in ~/.local/share/deskbot-claude. Needs uv, ffmpeg and
+# Claude Code itself (signed in). Run again to update.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+D=$HOME/.local/share/deskbot-claude
+mkdir -p "$D/voice"
+[ -x "$D/venv/bin/python" ] || uv venv -q "$D/venv"
+[ "${1:-}" = files ] || uv pip install -q --python "$D/venv/bin/python" claude-agent-sdk piper-tts
+install -m644 "$here"/{prose.py,link.py,deskbot-claude,deskbot-say} "$D/"
+V=vi_VN-vais1000-medium
+B=https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium
+for f in $V.onnx $V.onnx.json; do
+	[ -s "$D/voice/$f" ] || { curl -fL --progress-bar -o "$D/voice/$f.part" "$B/$f" && mv "$D/voice/$f.part" "$D/voice/$f"; }
+done
+install -Dm755 "$here/../j2-pc-agent" "$HOME/.local/bin/j2-pc-agent"
+if [ ! -f "$HOME/.config/j2-pc/claude.json" ]; then
+	install -Dm600 "$here/claude.json.example" "$HOME/.config/j2-pc/claude.json"
+fi
+echo "installed in $D; folders Claude may be asked for by name: ~/.config/j2-pc/claude.json"

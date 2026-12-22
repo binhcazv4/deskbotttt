@@ -97,7 +97,7 @@ Bản J2 bổ sung wake_local.py với libmuse_wakeword.so ARMv7 và lệnh j2-w
 
 ## Xiaozhi điều khiển J2 và máy tính (MCP)
 
-Client báo `features.mcp` trong `hello`. Server Xiaozhi tự lấy danh sách tool trên thiết bị (`src/mcp.rs`). Không có tool chạy lệnh tuỳ ý.
+Client báo `features.mcp` trong `hello`. Server Xiaozhi tự lấy danh sách tool trên thiết bị (`src/mcp.rs`). Trên V50S (giao diện mắt) nó chạy được mọi lệnh, nhưng lệnh nào thay đổi gì đó đều phải chạm trên màn hình: xem mục V50S bên dưới.
 
 - J2: `self.get_device_status`, `self.audio_speaker.set_volume`, `self.screen.set_brightness`, `self.screen.set_power`, `self.face.set_emotion`.
 - Máy tính: `self.pc.wake` (Wake-on-LAN), `self.pc.run` (lệnh do máy tính định nghĩa).
@@ -138,3 +138,25 @@ Wake-on-LAN cần bật trong BIOS và card mạng (`nmcli con modify "<kết n�
 - Giọng nói: "ngủ đi" hoặc "đi ngủ". Xiaozhi gọi `self.screen.set_power`. DeskBot ngắt cuộc trò chuyện, tắt màn hình, rồi `j2-sleepd` cho máy ngủ.
 - Từ máy khác: `ssh j2 j2-deskbot --sleep` / `ssh j2 j2-deskbot --wake` (SIGUSR2 / SIGUSR1). Gói SSH đánh thức SoC qua WoWLAN, sau đó màn hình bật và Xiaozhi kết nối lại trong khoảng 3 giây. Nếu DeskBot chưa chạy, `--wake` sẽ mở nó.
 - Khi máy đã ngủ, mic tắt nên không gọi được bằng giọng nói. Ngoại lệ là "Hey Muse" khi đang cắm sạc (`j2-wake on`). Kernel chưa nhận từ khoá trong suspend (VOW).
+
+## V50S: điều khiển mọi thứ bằng giọng nói, xác nhận bằng chạm
+
+Chỉ có khi DeskBot chạy trong giao diện mắt của cheip-shell (`DESKBOT_FACE=morph`). Server giọng nói chỉ *đề nghị*; điện thoại quyết định.
+
+- `src/guard.rs`: phân mức lệnh. Chỉ xem: chạy ngay, hiện trên màn hình. Thay đổi: chạm. Nguy hiểm (xoá, flash, tắt máy, mạng, sudo...): giữ 2 giây. Không bao giờ: phân vùng persist/modem/boot_a..., bảng phân vùng, chính DeskBot, lệnh có ký tự ẩn. Luật nằm trong chương trình, không tool hay cài đặt nào đổi được. Đây là danh sách nhận dạng, không phải hộp cát: vẫn phải đọc lệnh trước khi chạm.
+- Mọi kết quả đi qua `redact()` trước khi gửi lên server giọng nói (mật khẩu, token, khoá riêng, mã dài).
+- `src/act.rs`: hỏi, chạy, dừng, nhật ký (`history.jsonl`), hoàn tác cài đặt. Lệnh bash đã chạy không hoàn tác được.
+- Dừng khẩn cấp: giữ phím giảm âm lượng 1,5 giây, hoặc nói "dừng hết".
+- `src/own.rs`: cài đặt DeskBot tự đổi được (`config.json`, sập trong 60 giây đầu thì tự quay lại bản trước) và lệnh tắt được dạy (`shortcuts.json`).
+- Tool chạy ở luồng riêng. Quá 20 giây (đang chờ chạm) thì trả "chưa xong"; kết quả hiện trên màn hình và ở `self.phone.last_result`.
+
+### Claude Code trên máy tính
+
+```sh
+pc/claude/install        # cần uv, ffmpeg, Claude Code đã đăng nhập
+```
+
+- `pc/claude/deskbot-claude` chạy Claude Code qua Agent SDK chính thức, tự khởi động khi điện thoại nối vào, tự tắt khi không ai dùng. Mọi yêu cầu quyền được chuyển lên điện thoại; máy tính không tự trả lời thay.
+- `~/.config/j2-pc/claude.json`: `projects` (tên gọi -> thư mục), `default`, `model`, `terminal`.
+- Khi xong, điện thoại đọc tóm tắt bằng giọng Piper chạy trên máy tính (VAIS1000, CC BY 4.0). Server giọng nói không nhận nội dung đó, trừ khi bạn hỏi Xiaozhi về câu trả lời của Claude.
+- Màn hình tắt: máy tính gõ cửa cổng SSH của điện thoại để đánh thức Wi-Fi, rồi báo bằng thông báo.

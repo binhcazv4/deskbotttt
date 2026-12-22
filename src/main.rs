@@ -5,9 +5,13 @@
 //! in the corner ends it. The face is this same program run as a child
 //! (`deskbot --face`, see face.rs).
 
+mod act;
+mod claude;
 mod face;
+mod guard;
 mod mcp;
 mod muse;
+mod own;
 mod playback;
 mod power;
 use playback::Speaker;
@@ -40,7 +44,17 @@ static DARK:AtomicBool=AtomicBool::new(false);
 /// the sudo password typed on the face (MORPH): Some(None) = cancelled
 pub static PASS: (std::sync::Mutex<Option<Option<String>>>, std::sync::Condvar) =
     (std::sync::Mutex::new(None), std::sync::Condvar::new());
-enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>) }
+enum Ev { Volume(u32,bool), Power, Act(&'static str), Down, Up, Exit, Home, Rot(u32), Mic(u32, Vec<u8>),
+    /// a tool has finished: (session, answer)
+    Reply(String, Value) }
+
+/// the face's stdin: any thread may tell the face something
+static FACE_IN: std::sync::Mutex<Option<ChildStdin>> = std::sync::Mutex::new(None);
+pub fn face_send(s: &str) { if let Some(i) = FACE_IN.lock().unwrap().as_mut() { let _ = writeln!(i, "{s}"); } }
+/// what the face was last told to be (READY, LISTENING, ...)
+pub static STATE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// the screen is on (the shell says so when it owns it)
+pub static LIT: AtomicBool = AtomicBool::new(true);
 
 /// battery class dir: J2 `battery`, V50S `qcom-battery`
 pub fn bat() -> &'static str {
@@ -64,7 +78,7 @@ fn log(s: &str) {
 // ------------------------------------------------------------- face ----
 
 /// The face process; Home ends it so the shell gets the hwcomposer back
-struct Face { child: Option<(Child, ChildStdin)>, state: String }
+struct Face { child: Option<Child>, state: String }
 
 impl Face {
     fn screen(&mut self,dark:bool){
@@ -139,6 +153,19 @@ impl Face {
                                 PASS.1.notify_all();
                                 continue;
                             }
+                            if let Some(a) = l.strip_prefix("@IN ask ") { act::answered(a); continue; }
+                            if let Some(a) = l.strip_prefix("@IN did ") { act::did(a); continue; }
+                            if let Some(a) = l.strip_prefix("@IN claude ") { claude::choose(a.trim()); continue; }
+                            match l.as_str() {
+                                "@IN asks" => { act::reshow(); continue; }
+                                "@IN stop" => { std::thread::spawn(act::stop_all); continue; }
+                                "@IN read" => { std::thread::spawn(|| { let _ = claude::read("", true); }); continue; }
+                                "@IN halt" => { std::thread::spawn(|| { let _ = claude::op("interrupt", "", ""); }); continue; }
+                                "@IN pc" => { std::thread::spawn(|| { if let Err(e) = claude::op("open", "", "") { act::card("Claude", "mở trên máy tính", &e, "fail"); } }); continue; }
+                                "@IN light" => { LIT.store(true, Ordering::Relaxed); claude::lit(); continue; }
+                                "@IN dark" => { LIT.store(false, Ordering::Relaxed); act::hush(); continue; }
+                                _ => {}
+                            }
                             let e = match l.as_str() {
                                 "@IN down" => Ev::Down, "@IN up" => Ev::Up,
                                 "@IN pet" => Ev::Act("pet"), "@IN exit" => Ev::Exit, _ => continue,
@@ -147,7 +174,8 @@ impl Face {
                         }
                     });
                 }
-                self.child = Some((c, stdin));
+                self.child = Some(c);
+                *FACE_IN.lock().unwrap() = Some(stdin);
                 self.send(&format!("@ROT {}", ROT.load(Ordering::Relaxed)));
                 let s = self.state.clone();
                 if !s.is_empty() { self.send(&s); }
@@ -156,25 +184,28 @@ impl Face {
         }
     }
     fn stop(&mut self) {
-        if let Some((mut c, mut stdin)) = self.child.take() {
+        if let Some(mut c) = self.child.take() {
             // Keep the pipe open until the child has finished its closing frames.
-            let _=writeln!(stdin,"@BYE");
+            face_send("@BYE");
             for _ in 0..20 {
-                if let Ok(Some(_)) = c.try_wait() { return; }
+                if let Ok(Some(_)) = c.try_wait() { *FACE_IN.lock().unwrap() = None; return; }
                 std::thread::sleep(Duration::from_millis(100));
             }
             let _ = c.kill();
             let _ = c.wait();
+            *FACE_IN.lock().unwrap() = None;
         }
     }
     fn send(&mut self, s: &str) {
         if DARK.load(Ordering::Relaxed) && (s.starts_with("@LVL") || s.starts_with("@ACT")){return}
-        if let Some((_, stdin)) = &mut self.child { let _ = writeln!(stdin, "{s}"); }
+        face_send(s);
     }
     fn show(&mut self, s: &str) {
         if self.state != s { log(s); }
         self.state = s.to_string();
-        self.send(s);
+        *STATE.lock().unwrap() = s.to_string();
+        // (Claude's answer is being read aloud: the face goes on speaking)
+        if !act::SAYING.load(Ordering::Relaxed) { self.send(s); }
     }
 }
 
@@ -587,7 +618,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                         } else { face.show("READY"); }
                     }
                     (Some("mcp"), _) => {
-                        if let Some(p) = mcp::handle(face, &msg["payload"]) {
+                        if let Some(p) = mcp::handle(face, &msg["payload"], tx, &sid) {
                             send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p})).map_err(|e| e.to_string())?;
                         }
                     }
@@ -613,7 +644,10 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
             if matches!(e, Ev::Down | Ev::Exit | Ev::Home | Ev::Power) {
                 if let Some(mut d) = det.0.take() { stop_child(&mut d); det_at = Instant::now(); }
             }
+            // a touch while Claude's answer is read aloud only ends that
+            if matches!(e, Ev::Down | Ev::Act("pet")) && act::hush() { continue; }
             match e {
+                Ev::Reply(s, p) if s == sid => { send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p})).map_err(|e| e.to_string())?; }
                 Ev::Exit => return finish(mic, out, Ok(End::Exit)),
                 Ev::Home => return finish(mic, out, Ok(End::Home)),
                 Ev::Volume(v,up) => face.volume(v,up),
@@ -679,7 +713,7 @@ fn session(mut ws: Ws, sid: String, rate: u32, face: &mut Face, tx: &Sender<Ev>,
                 }
                 Ev::Mic(g, f) if g == gen && mic.is_some() => {
                     // no echo cancelling: while it speaks the mic is not sent
-                    if out.is_some() { continue; }
+                    if out.is_some() || act::SAYING.load(Ordering::Relaxed) { continue; }
                     let samples = agc.process(&f);
                     let n = unsafe { (opus.encode)(enc, samples.as_ptr(), 960, packet.as_mut_ptr(), 1500) };
                     if n <= 0 { break; }
@@ -779,6 +813,7 @@ fn main() {
     let (tx, rx) = channel();
     let _ = TOUCH.set(std::sync::Mutex::new(tx.clone()));
     playback::init();
+    own::init();
     let mut face = Face { child: None, state: String::new() };
     face.start();
     if !borrowed() {
@@ -796,6 +831,7 @@ fn main() {
             if tx.send(Ev::Power).is_err() { break; }
         }
     }); }
+    claude::begin();
     loop {
         if TERM.load(Ordering::Relaxed){break;}
         let mut wake=false;
@@ -829,4 +865,5 @@ fn main() {
     face.screen(false);
     accel(false);
     face.stop();
+    own::accept();
 }

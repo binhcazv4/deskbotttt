@@ -1,0 +1,4 @@
+{
+  "projects": {},
+  "terminal": ["kitty", "--directory", "{dir}"]
+}

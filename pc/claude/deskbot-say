@@ -1,0 +1,31 @@
+"""stdin text -> 16 kHz mono S16 PCM on stdout, with a Vietnamese voice that
+runs on this computer (Piper, VAIS1000). Nothing leaves the computer."""
+import subprocess
+import sys
+import warnings
+from pathlib import Path
+
+warnings.filterwarnings("ignore")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from prose import clean, redact  # noqa: E402
+from piper import PiperVoice, SynthesisConfig  # noqa: E402
+
+text = redact(clean(sys.stdin.read()))[:6000]
+if not text:
+    sys.exit(2)
+model = next((Path(__file__).resolve().parent / "voice").glob("*.onnx"))
+v = PiperVoice.load(str(model))
+ff = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(v.config.sample_rate), "-ac", "1", "-i", "-",
+                       "-af", "highpass=f=90", "-f", "s16le", "-ar", "16000", "-ac", "1", "-flush_packets", "1", "-"], stdin=subprocess.PIPE)
+try:
+    for line in text.split("\n"):
+        for c in v.synthesize(line, SynthesisConfig(volume=0.7)):
+            ff.stdin.write(c.audio_int16_bytes + b"\0\0" * int(v.config.sample_rate * 0.12))
+            ff.stdin.flush()
+except BrokenPipeError:
+    pass
+try:
+    ff.stdin.close()
+except BrokenPipeError:
+    pass
+sys.exit(ff.wait())
