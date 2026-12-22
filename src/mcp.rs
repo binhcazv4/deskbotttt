@@ -643,10 +643,10 @@ fn own_tools() -> Vec<Value> {
     ];
     if pc_conf("host").is_some() {
         v.extend([
-            t("self.claude.start", "Mở một phiên Claude Code (trợ lý lập trình) trên máy tính và giao việc. text: yêu cầu của người dùng, viết lại đầy đủ, rõ ràng, không thêm ý. continue=true: nói tiếp cuộc trò chuyện gần nhất của dự án đó.", json!({"text": st("yêu cầu cho Claude"), "project": st("tên dự án hoặc thư mục; trống: mặc định"), "name": st("tên phiên ngắn"), "continue": {"type": "boolean"}}), &["text"]),
+            t("self.claude.start", "Mở một phiên Claude Code (trợ lý lập trình) trên máy tính và giao việc. Tên Claude hay bị nghe nhầm thành \"con\", \"cờ lốt\", \"cốt\", \"cloud\", \"clao\": \"mở con ở dự án X\", \"con trả lời gì rồi\" đều là nói Claude. text: yêu cầu của người dùng, viết lại đầy đủ, rõ ràng, không thêm ý. continue=true: nói tiếp cuộc trò chuyện gần nhất của dự án đó.", json!({"text": st("yêu cầu cho Claude"), "project": st("tên dự án hoặc thư mục; trống: mặc định"), "name": st("tên phiên ngắn"), "continue": {"type": "boolean"}}), &["text"]),
             t("self.claude.send", "Nói tiếp với một phiên Claude Code đang mở.", json!({"text": st("nội dung"), "session": st("tên phiên; trống: phiên đang hiện")}), &["text"]),
             t("self.claude.status", "Các phiên Claude Code: phiên nào đang làm, đang chờ người dùng, đã xong.", json!({}), &[]),
-            t("self.claude.read", "Câu trả lời mới nhất của Claude (chỉ lời văn, không có code). aloud=true: điện thoại tự đọc to toàn bộ, dùng khi người dùng muốn nghe chi tiết.", json!({"session": st("tên phiên"), "aloud": {"type": "boolean"}}), &[]),
+            t("self.claude.read", "Dùng khi hỏi Claude (hay bị nghe thành \"con\", \"cờ lốt\", \"cloud\") trả lời gì, làm xong chưa. Câu trả lời mới nhất của Claude (chỉ lời văn, không có code). aloud=true: điện thoại tự đọc to toàn bộ, dùng khi người dùng muốn nghe chi tiết.", json!({"session": st("tên phiên"), "aloud": {"type": "boolean"}}), &[]),
             t("self.claude.control", "stop: dừng việc đang làm; close: đóng phiên; open_on_computer: mở phiên đó trong cửa sổ terminal trên máy tính; show_question: hiện lại câu hỏi đang chờ; projects: các dự án.", json!({"action": {"type": "string", "enum": ["stop", "close", "open_on_computer", "show_question", "projects"]}, "session": st("tên phiên")}), &["action"]),
         ]);
     }
