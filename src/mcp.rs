@@ -8,24 +8,52 @@ use super::*;
 const BL: &str = "/sys/class/backlight/panel";
 
 
-/// /data/deskbot/pc: "host=user@ip", "mac=aa:bb:..", "key=/root/.ssh/pc_agent" lines
+/// /data/deskbot/pc: "host=user@ip", "mac=aa:bb:..", "key=/root/.ssh/pc_agent" lines;
+/// "name=computer.local" finds it again when the router gave it another address,
+/// "alias=NAME" is the known_hosts entry that has to match, whatever the address
 pub fn pc_conf(k: &str) -> Option<String> {
     rd("pc").lines().find_map(|l| l.strip_prefix(&format!("{k}=")).map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
+}
+
+/// when the computer last answered, and when it was last not found
+static SEEN: std::sync::Mutex<(Option<Instant>, Option<Instant>)> = std::sync::Mutex::new((None, None));
+
+/// user@address. Looked at before a command goes out and never after: a command
+/// that may have started is not sent a second time
+fn pc_host() -> String {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let host = pc_conf("host").unwrap_or_default();
+    let Some(name) = pc_conf("name") else { return host };
+    let recent = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+    let mut seen = SEEN.lock().unwrap();
+    if recent(seen.0) || recent(seen.1) { return host; }
+    let up = |h: &str| (h, 22).to_socket_addrs().ok().and_then(|mut a| a.find(|a| a.is_ipv4() && TcpStream::connect_timeout(a, Duration::from_millis(1500)).is_ok()));
+    let (user, ip) = host.split_once('@').unwrap_or(("root", &host));
+    if up(ip).is_some() { seen.0 = Some(Instant::now()); return host; }
+    let Some(a) = up(&name) else { seen.1 = Some(Instant::now()); return host };
+    let new = format!("{user}@{}", a.ip());
+    let conf: String = rd("pc").lines().map(|l| if l.starts_with("host=") { format!("host={new}\n") } else { format!("{l}\n") }).collect();
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::write("pc.new", conf).and_then(|_| std::fs::set_permissions("pc.new", std::fs::Permissions::from_mode(0o600))).and_then(|_| std::fs::rename("pc.new", "pc"));
+    log("pc: found at another address");
+    seen.0 = Some(Instant::now());
+    new
 }
 
 /// the PC agent with one verb
 pub fn pc_cmd(verb: &str) -> Command {
     let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
     let mut c = Command::new("ssh");
-    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &pc_conf("host").unwrap_or_default(), verb]);
+    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key]);
+    if let Some(a) = pc_conf("alias") { c.args(["-o", &format!("HostKeyAlias={a}"), "-o", "StrictHostKeyChecking=yes"]); }
+    c.args([&pc_host(), verb]);
     c
 }
 
 /// runs "list" or "run NAME ARG" through the restricted key; the PC decides what exists
 pub fn pc_ssh(cmd: &str) -> Result<String, String> {
-    let host = pc_conf("host").ok_or("no host in /data/deskbot/pc")?;
-    let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
-    let o = Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &host, cmd])
+    pc_conf("host").ok_or("no host in /data/deskbot/pc")?;
+    let o = pc_cmd(cmd)
         .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
     if o.status.success() { Ok(text) } else if o.status.code() == Some(255) { Err("máy tính không kết nối được (đang tắt?)".into()) } else { Err(text) }
@@ -34,9 +62,8 @@ pub fn pc_ssh(cmd: &str) -> Result<String, String> {
 /// a verb of the PC agent with text on its stdin: (output, exit code)
 fn pc_ssh_in(verb: &str, input: &str) -> Result<(String, i32), String> {
     use std::io::Write as _;
-    let host = pc_conf("host").ok_or("no host in pc")?;
-    let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
-    let mut c = Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &host, verb])
+    pc_conf("host").ok_or("no host in pc")?;
+    let mut c = pc_cmd(verb)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     if let Some(mut i) = c.stdin.take() { let _ = i.write_all(input.as_bytes()); }
     let o = c.wait_with_output().map_err(|e| e.to_string())?;
@@ -133,9 +160,8 @@ fn pc_commands() -> Vec<(String, String)> {
 
 /// a verb of the PC agent whose stdout is bytes (the screen JPEG)
 fn pc_raw(verb: &str) -> Result<Vec<u8>, String> {
-    let host = pc_conf("host").ok_or("no host in pc")?;
-    let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
-    let o = Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &host, verb])
+    pc_conf("host").ok_or("no host in pc")?;
+    let o = pc_cmd(verb)
         .stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| e.to_string())?;
     if o.status.code() == Some(255) { return Err("máy tính không kết nối được (đang tắt?)".into()); }
     if !o.status.success() || o.stdout.is_empty() { return Err("không chụp được màn hình máy tính".into()); }

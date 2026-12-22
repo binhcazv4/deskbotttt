@@ -160,3 +160,4 @@ pc/claude/install        # cần uv, ffmpeg, Claude Code đã đăng nhập
 - `~/.config/j2-pc/claude.json`: `projects` (tên gọi -> thư mục), `default`, `model`, `terminal`.
 - Khi xong, điện thoại đọc tóm tắt bằng giọng Piper chạy trên máy tính (VAIS1000, CC BY 4.0). Server giọng nói không nhận nội dung đó, trừ khi bạn hỏi Xiaozhi về câu trả lời của Claude.
 - Màn hình tắt: máy tính gõ cửa cổng SSH của điện thoại để đánh thức Wi-Fi, rồi báo bằng thông báo.
+- File `pc` trên điện thoại có thể có `name=máy.local` (router đổi địa chỉ thì tự tìm lại theo tên) và `alias=TÊN` (mục trong `known_hosts` phải khớp, dù địa chỉ nào).
