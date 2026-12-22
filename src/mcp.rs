@@ -79,6 +79,72 @@ fn pc_commands() -> Vec<(String, String)> {
     }).collect()
 }
 
+/// a verb of the PC agent whose stdout is bytes (the screen JPEG)
+fn pc_raw(verb: &str) -> Result<Vec<u8>, String> {
+    let host = pc_conf("host").ok_or("no host in pc")?;
+    let key = pc_conf("key").unwrap_or("/root/.ssh/pc_agent".into());
+    let o = Command::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-i", &key, &host, verb])
+        .stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if o.status.code() == Some(255) { return Err("máy tính không kết nối được (đang tắt?)".into()); }
+    if !o.status.success() || o.stdout.is_empty() { return Err("không chụp được màn hình máy tính".into()); }
+    Ok(o.stdout)
+}
+
+/// the server's image explainer (initialize.capabilities.vision): url, token
+pub static VISION: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
+    let (url, token) = VISION.lock().unwrap().clone().ok_or("no vision")?;
+    let (mac, uid) = device_ids();
+    let b = "----deskbot7MA4YWxkTrZu0gW";
+    let mut body = Vec::with_capacity(jpeg.len() + 512);
+    body.extend_from_slice(format!("--{b}\r\nContent-Disposition: form-data; name=\"question\"\r\n\r\n{question}\r\n").as_bytes());
+    body.extend_from_slice(format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"screen.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").as_bytes());
+    body.extend_from_slice(jpeg);
+    body.extend_from_slice(format!("\r\n--{b}--\r\n").as_bytes());
+    let mut r = ureq::post(&url).timeout(Duration::from_secs(30))
+        .set("Device-Id", &mac).set("Client-Id", &uid)
+        .set("Content-Type", &format!("multipart/form-data; boundary={b}"));
+    if !token.is_empty() {
+        let t = token.strip_prefix("Bearer ").unwrap_or(&token);
+        r = r.set("Authorization", &format!("Bearer {t}"));
+    }
+    let v: Value = r.send_bytes(&body).map_err(|e| format!("vision: {e}"))?.into_json().map_err(|e| format!("vision: {e}"))?;
+    if v["success"].as_bool() == Some(false) { return Err(format!("vision: {}", v["message"])); }
+    Ok(v["text"].as_str().map(String::from).unwrap_or_else(|| v.to_string()))
+}
+
+/// what is on the computer's screen: the server's vision model when it has
+/// one, the screen's text (OCR) when the PC has tesseract, and the windows
+fn pc_look(question: &str) -> Result<Value, String> {
+    let windows = pc_ssh("windows")?;
+    let mut r = json!({"windows": windows});
+    let q = if question.trim().is_empty() { "Mô tả ngắn gọn màn hình máy tính này: đang mở gì, có lỗi hay thông báo gì quan trọng." } else { question };
+    if VISION.lock().unwrap().is_some() {
+        match pc_raw("screen").and_then(|j| explain(&j, q)) {
+            Ok(t) => { r["screen"] = json!(t); return Ok(r); }
+            Err(e) => { log(&format!("look: {e}")); r["vision_error"] = json!(e); }
+        }
+    }
+    match pc_ssh("screen-text") {
+        Ok(t) => { r["screen_text"] = json!(t); }
+        Err(e) if e.contains("NO_OCR") => { r["note"] = json!("chỉ có danh sách cửa sổ (máy chủ không có vision, PC chưa cài tesseract)"); }
+        Err(e) => { r["note"] = json!(e); }
+    }
+    Ok(r)
+}
+
+/// work modes, fresh when the PC answers, else the last list seen
+fn pc_modes() -> Vec<(String, String)> {
+    let text = match pc_ssh("modes") {
+        Ok(t) => { let _ = std::fs::write("pc-modes", &t); t }
+        Err(_) => rd("pc-modes"),
+    };
+    text.lines().filter_map(|l| { let mut c = l.split('\t'); Some((c.next()?.to_string(), c.next()?.to_string())) }).collect()
+}
+
+fn word(s: &str, n: usize) -> String { s.chars().filter(|c| c.is_alphanumeric() || "._+-".contains(*c)).take(n).collect() }
+
 fn wake() -> Result<Value, String> {
     let mac = pc_conf("mac").ok_or("no mac in /data/deskbot/pc")?;
     let b: Vec<u8> = mac.split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
@@ -120,7 +186,42 @@ fn tools() -> Value {
             json!({"name": "self.pc.close_app",
                 "description": "Tắt một ứng dụng đang chạy trên máy tính theo tên hoặc id.",
                 "inputSchema": obj(json!({"app": {"type": "string"}}), &["app"])}),
+            json!({"name": "self.pc.look",
+                "description": "Nhìn màn hình máy tính: trả về mô tả (hoặc chữ trên màn hình) và danh sách cửa sổ. Dùng khi người dùng hỏi trên máy đang mở gì, đọc lỗi, đọc nội dung trên màn hình.",
+                "inputSchema": obj(json!({"question": {"type": "string", "description": "điều cần biết về màn hình, ví dụ: lỗi gì đang hiện"}}), &[])}),
+            json!({"name": "self.pc.windows",
+                "description": "Danh sách cửa sổ trên máy tính: id, ứng dụng, tiêu đề, màn hình, focused.",
+                "inputSchema": obj(json!({}), &[])}),
+            json!({"name": "self.pc.window",
+                "description": "Điều khiển cửa sổ trên máy tính. window: id, tên ứng dụng hoặc một từ trong tiêu đề (bỏ trống = cửa sổ đang chọn). workspace: số, với action=workspace. lock: khoá máy; screen-off/screen-on: tắt/bật màn hình.",
+                "inputSchema": obj(json!({"action": {"type": "string", "enum": ["focus", "close", "kill", "minimize", "restore", "fullscreen", "maximize", "float", "center", "next", "prev", "workspace", "lock", "screen-off", "screen-on"]},
+                    "window": {"type": "string"}, "workspace": {"type": "integer"}}), &["action"])}),
+            json!({"name": "self.pc.type_text",
+                "description": "Gõ đoạn chữ vào cửa sổ đang chọn trên máy tính (như gõ bàn phím).",
+                "inputSchema": obj(json!({"text": {"type": "string"}}), &["text"])}),
+            json!({"name": "self.pc.press_keys",
+                "description": "Bấm phím hoặc tổ hợp phím trên máy tính, ví dụ ctrl+c, ctrl+shift+t, alt+F4, super+Return, Escape, Enter. Nhiều lần bấm: cách nhau bởi dấu cách.",
+                "inputSchema": obj(json!({"keys": {"type": "string"}}), &["keys"])}),
+            json!({"name": "self.pc.clipboard",
+                "description": "Clipboard của máy tính: action=get đọc nội dung, action=set đặt nội dung text.",
+                "inputSchema": obj(json!({"action": {"type": "string", "enum": ["get", "set"]}, "text": {"type": "string"}}), &["action"])}),
+            json!({"name": "self.pc.stats",
+                "description": "Tình trạng máy tính: CPU, RAM, swap, nhiệt độ, ổ đĩa, pin, thời gian chạy, tiến trình nặng nhất.",
+                "inputSchema": obj(json!({}), &[])}),
+            json!({"name": "self.pc.schedule",
+                "description": "Hẹn giờ chạy lệnh bash trên máy tính. action=add: sau seconds giây chạy command (ví dụ tắt máy sau 30 phút: seconds=1800, command=systemctl poweroff); action=list: các lệnh đã hẹn; action=cancel: huỷ theo name từ list. Trước khi hẹn tắt máy hay xoá dữ liệu: nói rõ và chờ người dùng đồng ý.",
+                "inputSchema": obj(json!({"action": {"type": "string", "enum": ["add", "list", "cancel"]}, "seconds": {"type": "integer"}, "command": {"type": "string"}, "name": {"type": "string"}}), &["action"])}),
+            json!({"name": "self.pc.notify_when_done",
+                "description": "Theo dõi một tiến trình trên máy tính (tên hoặc một phần dòng lệnh, ví dụ cargo, make, wget); khi nó chạy xong thì báo lên điện thoại.",
+                "inputSchema": obj(json!({"process": {"type": "string"}}), &["process"])}),
         ] { t.as_array_mut().unwrap().push(tool); }
+    }
+    if pc_conf("host").is_some() {
+        let modes = pc_modes();
+        let list: Vec<String> = modes.iter().map(|(n, d)| format!("{n}: {d}")).collect();
+        t.as_array_mut().unwrap().push(json!({"name": "self.pc.mode",
+            "description": format!("Bật một chế độ làm việc trên máy tính (mở sẵn ứng dụng, tắt thứ gây xao nhãng...). Có:\n{}", if list.is_empty() { "(chưa có, sửa ~/.config/j2-pc/modes trên máy tính)".to_string() } else { list.join("\n") }),
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "enum": modes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}}, "required": ["name"]}}));
     }
     if !cmds.is_empty() {
         let list: Vec<String> = cmds.iter().map(|(n, d)| format!("{n}: {d}")).collect();
@@ -186,8 +287,17 @@ pub fn handle(face: &mut Face, req: &Value) -> Option<Value> {
     let ok = |r: Value| Some(json!({"jsonrpc": "2.0", "id": id, "result": r}));
     let err = |c: i32, m: String| Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": m}}));
     match method {
-        "initialize" => ok(json!({"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
-            "serverInfo": {"name": "deskbot-j2", "version": env!("CARGO_PKG_VERSION")}})),
+        "initialize" => {
+            let v = &req["params"]["capabilities"]["vision"];
+            if let Some(url) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
+                *VISION.lock().unwrap() = Some((url.to_string(), v["token"].as_str().unwrap_or("").to_string()));
+                log("mcp: server has vision");
+            } else {
+                log("mcp: server has no vision");
+            }
+            ok(json!({"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "deskbot-j2", "version": env!("CARGO_PKG_VERSION")}}))
+        }
         "tools/list" => ok(json!({"tools": tools()})),
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
@@ -235,6 +345,53 @@ pub fn handle(face: &mut Face, req: &Value) -> Option<Value> {
                     }
                     None => Err("app?".into()),
                 },
+                "self.pc.look" => pc_look(a["question"].as_str().unwrap_or("")),
+                "self.pc.windows" => pc_ssh("windows").map(|o| json!({"windows": o})),
+                "self.pc.window" => {
+                    let act = word(a["action"].as_str().unwrap_or(""), 20);
+                    let target = if act == "workspace" {
+                        a["workspace"].as_i64().map(|n| n.to_string()).unwrap_or_default()
+                    } else { a["window"].as_str().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._+-".contains(*c)).take(60).collect() };
+                    if act.is_empty() { Err("action?".into()) } else { pc_ssh(&format!("win {act} {target}")).map(|o| json!({"output": o})) }
+                }
+                "self.pc.type_text" => match a["text"].as_str().filter(|t| !t.is_empty()) {
+                    Some(t) => pc_ssh_in("type", t).map(|(o, _)| json!({"output": o})),
+                    None => Err("text?".into()),
+                },
+                "self.pc.press_keys" => {
+                    let keys = a["keys"].as_str().unwrap_or("");
+                    let mut out: Result<Vec<String>, String> = Ok(Vec::new());
+                    for k in keys.split_whitespace().take(10) {
+                        match pc_ssh(&format!("key {}", word(k, 40))) {
+                            Ok(o) => { if let Ok(v) = out.as_mut() { v.push(o); } }
+                            Err(e) => { out = Err(e); break; }
+                        }
+                        std::thread::sleep(Duration::from_millis(60));
+                    }
+                    match out {
+                        Ok(v) if v.is_empty() => Err("keys?".into()),
+                        Ok(v) => Ok(json!({"output": v.join("; ")})),
+                        Err(e) => Err(e),
+                    }
+                }
+                "self.pc.clipboard" => match a["action"].as_str() {
+                    Some("set") => pc_ssh_in("clip-set", a["text"].as_str().unwrap_or("")).map(|(o, _)| json!({"output": o})),
+                    _ => pc_ssh("clip-get").map(|o| json!({"clipboard": o})),
+                },
+                "self.pc.stats" => pc_ssh("stats").map(|o| json!({"stats": o})),
+                "self.pc.schedule" => match a["action"].as_str() {
+                    Some("add") => match (a["seconds"].as_i64(), a["command"].as_str().filter(|c| !c.trim().is_empty())) {
+                        (Some(n), Some(c)) if n > 0 => pc_ssh_in(&format!("at {n}"), c).map(|(o, _)| json!({"output": o})),
+                        _ => Err("seconds và command?".into()),
+                    },
+                    Some("cancel") => pc_ssh(&format!("at-cancel {}", word(a["name"].as_str().unwrap_or(""), 40))).map(|o| json!({"output": o})),
+                    _ => pc_ssh("at-list").map(|o| json!({"scheduled": if o.is_empty() { "không có".to_string() } else { o }})),
+                },
+                "self.pc.notify_when_done" => {
+                    let p: String = a["process"].as_str().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._+-/".contains(*c)).take(80).collect();
+                    if p.trim().is_empty() { Err("process?".into()) } else { pc_ssh(&format!("when-exit {p}")).map(|o| json!({"output": o})) }
+                }
+                "self.pc.mode" => pc_ssh(&format!("mode {}", word(a["name"].as_str().unwrap_or(""), 40))).map(|o| json!({"output": o})),
                 "self.pc.run" => match a["command"].as_str().filter(|c| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
                     Some(_) if a["confirm"].as_str().is_some_and(|c| !c.is_empty()) => {
                         let code: String = a["confirm"].as_str().unwrap().chars().filter(|c| c.is_ascii_digit()).take(6).collect();

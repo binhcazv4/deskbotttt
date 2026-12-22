@@ -17,6 +17,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 phone() { "$@"; }
 
 install -Dm755 "$here/j2-pc-agent" "$HOME/.local/bin/j2-pc-agent"
+if [ ! -f "$HOME/.config/j2-pc/modes" ]; then
+	install -Dm600 "$here/modes.example" "$HOME/.config/j2-pc/modes"
+fi
 if [ ! -f "$HOME/.config/j2-pc/commands" ]; then
 	install -Dm600 "$here/commands.example" "$HOME/.config/j2-pc/commands"
 fi

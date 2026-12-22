@@ -1,0 +1,6 @@
+# DeskBot work modes: "name | description | bash". Say "chế độ <name>".
+# Helpers: launch CMD..., um ACTION (umbriel msg), press COMBO (keys)
+code | Viết code: mở terminal và trình duyệt | launch kitty; setsid -f gtk-launch brave-browser >/dev/null 2>&1
+phim | Xem phim: tắt Discord và Telegram, mở trình duyệt | pkill -x Discord; pkill -x telegram-deskto; setsid -f gtk-launch brave-browser >/dev/null 2>&1
+tap-trung | Tập trung: tắt Discord và Telegram | pkill -x Discord; pkill -x telegram-deskto; notify-send -a DeskBot "Chế độ tập trung" "Đã tắt Discord và Telegram"
+nghi | Nghỉ: khoá máy và tắt màn hình | loginctl lock-session; sleep 1; um dpms-off

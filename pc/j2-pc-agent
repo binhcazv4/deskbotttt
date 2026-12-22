@@ -16,6 +16,22 @@
 #   open APP        -> starts an app (desktop id or name)
 #   close APP       -> ends an app's processes (desktop id, name or command)
 #   running         -> the apps that run now
+#   windows         -> "id<TAB>app<TAB>title<TAB>output:workspace[<TAB>focused]" (umbriel)
+#   win ACTION [ID] -> focus|close|kill|minimize|restore|fullscreen|maximize|float|
+#                      center|next|prev|workspace N|lock|screen-off|screen-on
+#   type            -> types the stdin text into the focused window (wtype)
+#   key COMBO       -> presses keys, e.g. ctrl+c, super+Return, alt+F4, Escape
+#   clip-get        -> the clipboard text (4000 bytes); clip-set: stdin becomes it
+#   screen          -> a JPEG of the focused output on stdout (grim)
+#   screen-text     -> the text on the focused output (tesseract, if installed)
+#   stats           -> CPU, memory, temperatures, disk, battery, top processes
+#   at SECONDS      -> runs the stdin command once SECONDS from now (systemd timer)
+#   at-list | at-cancel NAME
+#   when-exit PATTERN -> a desktop notification once no process matches PATTERN
+#   watch           -> streams "NOTE<TAB>app<TAB>summary<TAB>body" for each desktop
+#                      notification, until the connection drops
+#   modes | mode NAME -> work modes from ~/.config/j2-pc/modes
+#                      ("name | description | bash", one per line)
 uid=$(id -u)
 export XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
 export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0} DISPLAY=${DISPLAY:-:0}
@@ -81,6 +97,70 @@ run_shell() {
   echo "[exit $rc]"
 }
 
+# ---- windows, keyboard, clipboard, screen --------------------------------
+focused_output() {
+  umbriel outputs 2>/dev/null | awk '/^[^ ]/{o=$1} /Focused: yes/{print o; exit}'
+}
+win_rows() {
+  umbriel windows --json 2>/dev/null | python3 -c '
+import json,sys
+for w in json.load(sys.stdin):
+    t=(w.get("title") or "").replace("\t"," ")[:120]
+    out=w.get("output","") + (" minimized" if w.get("minimized") else "")
+    row=[w["id"], w.get("app_id",""), t, out] + (["focused"] if w.get("focused") else [])
+    print("\t".join(row))'
+}
+# id, app id or a word of the title -> window id
+win_find() {
+  [ -n "$1" ] || return 0
+  win_rows | awk -F'\t' -v q="${1,,}" '$1==q{print $1; exit} tolower($2)==q{print $1; exit} index(tolower($3),q){print $1; exit}'
+}
+um() { umbriel msg "$@" 2>&1 | head -c 300; }
+press() { # ctrl+shift+t -> wtype -M ctrl -M shift -k t -m shift -m ctrl
+  local a=() mods=() k p
+  IFS=+ read -ra p <<<"$1"
+  k=${p[-1]}; unset 'p[-1]'
+  for m in "${p[@]}"; do
+    case "${m,,}" in ctrl|control) m=ctrl;; alt) m=alt;; shift) m=shift;; super|win|meta|logo) m=logo;; *) echo "bad modifier $m"; return 2;; esac
+    mods+=("$m"); a+=(-M "$m")
+  done
+  case "${k,,}" in
+    enter|return) k=Return;; esc|escape) k=Escape;; tab) k=Tab;; space) k=space;; backspace) k=BackSpace;;
+    delete|del) k=Delete;; up) k=Up;; down) k=Down;; left) k=Left;; right) k=Right;; home) k=Home;; end) k=End;;
+    pageup) k=Prior;; pagedown) k=Next;; f[0-9]|f1[0-2]) k=${k^^};;
+  esac
+  [[ "$k" =~ ^[A-Za-z0-9_]+$ ]] || { echo "bad key $k"; return 2; }
+  a+=(-k "$k")
+  for ((i=${#mods[@]}-1; i>=0; i--)); do a+=(-m "${mods[i]}"); done
+  wtype "${a[@]}" && echo "pressed $1"
+}
+stats() {
+  local l; read -r l _ < /proc/loadavg
+  echo "load: $l ($(nproc) cores)"
+  awk '/^cpu /{u=$2+$4; t=$2+$3+$4+$5+$6+$7+$8; print u, t}' /proc/stat > "$XDG_RUNTIME_DIR/j2-cpu.$$"; sleep 0.5
+  awk '/^cpu /{u=$2+$4; t=$2+$3+$4+$5+$6+$7+$8; print u, t}' /proc/stat | { read -r u2 t2; read -r u1 t1 < "$XDG_RUNTIME_DIR/j2-cpu.$$"; echo "cpu: $(( (u2-u1)*100/((t2-t1)>0?(t2-t1):1) ))%"; }
+  rm -f "$XDG_RUNTIME_DIR/j2-cpu.$$"
+  free -m | awk '/^Mem:/{printf "memory: %d/%d MB used\n",$3,$2} /^Swap:/{printf "swap: %d/%d MB\n",$3,$2}'
+  sensors -j 2>/dev/null | python3 -c '
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit()
+out=[]
+for chip,v in d.items():
+    if not isinstance(v,dict): continue
+    for name,f in v.items():
+        if not isinstance(f,dict): continue
+        for k,x in f.items():
+            if k.endswith("_input") and k.startswith("temp") and isinstance(x,(int,float)) and x>0:
+                out.append((x,chip.split("-")[0]+" "+name))
+out.sort(reverse=True)
+print("temps: "+", ".join(f"{n} {t:.0f}C" for t,n in out[:5]))'
+  df -h / /home 2>/dev/null | awk 'NR>1{print "disk " $6 ": " $3 "/" $2 " (" $5 ")"}' | sort -u
+  for b in /sys/class/power_supply/BAT*; do [ -e "$b/capacity" ] && echo "battery: $(cat $b/capacity)% $(cat $b/status)"; done
+  echo "uptime: $(uptime -p)"
+  echo "top:"; ps -eo pcpu,rss,comm --sort=-pcpu | sed -n 2,6p | awk '{printf "  %s%% %dMB %s\n",$1,$2/1024,$3}'
+}
+
 read -r verb name arg <<<"$SSH_ORIGINAL_COMMAND"
 case "$verb" in
   list)
@@ -124,5 +204,102 @@ case "$verb" in
     exe=${exe:-$name}
     [[ "$exe" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "bad name"; exit 2; }
     if pkill -u "$uid" -x "${exe:0:15}"; then echo "closed $exe"; else echo "$exe was not running"; fi ;;
-  *) echo "usage: list | run NAME [ARG] | confirm CODE | sh | sh-pass | apps | running | open APP | close APP"; exit 2 ;;
+  windows) win_rows ;;
+  win)
+    id=$(win_find "$arg")
+    [ -n "$arg" ] && [ -z "$id" ] && [ "$name" != workspace ] && { echo "no window $arg"; exit 2; }
+    case "$name" in
+      focus) [ -n "$id" ] || { echo "which window?"; exit 2; }; um window-focus "$id" ;;
+      close) um window-close $id ;;
+      kill) um window-kill $id ;;
+      minimize) um window-minimize $id ;;
+      restore) um window-restore-minimized ;;
+      fullscreen) [ -n "$id" ] && um window-focus "$id"; um window-toggle-fullscreen ;;
+      maximize) [ -n "$id" ] && um window-focus "$id"; um window-toggle-maximize ;;
+      float) um window-toggle-floating $id ;;
+      center) um window-center ;;
+      next) um window-focus-next ;;
+      prev) um window-focus-previous ;;
+      workspace) [[ "$arg" =~ ^[0-9]+$ ]] || { echo "workspace number?"; exit 2; }; um workspace-focus "$arg" ;;
+      lock) loginctl lock-session && echo locked ;;
+      screen-off) um dpms-off ;;
+      screen-on) um dpms-on ;;
+      *) echo "win: focus|close|kill|minimize|restore|fullscreen|maximize|float|center|next|prev|workspace N|lock|screen-off|screen-on"; exit 2 ;;
+    esac
+    echo "ok $name" ;;
+  type) t=$(head -c 4000); [ -n "$t" ] || { echo "nothing to type"; exit 2; }; wtype -- "$t" && echo "typed ${#t} chars" ;;
+  key) press "$name" ;;
+  clip-get) wl-paste -n 2>/dev/null | head -c 4000; echo ;;
+  clip-set) head -c 100000 | wl-copy && echo "clipboard set" ;;
+  screen)
+    o=$(focused_output)
+    grim ${o:+-o "$o"} -t jpeg -q 70 -s 0.6 - 2>/dev/null ;;
+  screen-text)
+    command -v tesseract >/dev/null || { echo "NO_OCR"; exit 4; }
+    o=$(focused_output)
+    grim ${o:+-o "$o"} -t png - 2>/dev/null | tesseract - - -l "$(tesseract --list-langs 2>/dev/null | grep -qx vie && echo vie+eng || echo eng)" 2>/dev/null | sed '/^[[:space:]]*$/d' | head -c 4000 ;;
+  stats) stats ;;
+  at)
+    [[ "$name" =~ ^[0-9]+$ ]] && [ "$name" -ge 1 ] && [ "$name" -le 604800 ] || { echo "seconds 1..604800"; exit 2; }
+    cmd=$(head -c 4000); [ -n "$cmd" ] || { echo "empty command"; exit 2; }
+    unit=deskbot-at-$(date +%s)
+    systemd-run --user --quiet --unit="$unit" --on-active="${name}s" --timer-property=AccuracySec=1s \
+      --setenv=WAYLAND_DISPLAY="$WAYLAND_DISPLAY" bash -c "$cmd" && echo "scheduled $unit at $(date -d "+$name sec" '+%H:%M:%S %d/%m')" ;;
+  at-list)
+    systemctl --user list-timers --all --no-legend 'deskbot-at-*' 2>/dev/null | while read -r line; do
+      u=$(grep -o 'deskbot-at-[0-9]*' <<<"$line" | head -1); [ -n "$u" ] || continue
+      when=$(systemctl --user show -p NextElapseUSecRealtime --value "$u.timer")
+      what=$(systemctl --user show -p ExecStart --value "$u.service" | grep -o 'argv\[\]=[^;]*' | cut -d' ' -f3- | head -c 150)
+      printf '%s\t%s\t%s\n' "$u" "$when" "$what"
+    done ;;
+  at-cancel) [[ "$name" =~ ^deskbot-at-[0-9]+$ ]] || { echo "name from at-list"; exit 2; }; systemctl --user stop "$name.timer" && echo "cancelled $name" ;;
+  when-exit)
+    q="$name${arg:+ $arg}"
+    pgrep -u "$uid" -f -- "$q" >/dev/null || { echo "nothing matches $q"; exit 2; }
+    systemd-run --user --quiet --unit="deskbot-wait-$(date +%s)" bash -c 'while pgrep -u "$(id -u)" -f -- "$1" >/dev/null; do sleep 5; done; notify-send -a DeskBot "Xong rồi" "$1 đã chạy xong"' _ "$q" \
+      && echo "watching $q" ;;
+  watch)
+    # every Notify call on the session bus, one line each; "PING" every 30 s
+    # so a dropped connection ends the monitor within a minute
+    exec python3 -u -c '
+import os,re,subprocess,sys,threading,time
+mon=subprocess.Popen(["dbus-monitor","--session","type=method_call,interface=org.freedesktop.Notifications,member=Notify"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+lock=threading.Lock()
+def out(s):
+    try:
+        with lock: sys.stdout.write(s+"\n"); sys.stdout.flush()
+    except Exception:
+        mon.kill(); os._exit(0)
+def ping():
+    while True:
+        time.sleep(30); out("PING")
+threading.Thread(target=ping,daemon=True).start()
+c=lambda s: s.replace("\t"," ").replace("\n"," ")[:300]
+args=[]; inside=False
+def flush():
+    global args
+    if len(args)>=5: out("NOTE\t"+c(args[0])+"\t"+c(args[3])+"\t"+c(args[4]))
+    args=[]
+for line in mon.stdout:
+    if line.startswith("method call"):
+        flush(); inside=True; continue
+    if not inside: continue
+    m=re.match(r"^   (string|uint32|int32) (.*)$", line)
+    if m:
+        v=m.group(2)
+        if m.group(1)=="string" and v.startswith("\""): v=v[1:-1]
+        args.append(v)
+    elif not line.startswith("   ") or re.match(r"^   (array|dict)", line):
+        flush(); inside=False
+flush()
+' ;;
+  modes)
+    MODES=$HOME/.config/j2-pc/modes; [ -f "$MODES" ] || { echo "no modes (~/.config/j2-pc/modes)"; exit 0; }
+    sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "$MODES" | while IFS='|' read -r n d _; do printf '%s\t%s\n' "$(trim "$n")" "$(trim "$d")"; done ;;
+  mode)
+    MODES=$HOME/.config/j2-pc/modes
+    line=$(sed -e '/^[[:space:]]*#/d' "$MODES" 2>/dev/null | while IFS='|' read -r n d c; do [ "$(trim "$n")" = "$name" ] && { printf '%s' "$c"; break; }; done)
+    [ -n "$line" ] || { echo "no mode $name"; exit 2; }
+    timeout 30 bash -c "$(declare -f launch um press); $line" 2>&1 | head -c 1000; echo "mode $name on" ;;
+  *) echo "usage: list | run NAME [ARG] | confirm CODE | sh | sh-pass | apps | running | open APP | close APP | windows | win ACTION [WINDOW] | type | key COMBO | clip-get | clip-set | screen | screen-text | stats | at SECONDS | at-list | at-cancel NAME | when-exit PATTERN | watch | modes | mode NAME"; exit 2 ;;
 esac

@@ -395,10 +395,16 @@ fn identity() -> String {
 
 enum Link { Ready(Ws, String, u32), Activate(String) }
 
-fn connect() -> Result<Link, String> {
+/// (Device-Id, Client-Id) as the Xiaozhi server knows this device
+pub fn device_ids() -> (String, String) {
     let uid = identity();
     let hex: String = uid.replace('-', "");
     let mac = format!("02:{}", (0..5).map(|i| &hex[i * 2..i * 2 + 2]).collect::<Vec<_>>().join(":"));
+    (mac, uid)
+}
+
+fn connect() -> Result<Link, String> {
+    let (mac, uid) = device_ids();
     let mut url = env("XIAOZHI_WS");
     let mut token = env("XIAOZHI_TOKEN").unwrap_or_default();
     if url.is_none() {
