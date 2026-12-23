@@ -35,7 +35,9 @@ pub struct Book {
     pub w: i32,
     pub h: i32,
     pub ink: Vec<(Cell, Vec<Layer>)>,
-    pub body: Cell,
+    /// the black under them, on the screen: left, top, right, bottom, corner.
+    /// (not on the sheet: the window that is touched shows it)
+    pub body: [f32; 5],
     pub rest: Eyes,
     pub blink: Vec<Eyes>,
     /// expression, its frames from the plain eyes to it
@@ -109,12 +111,10 @@ impl Book {
             let c: (f32, f32) = still[n][0].c;
             ((c.0 * s - cw as f32 / 2.0).floor() as i32, (c.1 * s - ch as f32 / 2.0).floor() as i32)
         });
-        // the body, on top of the sheet
-        let (bw, bh) = (up(body.b.0 * 2.0 * s + 4.0, 16), up(body.b.1 * 2.0 * s + 4.0, 16));
-        let to = ((body.c.0 * s - bw as f32 / 2.0).floor() as i32, (body.c.1 * s - bh as f32 / 2.0).floor() as i32);
-        let mut pen = Pen { cw, ch, next: (0, bh), ink: Vec::new() };
-        let mut b = Book { w: SHEET_W, body: Cell { x: 0, y: 0, w: bw, h: bh, to }, ..Default::default() };
-        pen.ink.push((b.body, vec![Layer { col: [0.0, 0.0, 0.0, 1.0], p: vec![scaled(&body, s, -to.0 as f32, -to.1 as f32)] }]));
+        let mut pen = Pen { cw, ch, next: (0, 0), ink: Vec::new() };
+        let (c, h) = (body.c, body.b);
+        let body = [c.0 - h.0, c.1 - h.1, c.0 + h.0, c.1 + h.1, body.r].map(|v| v * s);
+        let mut b = Book { w: SHEET_W, body, ..Default::default() };
 
         // one picture for both eyes when they are the same (moved over)
         let mut both = |eyes: [Vec<Piece>; 2], same: bool| -> Eyes {
@@ -187,7 +187,7 @@ mod tests {
         for (s, size) in [(3.0, 1.0), (3.533, 1.0), (3.0, 1.3), (3.0, 0.85)] {
             let b = Book::new(Place { size, px: s, ..Default::default() });
             assert!(b.h * b.w * 4 < 7 << 20, "the sheet is {} x {}", b.w, b.h);
-            for (c, l) in &b.ink[1..] {
+            for (c, l) in &b.ink {
                 let (mx, my) = (c.x as f32 + c.w as f32 / 2.0, c.y as f32 + c.h as f32 / 2.0);
                 for q in &l[1].p {
                     let m = if q.s[0].1 + q.s[1].1 > 0.0 { 1.0 } else { 0.0 };

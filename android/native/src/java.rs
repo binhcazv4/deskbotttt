@@ -83,9 +83,12 @@ pub fn sheet(w: i32, h: i32, draw: impl FnOnce(*mut ANativeWindow) -> bool) -> O
     })?
 }
 
-/// where touches are for the island (pixels); everything else goes to the app under it
-pub fn region(l: i32, t: i32, r: i32, b: i32) {
-    with(|env, c| env.call_static_method(c, "region", "(IIII)V", &[l.into(), t.into(), r.into(), b.into()])?.v());
+/// The window that is touched (left, top, right, bottom in pixels; empty: none);
+/// everything else goes to the app under it. `black`: the body it shows, and its
+/// corner (0: nothing); once that is on the screen, Native.inked() is called
+pub fn pad(at: [i32; 4], black: [f32; 5]) {
+    let a: Vec<JValue> = at.iter().map(|v| (*v).into()).chain(black.iter().map(|v| (*v).into())).collect();
+    with(|env, c| env.call_static_method(c, "pad", "(IIIIFFFFF)V", &a)?.v());
 }
 
 pub fn text(env: &mut JNIEnv, s: &JString) -> String {

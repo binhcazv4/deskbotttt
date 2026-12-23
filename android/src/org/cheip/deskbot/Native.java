@@ -22,11 +22,15 @@ final class Native {
     /** a line of the face protocol */
     static native void line(String s);
     static native void touch(int what, float x, float y);
+    /** the pad shows the black of the resting island now */
+    static native void inked();
     static native void screen(boolean on);
     static native String test(String s);
 
     static SurfaceControl layer(SurfaceControl parent, int w, int h) {
-        SurfaceControl.Builder b = new SurfaceControl.Builder().setName("DeskBot live").setParent(parent);
+        // (a layer made here starts hidden otherwise, unlike one made in C)
+        SurfaceControl.Builder b = new SurfaceControl.Builder().setName(w > 0 ? "DeskBot live" : "DeskBot stage")
+                .setParent(parent).setHidden(false);
         if (w > 0) b.setBufferSize(w, h).setFormat(PixelFormat.RGBA_8888);
         return b.build();
     }
@@ -50,7 +54,7 @@ final class Native {
         }
     }
 
-    static void region(int l, int t, int r, int b) {
-        Island.region(l, t, r, b);
+    static void pad(int l, int t, int r, int b, float bl, float bt, float br, float bb, float round) {
+        Island.pad(l, t, r, b, bl, bt, br, bb, round);
     }
 }

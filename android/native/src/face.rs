@@ -1,10 +1,11 @@
 //! The face's own thread: what is on the screen, and what draws it.
 //!
-//! At rest the island is three small layers cut out of one sheet (book.rs):
-//! a blink is sent ahead as a whole, each frame with the time it is shown, so
-//! this thread wakes once per blink and nothing is drawn. When it talks, is
-//! touched or shows something, the GPU draws it live, a frame only while
-//! something moves; a while later the GPU's context is gone again.
+//! At rest the island is the pad (the small window that is touched, it shows
+//! the black) and two small layers cut out of one sheet (book.rs): a blink is
+//! sent ahead as a whole, each frame with the time it is shown, so this thread
+//! wakes once per blink and nothing is drawn. When it talks, is touched or
+//! shows something, the GPU draws it live, a frame only while something moves;
+//! a while later the GPU's context is gone again.
 use crate::book::{self, Book, Eyes};
 use crate::gpu::{Gl, Paper};
 use crate::island::{Island, Mood, Place};
@@ -41,6 +42,8 @@ pub enum Cmd {
     Line(String),
     /// 0 down, 1 move, 2 up, 3 cancel; pixels
     Touch(i32, f32, f32),
+    /// the pad shows the black of the resting island
+    Inked,
     Screen(bool),
     Way(Way),
     Life(u8, u32),
@@ -75,17 +78,28 @@ struct Root {
     stage_px: (i32, i32, i32, i32),
 }
 
-/// the resting island on the screen
+/// the resting island's pictures
 struct Shown {
     book: Book,
     _sheet: Sheet,
-    body: Plane,
     eyes: [Plane; 2],
     now: Eyes,
     shift: (i32, i32),
     feel: Option<i32>,
     /// the last frame sent ahead is shown then
     until: i64,
+}
+
+/// Are the pictures on the screen? They and the live island are both there for
+/// a moment whenever one takes over from the other.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Pics {
+    Off,
+    /// waiting for the pad to show the black
+    Coming,
+    On,
+    /// the live island is above them, they go a moment later
+    Going,
 }
 
 /// the live island
@@ -109,6 +123,7 @@ struct Face {
     root: Option<Root>,
     place: Place,
     shown: Option<Shown>,
+    pics: Pics,
     // (the view goes before the context it belongs to)
     view: Option<View>,
     gl: Option<Gl>,
@@ -138,6 +153,7 @@ fn run() {
         root: None,
         place: Place::default(),
         shown: None,
+        pics: Pics::Off,
         view: None,
         gl: None,
         island: Island::new(Place::default()),
@@ -184,6 +200,7 @@ impl Face {
             Cmd::Detach => self.detach(),
             Cmd::Line(s) => self.line(&s),
             Cmd::Touch(a, x, y) => self.touch(a, x, y),
+            Cmd::Inked => self.inked(),
             Cmd::Screen(on) => self.screen(on),
             Cmd::Way(w) => {
                 self.way = w;
@@ -196,11 +213,12 @@ impl Face {
             }
             Cmd::Stat(s) => {
                 let _ = s.send(format!(
-                    "way {:?}, mood {:?}, gpu {}, view {}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms",
+                    "way {:?}, mood {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms",
                     self.way,
                     self.island.mood,
                     self.gl.is_some(),
                     self.view.is_some(),
+                    self.pics,
                     self.shown.as_ref().map_or("no".into(), |s| format!("{}x{}", s.book.w, s.book.h)),
                     self.stat.frames,
                     self.stat.plays,
@@ -249,7 +267,9 @@ impl Face {
         self.gl = None;
         self.shown = None;
         self.root = None;
+        self.pics = Pics::Off;
         (self.hide_book, self.drop_view, self.drop_gl) = (i64::MAX, i64::MAX, i64::MAX);
+        self.pad();
     }
 
     /// what should be there now, after a change of the way
@@ -259,37 +279,50 @@ impl Face {
                 self.view = None;
                 self.gl = None;
                 self.shown = None;
+                self.pics = Pics::Off;
+                self.pad();
             }
             Way::Gpu => {
-                self.shown = None;
                 self.awake();
+                self.shown = None;
+                self.pics = Pics::Off;
+                self.pad();
             }
             Way::Auto => {
                 if self.shown.is_none() {
                     self.make_book();
                 }
-                if self.at_rest() {
+                if self.at_rest() && self.shown.is_some() {
                     self.rest();
                 } else {
                     self.awake();
+                    self.pad();
                 }
             }
         }
-        self.region();
     }
 
     fn at_rest(&self) -> bool {
         self.island.mood == Mood::Idle && !self.island.held
     }
 
-    fn region(&self) {
-        if self.root.is_none() || self.way == Way::Off || !self.lit {
-            java::region(0, 0, 0, 0);
+    /// the window that is touched: as large as the island is going to be
+    fn pad(&self) {
+        if self.root.is_none() || self.way == Way::Off {
+            return java::pad([0; 4], [0.0; 5]);
+        }
+        // (while they are going, they stay until the live island is surely there)
+        if self.pics == Pics::Going {
             return;
         }
         let (x, y, w, h) = self.island.target();
         let s = self.place.px;
-        java::region(((x - 3.0) * s) as i32, 0, ((x + w + 3.0) * s) as i32, ((y + h + 3.0) * s) as i32);
+        let at = [((x - 3.0) * s).floor() as i32, 0, ((x + w + 3.0) * s).ceil() as i32, ((y + h + 3.0) * s).ceil() as i32];
+        let black = match &self.shown {
+            Some(b) if self.pics != Pics::Off => b.book.body,
+            _ => [0.0; 5],
+        };
+        java::pad(at, black);
     }
 
     // ---- the resting island -------------------------------------------------
@@ -318,14 +351,8 @@ impl Face {
             self.gl = Some(gl);
         }
         let Some(sheet) = sheet else { return log("no book") };
-        let body = Plane::under(&root.plane, c"island");
         let eyes = [Plane::under(&root.plane, c"eye left"), Plane::under(&root.plane, c"eye right")];
         let c = Change::new();
-        c.show(&body, false);
-        c.z(&body, 1);
-        c.sheet(&body, &sheet, false);
-        let b = book.body;
-        c.part(&body, (b.x, b.y), (b.w, b.h), b.to);
         for (p, e) in eyes.iter().zip(book.rest) {
             c.show(p, false);
             c.z(p, 2);
@@ -334,26 +361,52 @@ impl Face {
         }
         c.go();
         self.stat.book_ms = (now() - t) as f32 / MS as f32;
-        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, body, eyes, shift: (0, 0), feel: None, until: 0 });
+        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, eyes, shift: (0, 0), feel: None, until: 0 });
     }
 
-    /// the pictures take over from the GPU
+    /// The pictures take over from the GPU: first the black on the pad, then
+    /// (`inked`) the eyes, then the live island goes
     fn rest(&mut self) {
+        if self.shown.is_none() {
+            return;
+        }
         self.hide_book = i64::MAX;
+        self.pics = Pics::Coming;
+        self.pad();
+        self.drop_gl = if self.gl.is_some() { now() + LINGER } else { i64::MAX };
+    }
+
+    fn inked(&mut self) {
+        if self.pics != Pics::Coming {
+            return;
+        }
         let Some(s) = &mut self.shown else { return };
         let c = Change::new();
-        c.show(&s.body, true);
-        for p in &s.eyes {
+        for (p, e) in s.eyes.iter().zip(s.book.rest) {
+            c.part(p, (e.x, e.y), (e.w, e.h), e.to);
             c.show(p, true);
         }
         c.go();
-        s.now = s.book.rest;
-        self.send_frames([(self.shown.as_ref().unwrap().book.rest, (0, 0))].into_iter());
         let t = now();
+        (s.now, s.shift, s.until) = (s.book.rest, (0, 0), t);
+        self.pics = Pics::On;
         if self.view.is_some() {
-            self.drop_view = t + 60 * MS;
+            self.drop_view = t + 50 * MS;
         }
-        self.drop_gl = if self.gl.is_some() { t + LINGER } else { i64::MAX };
+    }
+
+    /// the live island is there: away with the pictures
+    fn unrest(&mut self) {
+        self.hide_book = i64::MAX;
+        if let Some(s) = &self.shown {
+            let c = Change::new();
+            for p in &s.eyes {
+                c.show(p, false);
+            }
+            c.go();
+        }
+        self.pics = Pics::Off;
+        self.pad();
     }
 
     /// Frames of the resting eyes, all at once, each with its time
@@ -361,7 +414,7 @@ impl Face {
         let Some(s) = &mut self.shown else { return };
         let mut t = (now() + 10 * MS).max(s.until + FRAME);
         for (eyes, shift) in frames {
-            if eyes != s.now || shift != s.shift || s.until == 0 {
+            if eyes != s.now || shift != s.shift {
                 let c = Change::new().at(t);
                 for (p, e) in s.eyes.iter().zip(eyes) {
                     c.part(p, (e.x, e.y), (e.w, e.h), (e.to.0 + shift.0, e.to.1 + shift.1));
@@ -446,6 +499,7 @@ impl Face {
         self.drop_view = i64::MAX;
         self.drop_gl = i64::MAX;
         if self.view.is_some() {
+            self.leave();
             return self.tick();
         }
         let t = now();
@@ -466,11 +520,16 @@ impl Face {
         self.last = 0;
         self.draw();
         self.stat.first_ms = (now() - t) as f32 / MS as f32;
-        // the same picture is there twice now: the pictures may go
-        if self.shown.is_some() {
+        self.leave();
+        self.tick();
+    }
+
+    /// the same picture is there twice now: the pictures may go
+    fn leave(&mut self) {
+        if self.pics != Pics::Off {
+            self.pics = Pics::Going;
             self.hide_book = now() + 50 * MS;
         }
-        self.tick();
     }
 
     fn tick(&mut self) {
@@ -514,15 +573,7 @@ impl Face {
 
     fn timers(&mut self, t: i64) {
         if t >= self.hide_book {
-            self.hide_book = i64::MAX;
-            if let (Some(s), true) = (&self.shown, self.view.is_some()) {
-                let c = Change::new();
-                c.show(&s.body, false);
-                for p in &s.eyes {
-                    c.show(p, false);
-                }
-                c.go();
-            }
+            self.unrest();
         }
         if t >= self.drop_view {
             self.drop_view = i64::MAX;
@@ -568,7 +619,7 @@ impl Face {
             s.feel = None;
         }
         self.awake();
-        self.region();
+        self.pad();
     }
 
     /// a line of DeskBot's face protocol
@@ -621,7 +672,7 @@ impl Face {
         if held != self.island.held {
             self.island.held = held;
             self.awake();
-            self.region();
+            self.pad();
             if what == 2 {
                 if self.island.mood == Mood::Idle {
                     self.demo = (1, now() + 3000 * MS);
@@ -638,15 +689,17 @@ impl Face {
         self.lit = on;
         if on {
             self.life.restart(now());
-            self.settle();
+            if self.pics != Pics::On {
+                self.settle();
+            }
         } else {
             // nobody sees it: no context, no timers
+            if self.pics == Pics::Going {
+                self.unrest();
+            }
             self.view = None;
             self.gl = None;
-            (self.hide_book, self.drop_view, self.drop_gl) = (i64::MAX, i64::MAX, i64::MAX);
-            if let Some(s) = &mut self.shown {
-                s.until = 0;
-            }
+            (self.drop_view, self.drop_gl) = (i64::MAX, i64::MAX);
         }
     }
 }

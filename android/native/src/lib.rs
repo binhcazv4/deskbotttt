@@ -57,6 +57,11 @@ mod native {
     }
 
     #[no_mangle]
+    extern "system" fn Java_org_cheip_deskbot_Native_inked(_: JNIEnv, _: JClass) {
+        send(Cmd::Inked);
+    }
+
+    #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_screen(_: JNIEnv, _: JClass, on: jboolean) {
         send(Cmd::Screen(on != 0));
     }
