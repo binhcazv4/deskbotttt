@@ -525,6 +525,7 @@ final class Card {
             super(c);
             this.label = label;
             done = () -> {
+                down = false;
                 performHapticFeedback(HapticFeedbackConstants.CONFIRM);
                 go.run();
             };
@@ -556,14 +557,18 @@ final class Card {
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
             boolean off = e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight();
+            // (as long as the finger is there, not as long as this app knows of it)
             if (a == MotionEvent.ACTION_DOWN) {
                 if (early()) return false;
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                postDelayed(done, LONG);
+                long late = Math.max(0, SystemClock.uptimeMillis() - e.getEventTime());
+                postDelayed(done, Math.max(0, LONG - late));
+                part = Math.min(1, (float) late / LONG);
                 hold(true);
             } else if (down && (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL || off)) {
                 removeCallbacks(done);
-                hold(false);
+                if (a == MotionEvent.ACTION_UP && !off && e.getEventTime() - e.getDownTime() >= LONG) done.run();
+                else hold(false);
             }
             return true;
         }
