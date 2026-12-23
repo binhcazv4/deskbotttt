@@ -9,7 +9,7 @@
 use crate::book::{self, Book, Eyes};
 use crate::feel::{self, FEELS};
 use crate::gpu::{Gl, Paper};
-use crate::island::{style, Hears, Island, Mood, Place, Talks};
+use crate::island::{clip, style, Hears, Island, Mood, Place, Talks};
 use crate::life::{Event, Life};
 use crate::voice::Ev;
 use crate::{conf, device, java, own, sys::*};
@@ -90,6 +90,7 @@ struct Spot {
     java: java::Held,
     at: (i32, i32),
     size: (i32, i32),
+    crop: [i32; 4],
 }
 
 impl Spot {
@@ -99,7 +100,17 @@ impl Spot {
         c.place(&plane, at.0, at.1);
         c.z(&plane, z);
         c.go();
-        Some(Spot { plane, java, at, size })
+        Some(Spot { plane, java, at, size, crop: [0, 0, size.0, size.1] })
+    }
+    /// (see `island::clip`)
+    fn clip(&mut self, need: [i32; 4], calm: bool, room: i32) {
+        let r = clip(self.crop, need, calm, room, self.size);
+        if r != self.crop {
+            let c = Change::new();
+            c.crop(&self.plane, r);
+            c.go();
+            self.crop = r;
+        }
     }
     fn go(&mut self, at: (i32, i32)) {
         if at != self.at {
@@ -712,7 +723,10 @@ impl Face {
             let (m, h) = (self.island.middle(), Island::HEAD);
             (m.0 - h.0 / 2.0, m.1 - h.1 / 2.0)
         } else {
-            (root.stage.at.0 as f32 / s, root.stage.at.1 as f32 / s)
+            let (at, b) = (root.stage.at, self.island.extent());
+            let (low, up) = (|v: f32, o: i32| (v * s).floor() as i32 - o, |v: f32, o: i32| (v * s).ceil() as i32 - o);
+            root.stage.clip([low(b.0, at.0), low(b.1, at.1), up(b.2, at.0), up(b.3, at.1)], self.island.calm(), (3.0 * s) as i32);
+            (at.0 as f32 / s, at.1 as f32 / s)
         };
         gl.island(&v.paper, &mut self.island.layers(), at, s);
         self.stat.frames += 1;

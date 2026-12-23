@@ -29,6 +29,28 @@ soon() { # the same, as soon as it does (it may be over a moment later)
 	is "$1" 0
 }
 wait_for() { for _ in $(seq "${2:-20}"); do state | grep -qE "$1" && return; sleep 0.4; done; }
+settled() { # the window for the finger is where the head wants it (the emulator is slow)
+	local p f
+	for _ in $(seq 25); do
+		p=$(state | grep -oE "pad \[[-0-9,]+\]\[[-0-9,]+\]" | cut -c5-)
+		f=$(adb shell dumpsys input | grep -E "name=[^,]*DeskBot pad" | head -1)
+		[[ -n $p && $f == *" frame=$p,"* && $f == *"touchableRegion=$p,"* ]] && return
+		sleep 0.3
+	done
+	echo "        (the pad is not where it should be: $p)"
+}
+corners() { grep -oE "[-0-9]+,[-0-9]+\]\[[-0-9]+,[-0-9]+" | head -1 | grep -oE "[-0-9]+" | paste -sd' '; }
+fits() { # the live layer is as small as the head: Android gives other apps no touches under it
+	local l t r b pl pt pr pb
+	for _ in $(seq 25); do
+		adb shell dumpsys input > $O/input.txt
+		read -r l t r b < <(grep -E "name=[^,]*DeskBot live" $O/input.txt | grep -oE " frame=[^ ]+" | corners)
+		read -r pl pt pr pb < <(state | grep -oE "pad [^ ]+" | corners)
+		[ -n "${b:-}" ] && [ -n "${pb:-}" ] && [ $((pl - l)) -le 40 ] && [ $((pt - t)) -le 40 ] && [ $((r - pr)) -le 40 ] && [ $((b - pb)) -le 40 ] && { is "$1" 1; return; }
+		sleep 0.3
+	done
+	echo "        (live: ${l:-} ${t:-} ${r:-} ${b:-}, pad: ${pl:-} ${pt:-} ${pr:-} ${pb:-})"; is "$1" 0
+}
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
@@ -43,7 +65,7 @@ adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
-[ $PART = look ] && check "waits for the permission" "no island"
+[ $PART = look ] && soon "waits for the permission" "no island" 20
 # (it hears nothing at all, and a tap takes its time here)
 conf zeros ok; conf hold 1500
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
@@ -61,6 +83,7 @@ check "the GPU draws when awake" "gpu true, view true, pictures Off"
 check "the pad grew and is clear" "shown clear"
 say face "@TXT Mở nhạc trên máy tính đi"; say face "DANG NGHI"; sleep 1.5; pic 3-think
 check "what was heard is there" "mood Think.*words true"
+fits "the live layer is no larger than the head"; settled
 say face @EMO beaming; say face SPEAKING
 say face "@TXT Xong rồi nè, nhạc đang chạy trên máy tính. Muốn đổi bài thì cứ nói t nghe, hoặc chạm vào mặt t một cái là t dừng lại ngay."
 sleep 1; say face @LVL 60; sleep 0.4; pic 4-speak
@@ -98,9 +121,9 @@ soon "it answers, with the feeling of its words" "mood Speak, feeling (laughing|
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
 soon "then it listens again" "mood (Listen|Think)" 120
-wait_for "mood Speak" 60
+wait_for "mood Speak" 60; settled
 adb shell input tap $X $Y; soon "a tap cuts the answer" "mood Listen"
-sleep 1.5; adb shell input tap $X $Y; soon "and one more ends the talk" "mood Idle"
+sleep 1; settled; adb shell input tap $X $Y; soon "and one more ends the talk" "mood Idle"
 sleep 1; adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others may sound again" 0 || is "others may sound again" 1
 adb shell cmd appops get $A RECORD_AUDIO | sed 's/^/        /'
@@ -249,9 +272,12 @@ else
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
 sleep 1
 adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Speak)"; pic 6-tapped
-soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks
+soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks; settled
 adb shell input tap $((W - 150)) $Y; soon "a tap on the bubble cuts it" "mood Listen" 20
-sleep 0.5; adb shell input tap $X $Y; soon "a tap ends it" "mood Idle" 20
+fits "the live layer is as small as the head again"; settled
+adb shell input tap $((W / 4)) $Y; sleep 1; check "a tap beside it is not for it" "mood Listen"
+grep -q "Untrusted touch" $O/log.txt && { is "and the app there gets it" 0; grep -A4 "Untrusted touch" $O/log.txt | cut -c1-300; } || is "and the app there gets it" 1
+adb shell input tap $X $Y; soon "a tap ends it" "mood Idle" 20; settled
 sleep 1.5
 adb shell input swipe $X $Y $((W / 4)) $((H / 4)) 700; sleep 1.5
 check "carried to the other side" "mood Idle.*at the left"; pic 7-left

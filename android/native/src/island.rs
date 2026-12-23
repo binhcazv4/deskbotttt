@@ -52,6 +52,24 @@ pub enum Talks {
 }
 
 /// (the numbers are those the user chose from: 1 to 4)
+/// How much of the live layer is there for the system, pixels on it. Android
+/// gives other apps no touches under a layer of ours ("untrusted touch"), also
+/// where nothing is drawn on it: so it is no larger than what is drawn. It grows
+/// at once and with some room, for what sways a little; it gives back only what
+/// is surely not in use, when nothing flows any more.
+/// `now`: as it is; `need`: what is drawn; left, top, right, bottom each
+pub fn clip(now: [i32; 4], need: [i32; 4], calm: bool, room: i32, size: (i32, i32)) -> [i32; 4] {
+    let over = [now[0] - need[0], now[1] - need[1], need[2] - now[2], need[3] - now[3]];
+    if over.iter().all(|o| *o <= 0) && !(calm && over.iter().any(|o| *o < -4 * room)) {
+        return now;
+    }
+    let mut c = [need[0] - room, need[1] - room, need[2] + room, need[3] + room];
+    if !calm {
+        c = [c[0].min(now[0]), c[1].min(now[1]), c[2].max(now[2]), c[3].max(now[3])];
+    }
+    [c[0].clamp(0, size.0), c[1].clamp(0, size.1), c[2].clamp(0, size.0), c[3].clamp(0, size.1)]
+}
+
 pub fn style(hears: f32, talks: f32) -> (Hears, Talks) {
     (
         match hears as i32 {
@@ -611,6 +629,14 @@ impl Island {
         (b.0.max(0.0), b.1.max(0.0), b.2.min(self.place.w), b.3.min(self.place.h))
     }
 
+    /// Where anything is drawn now or will be, as `target`. (What is in the head
+    /// and in the bubble never leaves them.)
+    pub fn extent(&self) -> (f32, f32, f32, f32) {
+        std::iter::once(self.body()).chain(self.bubble().map(|b| b.0)).fold(self.target(), |b, q| {
+            (b.0.min(q.c.0 - q.b.0), b.1.min(q.c.1 - q.b.1), b.2.max(q.c.0 + q.b.0), b.3.max(q.c.1 + q.b.1))
+        })
+    }
+
     /// the face's middle now, the eyes' width there, their distance from it
     fn face(&self) -> ((f32, f32), f32, f32) {
         let [x, y, _, _, _, eye, ax, fx, fy] = self.body.map(|s| s.x);
@@ -944,6 +970,52 @@ mod tests {
             assert!(q.c.0 - w >= b.c.0 - b.b.0 && q.c.0 + w <= b.c.0 + b.b.0, "{what}: out at the side");
             assert!(q.c.1 - h >= b.c.1 - b.b.1 && q.c.1 + h <= b.c.1 + b.b.1, "{what}: out above or below");
             assert!(q.c.0 - w >= 0.0 && q.c.0 + w <= i.place.w, "{what}: off the screen");
+        }
+    }
+
+    /// The live layer is never cut where something is drawn, and leaves the
+    /// touches beside the head to other apps
+    #[test]
+    fn only_what_is_drawn() {
+        let px = 3.0;
+        for (right, y) in [(true, 460.0), (false, 90.0), (true, 760.0)] {
+            let mut i = Island::new(Place { right, y, px, ..Default::default() });
+            let (l, t, w, h) = Island::stage(&i.place);
+            let size = ((w * px) as i32, (h * px) as i32);
+            let at = |b: (f32, f32, f32, f32)| [((b.0 - l) * px).floor() as i32, ((b.1 - t) * px).floor() as i32, ((b.2 - l) * px).ceil() as i32, ((b.3 - t) * px).ceil() as i32];
+            let (mut now, mut sent) = ([0, 0, size.0, size.1], 0);
+            for (m, words, secs) in [
+                (Mood::Listen, None, 3.0),
+                (Mood::Think, None, 1.0),
+                (Mood::Speak, Some((180.0, 40.0)), 3.0),
+                // (another sentence while the bubble still opens)
+                (Mood::Speak, Some((90.0, 20.0)), 0.1),
+                (Mood::Speak, Some((210.0, 60.0)), 2.0),
+                (Mood::Listen, None, 2.0),
+                (Mood::Idle, None, 2.0),
+            ] {
+                i.set(m);
+                i.words = words;
+                let steps = (secs * 120.0) as i32;
+                for n in 0..steps {
+                    i.voice(if n / 20 % 2 == 0 { 0.9 } else { 0.1 });
+                    i.step(1.0 / 120.0);
+                    let c = clip(now, at(i.extent()), i.calm(), 9, size);
+                    sent += (c != now) as i32;
+                    now = c;
+                    for q in &i.layers()[0].p {
+                        let d = at((q.c.0 - q.b.0, q.c.1 - q.b.1, q.c.0 + q.b.0, q.c.1 + q.b.1));
+                        let (dx, dy) = (|v: i32| v.clamp(0, size.0), |v: i32| v.clamp(0, size.1));
+                        assert!(now[0] <= dx(d[0]) && now[1] <= dy(d[1]) && now[2] >= dx(d[2]) && now[3] >= dy(d[3]), "{m:?} at {n}: {d:?} is cut by {now:?}");
+                    }
+                }
+                if secs >= 1.0 {
+                    let t = at(i.target());
+                    let far = [t[0] - now[0], t[1] - now[1], now[2] - t[2], now[3] - t[3]];
+                    assert!(far.iter().all(|f| *f <= 4 * 9 + 3), "{m:?}: {far:?} more than its place");
+                }
+            }
+            assert!(sent < 120, "{sent} changes");
         }
     }
 

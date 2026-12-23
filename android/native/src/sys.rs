@@ -32,6 +32,7 @@ extern "C" {
     pub fn ASurfaceTransaction_setBuffer(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, b: *mut AHardwareBuffer, fence: c_int);
     pub fn ASurfaceTransaction_setGeometry(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, from: *const ARect, to: *const ARect, turn: i32);
     pub fn ASurfaceTransaction_setPosition(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, x: i32, y: i32);
+    pub fn ASurfaceTransaction_setCrop(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, r: *const ARect);
     pub fn ASurfaceTransaction_setBufferAlpha(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, a: f32);
     pub fn ASurfaceTransaction_setBufferTransparency(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, kind: i8);
     pub fn ASurfaceTransaction_setDesiredPresentTime(t: *mut ASurfaceTransaction, ns: i64);
@@ -117,6 +118,10 @@ impl Change {
     }
     pub fn place(&self, s: &Plane, x: i32, y: i32) {
         unsafe { ASurfaceTransaction_setPosition(self.0, s.0, x, y) };
+    }
+    /// only this much of it and of what hangs under it: left, top, right, bottom
+    pub fn crop(&self, s: &Plane, r: [i32; 4]) {
+        unsafe { ASurfaceTransaction_setCrop(self.0, s.0, &ARect { left: r[0], top: r[1], right: r[2].max(r[0] + 1), bottom: r[3].max(r[1] + 1) }) };
     }
     pub fn alpha(&self, s: &Plane, a: f32) {
         unsafe { ASurfaceTransaction_setBufferAlpha(self.0, s.0, a) };
