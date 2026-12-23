@@ -10,7 +10,10 @@
 set -euo pipefail
 S=org.cheip.deskbot/.Brain
 phone() { adb shell "dumpsys activity service $S test $*" | tr -d '\r'; }
-reach() { phone reach | grep -E "^(pc|v50s|j2): " || { echo "the phone knows no machine, or DeskBot does not run" >&2; exit 1; }; }
+reach() { # (with a dark screen the system freezes DeskBot now and then: the first question may only wake it)
+	for _ in 1 2 3; do phone reach | grep -oE "(pc|v50s|j2): .*" && return; sleep 1; done
+	echo "the phone knows no machine, or DeskBot does not run" >&2; exit 1
+}
 [ $# = 0 ] && { reach; exit; }
 ID=$1 AT=${2:?addresses?}; shift 2
 [[ $AT =~ ^[A-Za-z0-9.:\ -]+$ ]] || { echo "odd addresses" >&2; exit 1; }
