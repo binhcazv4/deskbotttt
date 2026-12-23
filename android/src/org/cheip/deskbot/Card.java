@@ -22,6 +22,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -178,8 +179,7 @@ final class Card {
             EditText e = field("", true);
             row.addView(pill("Huỷ", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
             row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
-            typing(true);
-            e.requestFocus();
+            type(e);
         } else if (choose) {
             choices(j, opts, row);
         } else {
@@ -260,8 +260,7 @@ final class Card {
         }), wide(1));
         row.addView(pill("Xong", WHITE, Color.BLACK, () -> say(j, "r", as, "text", e.getText().toString())), wide(1));
         box.addView(row);
-        typing(true);
-        e.requestFocus();
+        type(e);
         e.setSelection(e.getText().length());
         show();
     }
@@ -408,6 +407,16 @@ final class Card {
             at.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
             at.softInputMode = 0;
         }
+    }
+
+    /** The keyboard for this field. It opens by itself for a window that gets the
+     *  focus, but not for one that has it already (after a wrong password). */
+    private void type(EditText e) {
+        typing(true);
+        e.requestFocus();
+        e.post(() -> {
+            if (e.hasWindowFocus()) c.getSystemService(InputMethodManager.class).showSoftInput(e, 0);
+        });
     }
 
     private LinearLayout row() {
