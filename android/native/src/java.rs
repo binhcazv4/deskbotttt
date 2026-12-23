@@ -100,6 +100,26 @@ impl crate::tools::Hands for Hands {
         let v = with(|env, c| env.call_static_method(c, "battery", "()I", &[])?.i())?;
         Some((v.abs().min(100), v < 0))
     }
+    fn act(&self, what: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let s = with(|env, c| {
+            let w = env.new_string(what.to_string())?;
+            let r: JString = env.call_static_method(c, "act", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&w)])?.l()?.into();
+            Ok(text(env, &r))
+        });
+        let mut v: serde_json::Value = s.and_then(|s| serde_json::from_str(&s).ok()).ok_or("điện thoại không làm được")?;
+        if v["ok"].as_bool() == Some(true) { Ok(v["r"].take()) } else { Err(v["r"].as_str().unwrap_or("không làm được").into()) }
+    }
+    fn face(&self, line: &str) {
+        crate::face::send(crate::face::Cmd::Line(line.into()));
+    }
+}
+
+/// a question that waits for a touch, or what a command does
+pub fn card(line: &str) {
+    with(|env, c| {
+        let s = env.new_string(line)?;
+        env.call_static_method(c, "card", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?.v()
+    });
 }
 
 /// a layer that takes GPU frames: the layer, its window, what to give back later

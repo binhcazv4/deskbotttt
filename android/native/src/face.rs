@@ -220,6 +220,8 @@ struct Face {
     page_at: i64,
     /// the words that did not fit
     more: String,
+    /// news for when somebody looks and nobody talks
+    news: VecDeque<String>,
     stat: Stat,
 }
 
@@ -254,6 +256,7 @@ fn run() {
         grab_at: NEVER,
         page_at: NEVER,
         more: String::new(),
+        news: VecDeque::new(),
         stat: Stat::default(),
     };
     f.life.lively = own::num("lively") as u8;
@@ -360,6 +363,7 @@ impl Face {
         self.island.feel = feel;
         self.root = Some(Root { plane, stage, head });
         self.settle();
+        self.any_news();
     }
 
     fn detach(&mut self) {
@@ -825,6 +829,11 @@ impl Face {
         if t >= self.calm_at {
             self.calm_at = NEVER;
             self.mood(Mood::Idle);
+            if self.lit && self.root.is_some() {
+                if let Some(n) = self.news.pop_front() {
+                    self.news_now(&n);
+                }
+            }
         }
         if t >= self.feel_end {
             self.feel_over();
@@ -869,6 +878,7 @@ impl Face {
             // (the words go at once, the bubble flows back)
             self.close_words();
             self.life.restart(now());
+            self.any_news();
         }
         if m == Mood::Listen {
             self.close_words();
@@ -896,6 +906,16 @@ impl Face {
         } else if s == "@STOP" {
             // (a call, another app that talks)
             device::tell(Ev::Cancel);
+        } else if let Some(t) = arg("@NOTE ") {
+            // news, said without a voice; in the dark it waits
+            if !self.lit || self.root.is_none() {
+                self.news.push_back(t.into());
+                self.news.truncate(6);
+            } else if matches!(self.island.mood, Mood::Idle) || self.calm_at != NEVER {
+                self.news_now(t);
+            } else {
+                self.news.push_back(t.into());
+            }
         } else if let Some(code) = arg("MA ") {
             self.calm_at = NEVER;
             self.mood(Mood::Speak);
@@ -916,6 +936,20 @@ impl Face {
                 self.calm_at = now() + 2500 * MS;
             }
         }
+    }
+
+    /// they come in a moment, if nobody begins to talk
+    fn any_news(&mut self) {
+        if !self.news.is_empty() && self.island.mood == Mood::Idle {
+            self.calm_at = now() + 900 * MS;
+        }
+    }
+
+    fn news_now(&mut self, t: &str) {
+        self.mood(Mood::Speak);
+        self.island.feel = feel::find("attentive").unwrap_or(0);
+        self.say(t);
+        self.calm_at = now() + (t.chars().count() as i64 * 75).clamp(4000, 15_000) * MS;
     }
 
     // ---- the finger ----------------------------------------------------------------
@@ -1040,6 +1074,7 @@ impl Face {
             if self.pics != Pics::On {
                 self.settle();
             }
+            self.any_news();
         } else {
             // nobody sees it: no talk, no context, no timers
             if self.island.mood != Mood::Idle {

@@ -220,6 +220,8 @@ final class Island implements SurfaceHolder.Callback2 {
         t.setVisibility(root, true).setLayer(root, 1).apply();
         note += " attached";
         Native.attach(root, m.widthPixels, m.heightPixels, bars.top, bars.bottom, m.density);
+        // a question that came while it was away
+        Native.answer("{\"r\":\"again\"}");
     }
 
     // ---- the pad ----

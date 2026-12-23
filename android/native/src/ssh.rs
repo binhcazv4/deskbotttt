@@ -669,11 +669,12 @@ fn login(tcp: &mut TcpStream, out: &mut Side, inn: &mut Side, sid: &[u8], user: 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
 
-    struct Server(Child, std::path::PathBuf, u16, Vec<u8>);
+    /// the process, its files, its port, its key
+    pub struct Server(pub Child, pub std::path::PathBuf, pub u16, pub Vec<u8>);
     impl Drop for Server {
         fn drop(&mut self) {
             let _ = self.0.kill();
@@ -683,7 +684,7 @@ mod tests {
     }
 
     /// a real sshd of our own, for this user and this key only
-    fn server(name: &str, key: &Key, front: &str) -> Option<Server> {
+    pub fn server(name: &str, key: &Key, front: &str) -> Option<Server> {
         let sshd = ["/usr/bin/sshd", "/usr/sbin/sshd"].into_iter().find(|p| std::path::Path::new(p).exists())?;
         let dir = std::env::temp_dir().join(format!("deskbot-ssh-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -704,7 +705,7 @@ mod tests {
         }
         panic!("sshd did not start");
     }
-    fn me() -> String {
+    pub fn me() -> String {
         String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap().trim().into()
     }
     fn dial(s: &Server) -> TcpStream {

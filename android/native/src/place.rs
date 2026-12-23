@@ -101,6 +101,10 @@ impl Place {
         Ok(s)
     }
 
+    /// can it be reached now? (why not)
+    pub fn reach(&self) -> Result<(), String> {
+        self.line().map(drop)
+    }
     pub fn exec(&self, cmd: &str) -> Result<(Input, Output), String> {
         self.line()?.exec(cmd)
     }
@@ -207,6 +211,13 @@ impl Place {
     /// is there a connection now?
     pub fn open(&self) -> bool {
         self.line.try_lock().is_ok_and(|l| l.as_ref().is_some_and(|s| s.alive()))
+    }
+    /// is what is there still alive? (after a while in the pocket)
+    pub fn look(&self) {
+        let s = self.line.lock().unwrap().clone();
+        if let Some(s) = s.filter(|s| s.alive()) {
+            s.ping(Duration::from_secs(4));
+        }
     }
     pub fn hang_up(&self) {
         if let Some(s) = self.line.lock().unwrap().take() {

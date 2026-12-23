@@ -175,6 +175,11 @@ pub fn reshow() -> usize {
     g.len()
 }
 
+/// the screen was turned: what stood there stands there again
+pub fn again() {
+    show(&OPEN.0.lock().unwrap());
+}
+
 /// Claude no longer waits for these (answered elsewhere, or its session ended)
 pub fn withdraw(keep: impl Fn(&str) -> bool) {
     let mut g = OPEN.0.lock().unwrap();

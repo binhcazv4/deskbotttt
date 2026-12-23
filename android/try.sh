@@ -2,15 +2,17 @@
 # On an emulator (never on a phone in use: it presses keys): does the head
 # start, stay, look right (try.sh look), can it be touched and carried, and does
 # everything else on the screen still work (try.sh hands), does it hear and talk
-# (try.sh talk, with a pretend server, never the real one)? Three parts, so that
-# they can run at the same time. Pictures and logs go to android/out/try.
+# (try.sh talk, with a pretend server, never the real one), does it ask before it
+# does something on a machine (try.sh cards, this computer plays all of them)?
+# Four parts, so that they can run at the same time. Pictures and logs go to
+# android/out/try.
 set -u
 cd "$(dirname "$0")"
 PART=${1:-look}
 A=org.cheip.deskbot S=$A/.Brain O=out/try BAD=0
 mkdir -p $O
 adb shell getprop ro.boot.qemu | grep -q 1 || { echo "not an emulator"; exit 2; }
-state() { adb shell dumpsys activity service $S | grep -E "island|way "; }
+state() { adb shell dumpsys activity service $S | grep -E "island|way |card"; }
 pic() { adb exec-out screencap -p > "$O/$1.png"; }
 say() { adb shell "dumpsys activity service $S $*" >/dev/null; }
 is() { if [ "$2" = 1 ]; then echo "ok    $1"; else echo "FAIL  $1"; sed 's/^/        /' $O/state.txt; BAD=1; fi; }
@@ -28,7 +30,7 @@ chmod +x out/mock
 # (how often it wants a code, how often it answers)
 MOCK=
 if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 > $O/mock.txt 2>&1 & MOCK=$!; fi
-if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 > $O/mock.txt 2>&1 & MOCK=$!; fi
+if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 200 > $O/mock.txt 2>&1 & MOCK=$!; fi
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 sleep 3
@@ -106,6 +108,112 @@ done
 grep -E "DeskBot.*(mic|speaker|talk|ws):" $O/log.txt | sed 's/^.*DeskBot *([ 0-9]*): /        /'
 grep -q "mic: heard after" $O/log.txt && is "sound from the microphone" 1 || is "sound from the microphone" 0
 grep -q "speaker: open" $O/log.txt && is "a loudspeaker" 1 || is "a loudspeaker" 0
+adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
+
+elif [ $PART = cards ]; then
+# the machines: a computer behind its agent (2222), a root shell (2223)
+D=$(mktemp -d) C=$D/home/.local/share/deskbot-claude
+mkdir -p $D/bin $D/home/.config/j2-pc $C/venv/bin $C/voice; touch $C/voice/x.onnx
+printf 'hi | says hi | echo hi $1\n' > $D/home/.config/j2-pc/commands
+cat > $D/bin/sudo <<'X'
+#!/bin/bash
+[ "$1" = -A ] && shift
+[ "$($SUDO_ASKPASS)" = hunter22 ] || { echo "sudo: 3 incorrect password attempts" >&2; exit 1; }
+exec "$@"
+X
+cat > $C/venv/bin/python <<'X'
+#!/bin/bash
+# plays Claude's part, and the voice on the computer
+case "$*" in *deskbot-say*) cat >/dev/null; head -c 320000 /dev/urandom; exit ;; esac
+echo '{"ev":"sessions","list":[]}'
+while read -r l; do
+	n=$(sed -n 's/.*"n":\([0-9]*\).*/\1/p' <<<"$l")
+	re() { echo "{\"ev\":\"re\",\"n\":$n,\"ok\":true,\"sid\":\"s1\",\"text\":\"$1\"}"; }
+	case "$l" in
+	*'"op":"start"'*)
+		echo '{"ev":"sessions","list":[{"sid":"s1","name":"deskbot","state":"wait","asks":["q1"]}]}'; re opened
+		echo '{"ev":"ask","id":"q1","sid":"s1","name":"deskbot","title":"Claude hỏi","questions":[{"q":"Mắt lúc nghe nên là kiểu nào?","options":[{"label":"Nghiêng đầu","note":"một mắt to, một mắt nhỏ"},{"label":"Giọt nước","note":"rung theo giọng"},{"label":"Đổi màu"}]},{"q":"Thử trên máy nào?","many":true,"options":[{"label":"Ace 6"},{"label":"V50S"},{"label":"J2"}]}]}' ;;
+	*'"op":"answer"'*)
+		echo "$l" >> $HOME/answers
+		echo '{"ev":"sessions","list":[{"sid":"s1","name":"deskbot","state":"done","say":"Đã sửa xong ba lỗi, test xanh hết.","text":"Đã sửa xong ba lỗi, test xanh hết.","asks":[]}]}'
+		echo '{"ev":"done","name":"deskbot","say":"Đã sửa xong ba lỗi, test xanh hết."}' ;;
+	*) re '' ;;
+	esac
+done
+X
+chmod +x $D/bin/sudo $C/venv/bin/python
+ssh-keygen -qt ed25519 -N '' -f $D/host
+KEY=$(adb shell dumpsys activity service $S test key | tr -d '\r' | grep -oE "ssh-ed25519 .*")
+[ -n "$KEY" ] && is "it has a key of its own" 1 || is "it has a key of its own" 0
+serve() { # name, port, what stands before the key
+	echo "$3$KEY" > $D/$1.keys
+	printf '%s\n' "ListenAddress 127.0.0.1:$2" "HostKey $D/host" "AuthorizedKeysFile $D/$1.keys" "PidFile none" \
+		"StrictModes no" "UsePAM no" "PasswordAuthentication no" > $D/$1.conf
+	"$(PATH=$PATH:/usr/sbin command -v sshd)" -D -e -f $D/$1.conf 2> $O/sshd-$1.txt & MOCK="$MOCK $!"
+}
+serve agent 2222 "restrict,command=\"env HOME=$D/home PATH=$D/bin:$PATH bash $(cd .. && pwd)/pc/j2-pc-agent\" "
+serve shell 2223 ""
+for m in pc:2222 v50s:2223 j2:2223; do
+	say test conf ${m%:*}.at 10.0.2.2:${m#*:}; say test conf ${m%:*}.host "$(cut -d' ' -f2 $D/host.pub)"; say test conf ${m%:*}.user "$(id -un)"
+done
+adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/        /' $O/state.txt
+[ "$(grep -c ": ok" $O/state.txt)" = 3 ] && is "it reaches all three" 1 || is "it reaches all three" 0
+
+tool() { adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
+card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
+wait_card() { for _ in $(seq "${2:-30}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
+asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
+press() { # what stands on it, how long
+	local p; p=$(card | grep -oE "\[$1\] [0-9]+ [0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
+	if [ -z "$p" ]; then is "there is a button $1" 0; elif [ -n "${2:-}" ]; then adb shell input swipe $p $p "$2"; else adb shell input tap $p; fi
+}
+N=0
+says() { # name, what the tool answers
+	local n
+	for _ in $(seq 80); do n=$(grep -ac "DeskBot.*tool: " $O/log.txt); [ "$n" -gt $N ] && break; sleep 0.3; done
+	N=$n; grep -a "DeskBot.*tool: " $O/log.txt | tail -1 > $O/state.txt
+	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
+}
+there() { if [ "$1" = no ]; then [ ! -e "$3" ]; else [ -e "$3" ]; fi && is "$2" 1 || is "$2" 0; }
+shell() { tool self.machine.shell "{\"machine\":\"$1\",\"command\":\"$2\"}"; }
+
+shell v50s "uname -sr; uptime"; says "what only looks runs at once" "Linux.*exit"
+asks "its result is on the screen" "card: runs"; pic 20-result
+shell v50s "mkdir -p $D/made && echo xin > $D/made/a"; asks "what changes something asks" "asks.*Không.*Sửa.*\[Chạy\]"; pic 21-asks
+there no "nothing is done before" $D/made; press Chạy; says "a touch: it runs" 'exit[^0-9]*0'; there yes "it was done" $D/made/a
+shell j2 "rm -r $D/made"; asks "what is dangerous must be held" "Giữ để chạy"; pic 22-danger
+press "Giữ để chạy"; sleep 1; there yes "a short touch does nothing" $D/made; card | grep -q asks && is "and it still asks" 1 || is "and it still asks" 0
+press "Giữ để chạy" 2700 & sleep 2; pic 22b-held; wait $!; says "held: it runs" 'exit[^0-9]*0'; there no "it was done" $D/made
+shell v50s "touch $D/x"; asks "asks" "Sửa"; press Sửa; asks "a field to write in" "field"; adb shell input text yz; sleep 1; pic 23-edit
+press Xong; asks "asked again, with the new text" "\[Chạy\]"; pic 23b-again; there no "not run yet" $D/xyz; press Chạy
+says "then it runs" 'exit[^0-9]*0'; there yes "the new text" $D/xyz; there no "not the old one" $D/x
+shell j2 "touch $D/no"; asks "asks" "Không"; press Không; says "no means no" "từ chối"; there no "nothing was done" $D/no
+tool self.pc.shell "{\"command\":\"sudo touch $D/root\"}"; asks "the computer too" "asks"
+if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
+asks "sudo wants a password" "field.*Gửi"; adb shell input text wrong; press Gửi; sleep 2; asks "a wrong one: once more" "field.*Gửi"
+adb shell input text hunter22; sleep 0.5; pic 24-password; press Gửi; says "then it runs" 'exit[^0-9]*0'; there yes "it was done" $D/root
+grep -qa hunter22 $O/log.txt && is "the password is written down nowhere" 0 || is "the password is written down nowhere" 1
+shell j2 "for i in 1 2 3 4 5; do echo dòng \$i; sleep 1; done; sleep 70"; asks "asks" "asks"
+if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
+sleep 3; asks "what runs is seen" "runs.*Dừng"; pic 25-runs; press Dừng; says "and is stopped" "dòng 1"
+tool self.claude.start '{"text":"sửa lỗi đi","project":"deskbot"}'; says "Claude is started" "opened"
+asks "Claude asks" "Nghiêng đầu.*Để sau"; pic 26-options; press "Để sau"; sleep 1; card | grep -q asks && is "put aside" 0 || is "put aside" 1
+tool self.claude.control '{"action":"show_question"}'; says "called back" "waiting_on_screen"; asks "it is there again" "Giọt nước"; press "Giọt nước"
+asks "the second question" "Ace 6.*Xong"; press "Ace 6"; press J2; sleep 0.5; pic 26b-many; press Xong
+wait_for "mood Speak.*words true" 40; check "it says when Claude is done" "mood Speak, feeling attentive.*words true"; pic 27-news
+grep -q "Giọt nước.*Ace 6, J2" $D/home/answers && is "Claude has the answers" 1 || { is "Claude has the answers" 0; cat $D/home/answers; }
+wait_for "mood Idle" 60
+tool self.claude.read '{"aloud":true}'; says "read aloud" "tự đọc to"; wait_for "mood Speak" 30; check "it does" "mood Speak"; sleep 1; pic 27b-aloud
+adb shell input tap $X $Y; wait_for "mood Idle" 12; check "a touch: quiet" "mood Idle"
+shell v50s "touch $D/t"; asks "asks" "asks"; adb shell cmd window user-rotation lock 1; sleep 3; asks "it asks on its side too" "asks"; pic 28-wide
+press Không; says "no" "từ chối"; adb shell cmd window user-rotation lock 0; sleep 2
+tool self.phone.app '{"action":"open","name":"settings"}'; says "it opens an app" "opened"; sleep 1.5
+top | grep -qi settings && is "it is there" 1 || { is "it is there" 0; top; }
+tool self.phone.app '{"action":"home"}'; says "home" "ok"; sleep 1; top | grep -qi settings && is "and home" 0 || is "and home" 1
+tool self.phone.alarm '{"action":"timer","seconds":300,"label":"trà"}'; says "a timer" "timer_seconds"; sleep 1; pic 29-timer
+adb shell input keyevent HOME; adb shell input keyevent SLEEP; sleep 1.5
+shell v50s "uname"; says "locked: nothing runs" "khoá"; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 1
+wait_card "no card" 40; check "no card is left" "no card"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 else

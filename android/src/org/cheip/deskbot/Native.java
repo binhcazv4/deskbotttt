@@ -39,6 +39,8 @@ final class Native {
     /** the pad shows the black of the resting head now */
     static native void inked();
     static native void screen(boolean on);
+    /** what was touched on a card (act.rs) */
+    static native void answer(String json);
     static native String test(String s);
 
     static SurfaceControl layer(SurfaceControl parent, int w, int h) {
@@ -100,6 +102,16 @@ final class Native {
     /** it listens or talks: others are quiet, the screen stays on */
     static void focus(boolean on) {
         Brain.focus(on);
+    }
+
+    /** a question, or what a command does */
+    static void card(String line) {
+        Card.line(line);
+    }
+
+    /** something on this phone: {"a": ..}; {"ok": .., "r": ..} */
+    static String act(String what) {
+        return Hands.act(what);
     }
 
     /** how loud, 0..100; to: set it first (-1: do not) */

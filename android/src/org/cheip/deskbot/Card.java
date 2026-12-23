@@ -1,0 +1,533 @@
+package org.cheip.deskbot;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.util.Log;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.animation.LinearInterpolator;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * A question that waits for a touch, or what a command is doing: a black card
+ * at the bottom of the screen, where the thumb is. The window is there only as
+ * long as the card. What may be done with a touch is decided in act.rs: this
+ * only shows it and says what was touched.
+ */
+final class Card {
+    private static final int WHITE = 0xfff2f2f2, GREY = 0xff9a9a9f, BLOCK = 0xff17171a, WARN = 0xffffb454, RED = 0xffff5a4f, GREEN = 0xff4cd07d;
+    /** a card that has just come is not what the finger meant */
+    private static final long FRESH = 450;
+
+    private static Card me;
+    /** the question on the screen, and whether what a command does may be shown over it */
+    private static boolean asks;
+    private static final Runnable gone = () -> close(false);
+
+    private final Context c;
+    private final WindowManager wm;
+    private final WindowManager.LayoutParams at;
+    private final Box box;
+    private final float d;
+    private long since;
+
+    /** "@ASK {..}", "@ASKEND", "@RUN {..}": from any thread */
+    static void line(String s) {
+        Brain.MAIN.post(() -> {
+            try {
+                int sp = s.indexOf(' ');
+                JSONObject j = sp > 0 ? new JSONObject(s.substring(sp + 1)) : null;
+                if (s.startsWith("@ASK ")) ask(j);
+                else if (s.equals("@ASKEND")) asked();
+                else if (s.startsWith("@RUN ")) run(j);
+            } catch (JSONException | RuntimeException e) {
+                Log.w("DeskBot", "card", e);
+                close(asks);
+            }
+        });
+    }
+
+    /** (what it allowed shows itself in the same card a moment later) */
+    private static void asked() {
+        if (!asks) return;
+        asks = false;
+        Brain.MAIN.removeCallbacks(gone);
+        Brain.MAIN.postDelayed(gone, 180);
+    }
+
+    static void away() {
+        close(asks);
+    }
+
+    /** question: only if it is one */
+    private static void close(boolean question) {
+        if (me == null || question != asks) return;
+        Card k = me;
+        me = null;
+        asks = false;
+        Brain.MAIN.removeCallbacks(gone);
+        try {
+            k.wm.removeView(k.box);
+        } catch (RuntimeException e) {
+            Log.w("DeskBot", "card closes", e);
+        }
+    }
+
+    private static Card open() {
+        if (me == null) {
+            Context s = Brain.service();
+            if (s == null || !android.provider.Settings.canDrawOverlays(s)) return null;
+            me = new Card(s);
+        }
+        return me;
+    }
+
+    private Card(Context service) {
+        Display dp = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        c = service.createWindowContext(dp, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
+        wm = c.getSystemService(WindowManager.class);
+        d = c.getResources().getDisplayMetrics().density;
+        box = new Box(c);
+        int w = wm.getCurrentWindowMetrics().getBounds().width();
+        at = new WindowManager.LayoutParams(Math.min(w - px(20), px(460)), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+        at.setTitle("DeskBot card");
+        at.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        at.y = px(10);
+        // over the bar at the bottom, and over a keyboard
+        at.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+        // it slides in without being drawn again
+        at.windowAnimations = android.R.style.Animation_InputMethod;
+    }
+
+    private void show() {
+        if (box.isAttachedToWindow() || box.getParent() != null) {
+            wm.updateViewLayout(box, at);
+        } else {
+            since = SystemClock.uptimeMillis();
+            wm.addView(box, at);
+        }
+    }
+
+    // ---- a question ----
+
+    private static void ask(JSONObject j) {
+        Context s = Brain.service();
+        if (s == null) return;
+        // (a film or a game is not interrupted: Claude can wait)
+        if (j.optBoolean("later") && s.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) return;
+        Card k = open();
+        if (k == null) return;
+        Brain.MAIN.removeCallbacks(gone);
+        asks = true;
+        k.fill(j);
+        k.show();
+        k.since = SystemClock.uptimeMillis();
+        k.box.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    private static void say(JSONObject q, Object... more) {
+        try {
+            JSONObject r = new JSONObject().put("id", q.optString("id"));
+            for (int i = 0; i < more.length; i += 2) r.put((String) more[i], more[i + 1]);
+            Native.answer(r.toString());
+        } catch (JSONException e) {
+            Log.w("DeskBot", "answer", e);
+        }
+    }
+
+    private void fill(JSONObject j) {
+        typing(false);
+        box.removeAllViews();
+        head(j.optString("place"), j.optString("title"), GREY);
+        boolean secret = j.optBoolean("secret"), edit = j.optBoolean("edit"), hold = j.optBoolean("hold");
+        JSONArray opts = j.optJSONArray("opts");
+        boolean choose = opts != null && opts.length() > 0;
+        String text = j.optString("text");
+        if (!text.isEmpty()) block(text, choose ? Typeface.DEFAULT : Typeface.MONOSPACE, choose ? 16 : 14, 0.34f);
+        String note = j.optString("note");
+        if (!note.isEmpty()) box.addView(words(note, 13, WARN, 8));
+        LinearLayout row = row();
+        if (secret) {
+            EditText e = field("", true);
+            row.addView(pill("Huỷ", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
+            row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
+            typing(true);
+            e.requestFocus();
+        } else if (choose) {
+            choices(j, opts, row);
+        } else {
+            row.addView(pill("Không", BLOCK, WHITE, () -> say(j, "r", "no")), wide(2));
+            if (edit) row.addView(pill("Sửa", BLOCK, WHITE, () -> change(j, text)), wide(2));
+            if (j.optBoolean("later")) row.addView(pill("Để sau", BLOCK, WHITE, () -> say(j, "r", "later")), wide(2));
+            if (hold) row.addView(new Hold(c, "Giữ để chạy", () -> say(j, "r", "yes", "held", true)), wide(3));
+            else row.addView(pill(edit ? "Chạy" : "Đồng ý", WHITE, Color.BLACK, () -> say(j, "r", "yes", "held", false)), wide(3));
+        }
+        box.addView(row);
+        String all = j.optString("all");
+        if (!all.isEmpty()) box.addView(pill(all, BLOCK, WHITE, () -> say(j, "r", "all")), under());
+    }
+
+    private void choices(JSONObject j, JSONArray opts, LinearLayout row) {
+        boolean many = j.optBoolean("many");
+        List<TextView> all = new ArrayList<>();
+        boolean[] on = new boolean[opts.length()];
+        for (int i = 0; i < opts.length(); i++) {
+            JSONObject o = opts.optJSONObject(i);
+            int n = i;
+            String l = o.optString("label"), about = o.optString("note");
+            TextView v = pill(about.isEmpty() ? l : l + "\n" + about, BLOCK, WHITE, null);
+            v.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            v.setOnClickListener(x -> {
+                if (early()) return;
+                if (!many) {
+                    say(j, "r", "opts", "n", new JSONArray().put(n));
+                    return;
+                }
+                on[n] = !on[n];
+                v.setBackground(round(on[n] ? WHITE : BLOCK, 18));
+                v.setTextColor(on[n] ? Color.BLACK : WHITE);
+            });
+            all.add(v);
+            box.addView(v, under());
+        }
+        row.addView(pill("Để sau", BLOCK, WHITE, () -> say(j, "r", j.optBoolean("later") ? "later" : "no")), wide(1));
+        row.addView(pill("Ý khác", BLOCK, WHITE, () -> other(j)), wide(1));
+        if (many) row.addView(pill("Xong", WHITE, Color.BLACK, () -> {
+            JSONArray n = new JSONArray();
+            for (int i = 0; i < on.length; i++) if (on[i]) n.put(i);
+            if (n.length() > 0) say(j, "r", "opts", "n", n);
+        }), wide(1));
+    }
+
+    /** the command as text to change; it is judged and shown again afterwards */
+    private void change(JSONObject j, String text) {
+        write(j, "Sửa lệnh", text, "edit");
+    }
+
+    private void other(JSONObject j) {
+        write(j, j.optString("text"), "", "other");
+    }
+
+    private void write(JSONObject j, String title, String text, String as) {
+        box.removeAllViews();
+        head(j.optString("place"), title, GREY);
+        EditText e = field(text, false);
+        LinearLayout row = row();
+        row.addView(pill("Thôi", BLOCK, WHITE, () -> fill(j)), wide(1));
+        row.addView(pill("Xong", WHITE, Color.BLACK, () -> say(j, "r", as, "text", e.getText().toString())), wide(1));
+        box.addView(row);
+        typing(true);
+        e.requestFocus();
+        e.setSelection(e.getText().length());
+        show();
+    }
+
+    // ---- what runs ----
+
+    private static void run(JSONObject j) {
+        // (a question is more important)
+        if (asks) return;
+        Card k = open();
+        if (k == null) return;
+        k.typing(false);
+        k.box.removeAllViews();
+        String state = j.optString("state");
+        boolean runs = state.equals("run");
+        k.head(j.optString("place"), runs ? "Đang chạy…" : state.equals("ok") ? "Xong" : "Không được", runs ? GREY : state.equals("ok") ? GREEN : RED);
+        TextView what = k.words(j.optString("text"), 13, GREY, 0);
+        what.setTypeface(Typeface.MONOSPACE);
+        what.setMaxLines(2);
+        what.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        k.box.addView(what);
+        String out = j.optString("out");
+        if (!out.isEmpty()) k.block(out, Typeface.MONOSPACE, 12, 0.26f).post(() -> k.last.fullScroll(View.FOCUS_DOWN));
+        LinearLayout row = k.row();
+        if (runs) row.addView(k.pill("Dừng", RED, WHITE, () -> Native.answer("{\"r\":\"stop\"}")), k.wide(1));
+        row.addView(k.pill("Ẩn", BLOCK, WHITE, () -> close(false)), k.wide(1));
+        k.box.addView(row);
+        k.show();
+        Brain.MAIN.removeCallbacks(gone);
+        if (!runs) Brain.MAIN.postDelayed(gone, 1000L * j.optInt("secs", 6));
+    }
+
+    // ---- its parts ----
+
+    private boolean early() {
+        return SystemClock.uptimeMillis() - since < FRESH;
+    }
+
+    private int px(float dp) {
+        return Math.round(dp * d);
+    }
+
+    private GradientDrawable round(int color, float r) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(r * d);
+        return g;
+    }
+
+    private TextView words(String s, float size, int color, int top) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setPadding(px(4), px(top), px(4), 0);
+        return t;
+    }
+
+    private void head(String place, String title, int color) {
+        TextView p = words(place, 12, color, 0);
+        box.addView(p);
+        if (!title.isEmpty()) {
+            TextView t = words(title, 17, WHITE, 1);
+            t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            box.addView(t);
+        }
+    }
+
+    private ScrollView last;
+
+    /** a text that may be long: it scrolls */
+    private TextView block(String s, Typeface f, float size, float most) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTypeface(f);
+        t.setTextSize(size);
+        t.setTextColor(WHITE);
+        t.setPadding(px(14), px(11), px(14), px(11));
+        int high = (int) (wm.getCurrentWindowMetrics().getBounds().height() * most);
+        ScrollView v = new ScrollView(c) {
+            @Override protected void onMeasure(int w, int h) {
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(high, MeasureSpec.AT_MOST));
+            }
+        };
+        v.setBackground(round(BLOCK, 16));
+        v.setScrollbarFadingEnabled(false);
+        v.addView(t);
+        last = v;
+        box.addView(v, under());
+        return t;
+    }
+
+    private EditText field(String text, boolean secret) {
+        EditText e = new EditText(c);
+        e.setText(text);
+        e.setTextSize(15);
+        e.setTextColor(WHITE);
+        e.setBackground(round(BLOCK, 16));
+        e.setPadding(px(14), px(12), px(14), px(12));
+        e.setInputType(secret ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (!secret) e.setMaxLines(8);
+        e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        box.addView(e, under());
+        // (a password is in nobody's screenshot)
+        if (secret) at.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        return e;
+    }
+
+    /** the keyboard needs a window that can have the focus */
+    private void typing(boolean on) {
+        if (on) {
+            at.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            at.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
+        } else {
+            at.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            at.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+            at.softInputMode = 0;
+        }
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(c);
+        r.setPadding(0, px(12), 0, 0);
+        return r;
+    }
+
+    private LinearLayout.LayoutParams wide(int part) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, px(48), part);
+        p.setMargins(px(3), 0, px(3), 0);
+        return p;
+    }
+
+    private LinearLayout.LayoutParams under() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        p.topMargin = px(8);
+        return p;
+    }
+
+    private TextView pill(String s, int back, int ink, Runnable go) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextSize(15);
+        t.setTextColor(ink);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(px(48));
+        t.setPadding(px(14), px(8), px(14), px(8));
+        t.setBackground(round(back, 24));
+        t.setOnClickListener(v -> {
+            if (go == null || early()) return;
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            go.run();
+        });
+        return t;
+    }
+
+    /** the card: touches that come through another app's window do not count */
+    private static final class Box extends LinearLayout {
+        Box(Context c) {
+            super(c);
+            float d = getResources().getDisplayMetrics().density;
+            setOrientation(VERTICAL);
+            int p = Math.round(14 * d);
+            setPadding(p, p, p, p);
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.BLACK);
+            g.setCornerRadius(30 * d);
+            g.setStroke(Math.max(1, Math.round(0.8f * d)), Color.argb(0.16f, 1, 1, 1));
+            setBackground(g);
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            return (e.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0 || super.dispatchTouchEvent(e);
+        }
+
+        @Override protected void onConfigurationChanged(Configuration n) {
+            // (turned: asked again, in the new place)
+            Brain.MAIN.post(() -> {
+                close(asks);
+                Native.answer("{\"r\":\"again\"}");
+            });
+        }
+    }
+
+    /** for what is dangerous: two seconds, and it says so while it fills */
+    private final class Hold extends View {
+        private static final long LONG = 2000;
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String label;
+        private final Runnable go;
+        private ValueAnimator run;
+        private float part;
+
+        Hold(Context c, String label, Runnable go) {
+            super(c);
+            this.label = label;
+            this.go = go;
+            ink.setTextAlign(Paint.Align.CENTER);
+            ink.setTextSize(15 * getResources().getDisplayMetrics().scaledDensity);
+        }
+
+        @Override protected void onDraw(Canvas g) {
+            float w = getWidth(), h = getHeight(), r = h / 2;
+            ink.setColor(0xff3a1614);
+            g.drawRoundRect(0, 0, w, h, r, r, ink);
+            if (part > 0) {
+                g.save();
+                g.clipRect(0, 0, w * part, h);
+                ink.setColor(RED);
+                g.drawRoundRect(0, 0, w, h, r, r, ink);
+                g.restore();
+            }
+            ink.setColor(WHITE);
+            g.drawText(label, w / 2, h / 2 - (ink.ascent() + ink.descent()) / 2, ink);
+        }
+
+        private void to(float end, long ms, boolean done) {
+            if (run != null) run.cancel();
+            run = ValueAnimator.ofFloat(part, end);
+            run.setInterpolator(new LinearInterpolator());
+            run.setDuration(ms);
+            boolean[] cut = {false};
+            run.addUpdateListener(a -> {
+                part = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            run.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationCancel(android.animation.Animator a) {
+                    cut[0] = true;
+                }
+
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (!done || cut[0]) return;
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+                    go.run();
+                }
+            });
+            run.start();
+        }
+
+        private long down;
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                if (early()) return false;
+                down = SystemClock.uptimeMillis();
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                // (animations may be switched off in the settings: then it is
+                // the clock alone that counts)
+                if (ValueAnimator.areAnimatorsEnabled()) to(1, LONG, true);
+                else postDelayed(late, LONG);
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL
+                    || a == MotionEvent.ACTION_MOVE && (e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight())) {
+                removeCallbacks(late);
+                if (down != 0 && part < 1) to(0, 160, false);
+                down = 0;
+            }
+            return true;
+        }
+
+        private final Runnable late = () -> {
+            performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            Hold.this.go.run();
+        };
+    }
+
+    /** for tests: what can be touched, and where its middle is */
+    static String state() {
+        if (me == null) return "no card";
+        StringBuilder s = new StringBuilder(asks ? "card: asks" : "card: runs");
+        find(me.box, s);
+        return s.toString();
+    }
+
+    private static void find(View v, StringBuilder s) {
+        if (v instanceof TextView && (v.hasOnClickListeners() || v instanceof EditText) || v instanceof Hold) {
+            int[] p = new int[2];
+            v.getLocationOnScreen(p);
+            String l = v instanceof Hold ? ((Hold) v).label : v instanceof EditText ? "field" : ((TextView) v).getText().toString().split("\n")[0];
+            s.append(" [").append(l).append("] ").append(p[0] + v.getWidth() / 2).append(' ').append(p[1] + v.getHeight() / 2);
+        } else if (v instanceof android.view.ViewGroup) {
+            for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) find(((android.view.ViewGroup) v).getChildAt(i), s);
+        }
+    }
+}

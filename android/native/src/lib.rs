@@ -7,6 +7,7 @@ pub mod guard;
 
 pub mod act;
 pub mod book;
+pub mod claude;
 pub mod conf;
 pub mod feel;
 pub mod island;
@@ -39,7 +40,7 @@ mod sys;
 mod native {
     use crate::face::{send, Cmd, Way};
     use crate::island::Place;
-    use crate::{conf, device, face, java, sys};
+    use crate::{act, claude, conf, device, face, java, place, sys, tools};
     use jni::objects::{JClass, JObject, JString};
     use jni::sys::{jboolean, jfloat, jint, jstring};
     use jni::JNIEnv;
@@ -85,10 +86,28 @@ mod native {
 
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_screen(_: JNIEnv, _: JClass, on: jboolean) {
+        act::LIT.store(on != 0, std::sync::atomic::Ordering::Relaxed);
         send(Cmd::Screen(on != 0));
+        if on != 0 {
+            claude::lit();
+        }
     }
 
-    /// for tests over adb: "way auto|gpu|off", "life 0..2 seed", "conf name [value]", "stat"
+    /// {"id": .., "r": "yes", ..}: a touch on a card
+    #[no_mangle]
+    extern "system" fn Java_org_cheip_deskbot_Native_answer(mut env: JNIEnv, _: JClass, s: JString) {
+        let s = java::text(&mut env, &s);
+        match s.as_str() {
+            "{\"r\":\"stop\"}" => {
+                let _ = std::thread::Builder::new().name("stop".into()).spawn(tools::stop_all);
+            }
+            "{\"r\":\"again\"}" => act::again(),
+            _ => act::answered(&s),
+        }
+    }
+
+    /// for tests and for android/pair, over adb: "way auto|gpu|off", "life 0..2 seed",
+    /// "conf name [value]", "key" (the public one), "reach", "tool name {..}", "stat"
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_test(mut env: JNIEnv, _: JClass, s: JString) -> jstring {
         let s = java::text(&mut env, &s);
@@ -112,12 +131,23 @@ mod native {
                 send(Cmd::Conf);
                 "ok".into()
             }
+            (Some("key"), _) => place::key().map_or_else(|e| e, |k| k.line("deskbot-ace6")),
+            (Some("reach"), _) => {
+                let all: Vec<_> = place::all().into_iter().filter(|p| p.known()).map(|p| std::thread::spawn(move || (p.id, p.reach().err().unwrap_or("ok".into())))).collect();
+                all.into_iter().filter_map(|t| t.join().ok()).map(|(n, r)| format!("{n}: {r}")).collect::<Vec<_>>().join("\n")
+            }
+            (Some("tool"), Some(n)) => {
+                // (as if the AI had asked: what needs a touch waits for one)
+                let a = w.collect::<Vec<_>>().join(" ");
+                let m = serde_json::json!({"id": 1, "method": "tools/call", "params": {"name": n, "arguments": serde_json::from_str::<serde_json::Value>(&a).unwrap_or_default()}});
+                tools::handle(&m, |r| sys::log(&format!("tool: {}", r["result"]))).map_or("asked; the answer is in the log".into(), |r| r["result"].to_string())
+            }
             (Some("stat"), _) => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 send(Cmd::Stat(tx));
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_else(|_| "no answer from the face".into())
             }
-            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], stat".into(),
+            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, stat".into(),
         };
         env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }

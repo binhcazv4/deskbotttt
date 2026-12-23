@@ -33,8 +33,11 @@ public final class Brain extends VoiceInteractionService {
     /** the user allows or forbids the floating window */
     private final AppOpsManager.OnOpChangedListener allowed = (op, pkg) -> MAIN.post(this::windows);
 
+    private boolean gone;
+
     @Override public void onReady() {
         super.onReady();
+        if (gone) return;
         me = this;
         Native.begin(getFilesDir().getPath());
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
@@ -48,13 +51,26 @@ public final class Brain extends VoiceInteractionService {
     }
 
     @Override public void onShutdown() {
-        if (me == this) {
-            me = null;
-            unregisterReceiver(power);
-            getSystemService(AppOpsManager.class).stopWatchingMode(allowed);
-            Island.close();
-        }
+        leave();
         super.onShutdown();
+    }
+
+    /** (it may be taken away before "onShutdown" is told: with an update) */
+    @Override public void onDestroy() {
+        leave();
+        super.onDestroy();
+    }
+
+    private void leave() {
+        gone = true;
+        if (me != this) return;
+        me = null;
+        unregisterReceiver(power);
+        getSystemService(AppOpsManager.class).stopWatchingMode(allowed);
+        if (talks) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        talks = false;
+        Card.away();
+        Island.close();
     }
 
     /** is anybody there to see it? (it is under the lock screen) */
@@ -69,13 +85,22 @@ public final class Brain extends VoiceInteractionService {
         else Island.close();
     }
 
+    static Context service() {
+        return me;
+    }
+
+    static boolean talks() {
+        Brain b = me;
+        return b != null && b.talks;
+    }
+
     // ---- what the talk needs ----
 
     private final AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setOnAudioFocusChangeListener(this::heard, MAIN).build();
-    private boolean talks;
+    private volatile boolean talks;
 
     /** somebody else has the sound now: a call, a film that was started */
     private void heard(int change) {
@@ -90,7 +115,10 @@ public final class Brain extends VoiceInteractionService {
             b.talks = on;
             AudioManager a = b.getSystemService(AudioManager.class);
             if (on) a.requestAudioFocus(b.focus);
-            else a.abandonAudioFocusRequest(b.focus);
+            else {
+                a.abandonAudioFocusRequest(b.focus);
+                Hands.quiet();
+            }
             Island.stay(on);
         });
     }
@@ -123,6 +151,7 @@ public final class Brain extends VoiceInteractionService {
             out.println(Native.test(rest.toString()));
         } else {
             out.println(Island.state());
+            out.println(Card.state());
             out.println(Native.test("stat"));
         }
     }
