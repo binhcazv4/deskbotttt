@@ -45,16 +45,7 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
     @Override public void onCreate() {
         super.onCreate();
         me = this;
-        // getWindow() has already put the window on the screen, hidden. Its
-        // surface can only be taken before that: off again, and back at the end
         Window w = getWindow().getWindow();
-        WindowManager wm = c().getSystemService(WindowManager.class);
-        View decor = w.getDecorView();
-        if (decor.isAttachedToWindow() || decor.getParent() != null) {
-            wm.removeViewImmediate(decor);
-            note += " again";
-        }
-        w.takeSurface(this);
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -72,8 +63,31 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
         p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         p.setFitInsetsTypes(0);
         w.setAttributes(p);
-        if (decor.getParent() == null) wm.addView(decor, w.getAttributes());
+        take(w);
         setKeepAwake(false);
+    }
+
+    /**
+     * The window without a buffer: its surface is ours. That can only be asked
+     * for before the window is added, and getWindow() has already added it
+     * (hidden), so it goes and comes back. Nothing may be changed in between:
+     * a change is sent to a window that is not there.
+     */
+    private void take(Window w) {
+        WindowManager wm = c().getSystemService(WindowManager.class);
+        View decor = w.getDecorView();
+        try {
+            if (decor.getParent() != null) wm.removeViewImmediate(decor);
+            w.takeSurface(this);
+            wm.addView(decor, w.getAttributes());
+            note += " taken";
+        } catch (RuntimeException e) {
+            // it works with a buffer too, that only costs some memory
+            note += " not taken: " + e;
+            Log.w("DeskBot", "surface not taken", e);
+            w.takeSurface(null);
+            if (decor.getParent() == null) wm.addView(decor, w.getAttributes());
+        }
     }
 
     private Context c() {

@@ -37,15 +37,24 @@ pub fn with<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -
     }
 }
 
-/// a layer that takes GPU frames: the layer, its window
-pub fn canvas(root: &GlobalRef, w: i32, h: i32) -> Option<(Plane, *mut ANativeWindow, GlobalRef)> {
+/// A Java object with graphics memory behind it: given back at once, not when
+/// the garbage collector comes along
+pub struct Held(pub GlobalRef);
+impl Drop for Held {
+    fn drop(&mut self) {
+        with(|env, _| env.call_method(&self.0, "release", "()V", &[])?.v());
+    }
+}
+
+/// a layer that takes GPU frames: the layer, its window, what to give back later
+pub fn canvas(root: &GlobalRef, w: i32, h: i32) -> Option<(Plane, *mut ANativeWindow, [Held; 2])> {
     with(|env, c| {
         let sc = env.call_static_method(c, "layer", "(Landroid/view/SurfaceControl;II)Landroid/view/SurfaceControl;", &[JValue::Object(root.as_obj()), w.into(), h.into()])?.l()?;
         let su = env.call_static_method(c, "canvas", "(Landroid/view/SurfaceControl;)Landroid/view/Surface;", &[JValue::Object(&sc)])?.l()?;
         let raw = env.get_raw().cast();
         let plane = Plane(unsafe { ASurfaceControl_fromJava(raw, sc.as_raw().cast()) });
         let win = unsafe { ANativeWindow_fromSurface(raw, su.as_raw().cast()) };
-        Ok((plane, win, env.new_global_ref(sc)?))
+        Ok((plane, win, [Held(env.new_global_ref(su)?), Held(env.new_global_ref(sc)?)]))
     })
 }
 

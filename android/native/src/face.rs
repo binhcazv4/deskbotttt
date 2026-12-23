@@ -71,7 +71,7 @@ struct Root {
     plane: Plane,
     /// where the live island goes: its layers are made under it, already in place
     _stage: Plane,
-    java_stage: GlobalRef,
+    java_stage: java::Held,
     stage_px: (i32, i32, i32, i32),
 }
 
@@ -92,7 +92,7 @@ struct Shown {
 struct View {
     paper: Paper,
     _plane: Plane,
-    _java: GlobalRef,
+    _java: [java::Held; 2],
 }
 
 #[derive(Default)]
@@ -230,7 +230,7 @@ impl Face {
         let Some((stage, java_stage)) = java::with(|env, c| {
             let o = env.call_static_method(c, "layer", "(Landroid/view/SurfaceControl;II)Landroid/view/SurfaceControl;", &[jni::objects::JValue::Object(java_root.as_obj()), 0.into(), 0.into()])?.l()?;
             let p = Plane(unsafe { ASurfaceControl_fromJava(env.get_raw().cast(), o.as_raw().cast()) });
-            Ok((p, env.new_global_ref(o)?))
+            Ok((p, java::Held(env.new_global_ref(o)?)))
         }) else { return };
         let c = Change::new();
         c.place(&stage, at.0, at.1);
@@ -458,7 +458,7 @@ impl Face {
         }
         let gl = self.gl.as_ref().unwrap();
         let (_, _, w, h) = root.stage_px;
-        let Some((plane, win, java)) = java::canvas(&root.java_stage, w, h) else { return };
+        let Some((plane, win, java)) = java::canvas(&root.java_stage.0, w, h) else { return };
         match gl.paper(win, w, h) {
             Ok(paper) => self.view = Some(View { paper, _plane: plane, _java: java }),
             Err(e) => return log(&format!("view: {e}")),

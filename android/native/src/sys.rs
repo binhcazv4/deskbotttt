@@ -26,6 +26,7 @@ extern "C" {
     pub fn ASurfaceTransaction_create() -> *mut ASurfaceTransaction;
     pub fn ASurfaceTransaction_delete(t: *mut ASurfaceTransaction);
     pub fn ASurfaceTransaction_apply(t: *mut ASurfaceTransaction);
+    pub fn ASurfaceTransaction_reparent(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, to: *mut ASurfaceControl);
     pub fn ASurfaceTransaction_setVisibility(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, on: i8);
     pub fn ASurfaceTransaction_setZOrder(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, z: i32);
     pub fn ASurfaceTransaction_setBuffer(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, b: *mut AHardwareBuffer, fence: c_int);
@@ -112,6 +113,10 @@ impl Change {
     pub fn show(&self, s: &Plane, on: bool) {
         unsafe { ASurfaceTransaction_setVisibility(self.0, s.0, on as i8) };
     }
+    /// off the screen for good
+    pub fn gone(&self, s: &Plane) {
+        unsafe { ASurfaceTransaction_reparent(self.0, s.0, std::ptr::null_mut()) };
+    }
     pub fn z(&self, s: &Plane, z: i32) {
         unsafe { ASurfaceTransaction_setZOrder(self.0, s.0, z) };
     }
@@ -150,6 +155,10 @@ impl Plane {
 impl Drop for Plane {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // released alone it would stay on the screen as long as its parent does
+            let c = Change::new();
+            c.gone(self);
+            c.go();
             unsafe { ASurfaceControl_release(self.0) };
         }
     }
