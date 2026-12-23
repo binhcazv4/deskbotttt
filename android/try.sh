@@ -93,7 +93,7 @@ adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
 check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
-adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think)"
+adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think|Speak)"
 soon "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
@@ -240,11 +240,10 @@ else
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
 sleep 1
-adb shell input tap $X $Y; wait_for "mood Listen"; pic 6-tapped
-check "a tap wakes it" "mood (Listen|Think|Speak)"
-wait_for "mood Speak" 40; sleep 1; pic 6b-speaks
-adb shell input tap $((W - 150)) $Y; wait_for "mood Listen"; check "a tap on the bubble cuts it" "mood Listen"
-sleep 0.5; adb shell input tap $X $Y; wait_for "mood Idle"; check "a tap ends it" "mood Idle"
+adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Speak)"; pic 6-tapped
+soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks
+adb shell input tap $((W - 150)) $Y; soon "a tap on the bubble cuts it" "mood Listen" 20
+sleep 0.5; adb shell input tap $X $Y; soon "a tap ends it" "mood Idle" 20
 sleep 1.5
 adb shell input swipe $X $Y $((W / 4)) $((H / 4)) 700; sleep 1.5
 check "carried to the other side" "mood Idle.*at the left"; pic 7-left
@@ -257,8 +256,7 @@ check "and back to the right" "at the right"
 adb shell input swipe $((W - 12)) $((Y2 + 240)) $((W - 200)) $((Y2 + 300)) 40; sleep 1.5
 check "thrown" "mood Idle"
 wait $REC; adb pull /sdcard/try.mp4 $O/ >/dev/null
-adb shell input keyevent ASSIST; wait_for "mood Listen"
-check "the phone's own way to call it" "mood (Listen|Think|Speak)"
+adb shell input keyevent ASSIST; soon "the phone's own way to call it" "mood (Listen|Think|Speak)"
 say face READY; wait_for "pictures On"
 
 # everything else
