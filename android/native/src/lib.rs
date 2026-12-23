@@ -4,6 +4,7 @@
 pub mod morph_engine;
 
 pub mod book;
+pub mod feel;
 pub mod island;
 pub mod life;
 

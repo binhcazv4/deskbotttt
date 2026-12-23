@@ -24,7 +24,7 @@ cp native/target/aarch64-linux-android/release/libdeskbot.so out/zip/lib/arm64-v
 "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml --min-sdk-version $MIN --target-sdk-version 36 \
 	--version-code "${VERSION_CODE:-1}" --version-name "${VERSION_NAME:-dev}" --java out/gen -o out/base.apk out/res.zip
 find src out/gen -name '*.java' > out/sources
-javac -nowarn -Xlint:-options -source 17 -target 17 -bootclasspath "$PLATFORM" -d out/classes @out/sources
+javac -nowarn --release 17 -classpath "$PLATFORM" -d out/classes @out/sources
 "$BT/d8" --release --lib "$PLATFORM" --min-api $MIN --output out/zip $(find out/classes -name '*.class')
 cp out/base.apk out/raw.apk
 # the library stays uncompressed: it is mapped from the file, not copied

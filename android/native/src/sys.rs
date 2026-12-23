@@ -26,14 +26,12 @@ extern "C" {
     pub fn ASurfaceTransaction_create() -> *mut ASurfaceTransaction;
     pub fn ASurfaceTransaction_delete(t: *mut ASurfaceTransaction);
     pub fn ASurfaceTransaction_apply(t: *mut ASurfaceTransaction);
-    pub fn ASurfaceTransaction_reparent(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, to: *mut ASurfaceControl);
     pub fn ASurfaceTransaction_setVisibility(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, on: i8);
     pub fn ASurfaceTransaction_setZOrder(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, z: i32);
     pub fn ASurfaceTransaction_setBuffer(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, b: *mut AHardwareBuffer, fence: c_int);
     pub fn ASurfaceTransaction_setGeometry(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, from: *const ARect, to: *const ARect, turn: i32);
     pub fn ASurfaceTransaction_setPosition(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, x: i32, y: i32);
     pub fn ASurfaceTransaction_setBufferTransparency(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, kind: i8);
-    pub fn ASurfaceTransaction_setFrameRate(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, hz: f32, how: i8);
     pub fn ASurfaceTransaction_setDesiredPresentTime(t: *mut ASurfaceTransaction, ns: i64);
     pub fn AHardwareBuffer_fromHardwareBuffer(env: *mut c_void, b: *mut c_void) -> *mut AHardwareBuffer;
     pub fn AHardwareBuffer_acquire(b: *mut AHardwareBuffer);
@@ -130,12 +128,6 @@ impl Change {
     pub fn part(&self, s: &Plane, from: (i32, i32), size: (i32, i32), to: (i32, i32)) {
         let r = |p: (i32, i32)| ARect { left: p.0, top: p.1, right: p.0 + size.0, bottom: p.1 + size.1 };
         unsafe { ASurfaceTransaction_setGeometry(self.0, s.0, &r(from), &r(to), 0) };
-    }
-    pub fn rate(&self, s: &Plane, hz: f32) {
-        unsafe { ASurfaceTransaction_setFrameRate(self.0, s.0, hz, 0) };
-    }
-    pub fn away(&self, s: &Plane) {
-        unsafe { ASurfaceTransaction_reparent(self.0, s.0, std::ptr::null_mut()) };
     }
     pub fn go(self) {
         unsafe { ASurfaceTransaction_apply(self.0) };

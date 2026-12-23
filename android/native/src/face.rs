@@ -70,7 +70,7 @@ extern "C" fn tick(t: i64, _: *mut c_void) {
 struct Root {
     plane: Plane,
     /// where the live island goes: its layers are made under it, already in place
-    stage: Plane,
+    _stage: Plane,
     java_stage: GlobalRef,
     stage_px: (i32, i32, i32, i32),
 }
@@ -237,7 +237,7 @@ impl Face {
             self.island = Island::new(place);
             self.place = place;
         }
-        self.root = Some(Root { plane, stage, java_stage, stage_px: (at.0, at.1, sw, sh) });
+        self.root = Some(Root { plane, _stage: stage, java_stage, stage_px: (at.0, at.1, sw, sh) });
         self.settle();
     }
 
