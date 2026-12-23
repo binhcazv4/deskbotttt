@@ -11,6 +11,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
@@ -23,8 +26,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.util.ArrayList;
-import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -167,7 +168,8 @@ final class Card {
         JSONArray opts = j.optJSONArray("opts");
         boolean choose = opts != null && opts.length() > 0;
         String text = j.optString("text");
-        if (!text.isEmpty()) block(text, choose ? Typeface.DEFAULT : Typeface.MONOSPACE, choose ? 16 : 14, 0.34f);
+        if (choose) box.addView(tall(words(text, 15, WHITE, 0), 0.2f), under());
+        else if (!text.isEmpty()) block(text, 14, 0.34f);
         String note = j.optString("note");
         if (!note.isEmpty()) box.addView(words(note, 13, WARN, 8));
         LinearLayout row = row();
@@ -193,13 +195,15 @@ final class Card {
 
     private void choices(JSONObject j, JSONArray opts, LinearLayout row) {
         boolean many = j.optBoolean("many");
-        List<TextView> all = new ArrayList<>();
         boolean[] on = new boolean[opts.length()];
+        LinearLayout list = new LinearLayout(c);
+        list.setOrientation(LinearLayout.VERTICAL);
         for (int i = 0; i < opts.length(); i++) {
             JSONObject o = opts.optJSONObject(i);
             int n = i;
             String l = o.optString("label"), about = o.optString("note");
-            TextView v = pill(about.isEmpty() ? l : l + "\n" + about, BLOCK, WHITE, null);
+            TextView v = pill("", BLOCK, WHITE, null);
+            v.setText(option(l, about, false));
             v.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             v.setOnClickListener(x -> {
                 if (early()) return;
@@ -210,10 +214,12 @@ final class Card {
                 on[n] = !on[n];
                 v.setBackground(round(on[n] ? WHITE : BLOCK, 18));
                 v.setTextColor(on[n] ? Color.BLACK : WHITE);
+                v.setText(option(l, about, on[n]));
             });
-            all.add(v);
-            box.addView(v, under());
+            v.setBackground(round(BLOCK, 18));
+            list.addView(v, under());
         }
+        box.addView(tall(list, 0.45f));
         row.addView(pill("Để sau", BLOCK, WHITE, () -> say(j, "r", j.optBoolean("later") ? "later" : "no")), wide(1));
         row.addView(pill("Ý khác", BLOCK, WHITE, () -> other(j)), wide(1));
         if (many) row.addView(pill("Xong", WHITE, Color.BLACK, () -> {
@@ -221,6 +227,15 @@ final class Card {
             for (int i = 0; i < on.length; i++) if (on[i]) n.put(i);
             if (n.length() > 0) say(j, "r", "opts", "n", n);
         }), wide(1));
+    }
+
+    /** what is chosen, and small under it what it means */
+    private static CharSequence option(String l, String about, boolean on) {
+        if (about.isEmpty()) return l;
+        SpannableString s = new SpannableString(l + "\n" + about);
+        s.setSpan(new RelativeSizeSpan(0.86f), l.length(), s.length(), 0);
+        s.setSpan(new ForegroundColorSpan(on ? 0xff55555a : GREY), l.length(), s.length(), 0);
+        return s;
     }
 
     /** the command as text to change; it is judged and shown again afterwards */
@@ -264,7 +279,10 @@ final class Card {
         what.setEllipsize(android.text.TextUtils.TruncateAt.END);
         k.box.addView(what);
         String out = j.optString("out");
-        if (!out.isEmpty()) k.block(out, Typeface.MONOSPACE, 12, 0.26f).post(() -> k.last.fullScroll(View.FOCUS_DOWN));
+        if (!out.isEmpty()) {
+            ScrollView v = k.block(out, 12, 0.26f);
+            v.post(() -> v.fullScroll(View.FOCUS_DOWN));
+        }
         LinearLayout row = k.row();
         if (runs) row.addView(k.pill("Dừng", RED, WHITE, () -> Native.answer("{\"r\":\"stop\"}")), k.wide(1));
         row.addView(k.pill("Ẩn", BLOCK, WHITE, () -> close(false)), k.wide(1));
@@ -310,28 +328,31 @@ final class Card {
         }
     }
 
-    private ScrollView last;
-
-    /** a text that may be long: it scrolls */
-    private TextView block(String s, Typeface f, float size, float most) {
+    /** a command, or what came out of it */
+    private ScrollView block(String s, float size, float most) {
         TextView t = new TextView(c);
         t.setText(s);
-        t.setTypeface(f);
+        t.setTypeface(Typeface.MONOSPACE);
         t.setTextSize(size);
         t.setTextColor(WHITE);
         t.setPadding(px(14), px(11), px(14), px(11));
+        ScrollView v = tall(t, most);
+        v.setBackground(round(BLOCK, 16));
+        box.addView(v, under());
+        return v;
+    }
+
+    /** what may be long scrolls: it has at most this part of the screen */
+    private ScrollView tall(View what, float most) {
         int high = (int) (wm.getCurrentWindowMetrics().getBounds().height() * most);
         ScrollView v = new ScrollView(c) {
             @Override protected void onMeasure(int w, int h) {
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(high, MeasureSpec.AT_MOST));
             }
         };
-        v.setBackground(round(BLOCK, 16));
         v.setScrollbarFadingEnabled(false);
-        v.addView(t);
-        last = v;
-        box.addView(v, under());
-        return t;
+        v.addView(what);
+        return v;
     }
 
     private EditText field(String text, boolean secret) {
@@ -491,7 +512,7 @@ final class Card {
         }
     }
 
-    /** for tests: what can be touched, and where its middle is */
+    /** for tests: what can be touched, and where its middle is in the window */
     static String state() {
         if (me == null) return "no card";
         StringBuilder s = new StringBuilder(asks ? "card: asks" : "card: runs");
@@ -502,7 +523,7 @@ final class Card {
     private static void find(View v, StringBuilder s) {
         if (v instanceof TextView && (v.hasOnClickListeners() || v instanceof EditText) || v instanceof Hold) {
             int[] p = new int[2];
-            v.getLocationOnScreen(p);
+            v.getLocationInWindow(p);
             String l = v instanceof Hold ? ((Hold) v).label : v instanceof EditText ? "field" : ((TextView) v).getText().toString().split("\n")[0];
             s.append(" [").append(l).append("] ").append(p[0] + v.getWidth() / 2).append(' ').append(p[1] + v.getHeight() / 2);
         } else if (v instanceof android.view.ViewGroup) {

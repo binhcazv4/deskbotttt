@@ -75,8 +75,13 @@ public final class Brain extends VoiceInteractionService {
 
     /** is anybody there to see it? (it is under the lock screen) */
     private void seen() {
-        Native.screen(getSystemService(PowerManager.class).isInteractive()
-                && !getSystemService(KeyguardManager.class).isKeyguardLocked());
+        Native.screen(lit());
+    }
+
+    static boolean lit() {
+        Brain b = me;
+        return b != null && b.getSystemService(PowerManager.class).isInteractive()
+                && !b.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
     private void windows() {

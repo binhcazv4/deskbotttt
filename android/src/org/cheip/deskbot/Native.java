@@ -104,6 +104,11 @@ final class Native {
         Brain.focus(on);
     }
 
+    /** the screen is on and unlocked */
+    static boolean seen() {
+        return Brain.lit();
+    }
+
     /** a question, or what a command does */
     static void card(String line) {
         Card.line(line);

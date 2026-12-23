@@ -12,6 +12,7 @@ pub mod conf;
 pub mod feel;
 pub mod island;
 pub mod life;
+pub mod mdns;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod opus;

@@ -579,9 +579,10 @@ mod tests {
         let key = place::key().unwrap();
         let Some(a) = server("agent", &key, &format!("restrict,command=\"env HOME={d}/home bash {agent}\" ")) else { return eprintln!("no sshd here") };
         let b = server("shell", &key, "").unwrap();
+        let other = server("other", &key, "").unwrap();
         for (id, s) in [("pc", &a), ("v50s", &b)] {
-            // (the first address is nobody's)
-            conf::set(&[(&format!("{id}.at"), Some(format!("127.0.0.1:1 127.0.0.1:{}", s.2))), (&format!("{id}.host"), Some(crate::ssh::b64(&s.3))), (&format!("{id}.user"), Some(me()))]);
+            // (the first address is nobody's, the second one another machine's)
+            conf::set(&[(&format!("{id}.at"), Some(format!("127.0.0.1:1 127.0.0.1:{} 127.0.0.1:{}", other.2, s.2))), (&format!("{id}.host"), Some(crate::ssh::b64(&s.3))), (&format!("{id}.user"), Some(me()))]);
         }
         let f = dir.join("made");
         let made = f.to_str().unwrap();

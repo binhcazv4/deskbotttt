@@ -27,9 +27,9 @@ X=$((W - 12)) Y=$((H * 58 / 100))
 
 adb logcat -c; adb logcat -v time > $O/log.txt & LOG=$!
 chmod +x out/mock
-# (how often it wants a code, how often it answers)
+# (how often it wants a code, how often it answers, how long: the emulator is slow)
 MOCK=
-if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 > $O/mock.txt 2>&1 & MOCK=$!; fi
+if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!; fi
 if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 200 > $O/mock.txt 2>&1 & MOCK=$!; fi
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
@@ -74,6 +74,9 @@ adb shell wm dismiss-keyguard; sleep 2
 check "there after the lock screen" "island: [0-9].*shown black"
 say face LISTENING; wait_for "view true"; check "and awake" "mood Listen.*view true"
 say face READY; wait_for "view false"
+# (only whether the script works: a phone is something else)
+./measure.sh 3 | tee $O/measure.txt | sed 's/^/        /'
+[ "$(grep -cE "^(off|auto|gpu) .*[0-9]+/[0-9]+/[0-9]+" $O/measure.txt)" = 3 ] && is "it can be measured" 1 || is "it can be measured" 0
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1.5; check "goes when it is forbidden" "no island"
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; check "and comes back" "pictures On"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
@@ -164,8 +167,13 @@ card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
 wait_card() { for _ in $(seq "${2:-30}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
 asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
 press() { # what stands on it, how long
-	local p; p=$(card | grep -oE "\[$1\] [0-9]+ [0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
-	if [ -z "$p" ]; then is "there is a button $1" 0; elif [ -n "${2:-}" ]; then adb shell input swipe $p $p "$2"; else adb shell input tap $p; fi
+	local p w; p=$(card | grep -oE "\[$1\] -?[0-9]+ -?[0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
+	# (where the window is: over a keyboard it is moved without being told)
+	w=$(adb shell dumpsys input | grep -E "name=[^,]*DeskBot card" | grep -oE " frame=\[[0-9]+,[0-9]+" | head -1 | grep -oE "[0-9]+" | paste -sd' ')
+	read -r px py wx wy <<<"$p $w"
+	[ -n "$wy" ] || { is "there is a button $1" 0; return; }
+	p="$((px + wx)) $((py + wy))"
+	if [ -n "${2:-}" ]; then adb shell input swipe $p $p "$2"; else adb shell input tap $p; fi
 }
 N=0
 says() { # name, what the tool answers
@@ -177,7 +185,7 @@ says() { # name, what the tool answers
 there() { if [ "$1" = no ]; then [ ! -e "$3" ]; else [ -e "$3" ]; fi && is "$2" 1 || is "$2" 0; }
 shell() { tool self.machine.shell "{\"machine\":\"$1\",\"command\":\"$2\"}"; }
 
-shell v50s "uname -sr; uptime"; says "what only looks runs at once" "Linux.*exit"
+shell v50s "uname -a"; says "what only looks runs at once" "Linux.*exit"
 asks "its result is on the screen" "card: runs"; pic 20-result
 shell v50s "mkdir -p $D/made && echo xin > $D/made/a"; asks "what changes something asks" "asks.*Không.*Sửa.*\[Chạy\]"; pic 21-asks
 there no "nothing is done before" $D/made; press Chạy; says "a touch: it runs" 'exit[^0-9]*0'; there yes "it was done" $D/made/a
@@ -205,13 +213,14 @@ grep -q "Giọt nước.*Ace 6, J2" $D/home/answers && is "Claude has the answer
 wait_for "mood Idle" 60
 tool self.claude.read '{"aloud":true}'; says "read aloud" "tự đọc to"; wait_for "mood Speak" 30; check "it does" "mood Speak"; sleep 1; pic 27b-aloud
 adb shell input tap $X $Y; wait_for "mood Idle" 12; check "a touch: quiet" "mood Idle"
-shell v50s "touch $D/t"; asks "asks" "asks"; adb shell cmd window user-rotation lock 1; sleep 3; asks "it asks on its side too" "asks"; pic 28-wide
-press Không; says "no" "từ chối"; adb shell cmd window user-rotation lock 0; sleep 2
+adb shell am start -W -a android.settings.SETTINGS >/dev/null; shell v50s "touch $D/t"; asks "asks" "asks"
+adb shell cmd window user-rotation lock 1; sleep 3; asks "it asks on its side too" "asks"; pic 28-wide
+press Không; says "no" "từ chối"; adb shell cmd window user-rotation lock 0; adb shell input keyevent HOME; sleep 2
 tool self.phone.app '{"action":"open","name":"settings"}'; says "it opens an app" "opened"; sleep 1.5
 top | grep -qi settings && is "it is there" 1 || { is "it is there" 0; top; }
 tool self.phone.app '{"action":"home"}'; says "home" "ok"; sleep 1; top | grep -qi settings && is "and home" 0 || is "and home" 1
 tool self.phone.alarm '{"action":"timer","seconds":300,"label":"trà"}'; says "a timer" "timer_seconds"; sleep 1; pic 29-timer
-adb shell input keyevent HOME; adb shell input keyevent SLEEP; sleep 1.5
+adb shell input keyevent HOME; adb shell input keyevent SLEEP; sleep 1
 shell v50s "uname"; says "locked: nothing runs" "khoá"; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 1
 wait_card "no card" 40; check "no card is left" "no card"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'

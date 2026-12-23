@@ -114,6 +114,11 @@ impl crate::tools::Hands for Hands {
     }
 }
 
+/// is the screen on and unlocked, now?
+pub fn seen() -> bool {
+    with(|env, c| env.call_static_method(c, "seen", "()Z", &[])?.z()).unwrap_or(false)
+}
+
 /// a question that waits for a touch, or what a command does
 pub fn card(line: &str) {
     with(|env, c| {

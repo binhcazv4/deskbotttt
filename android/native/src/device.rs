@@ -34,6 +34,7 @@ pub fn start() {
         return;
     }
     let _ = act::SCREEN.set(java::card);
+    let _ = act::SEEN.set(java::seen);
     let _ = own::CHANGED.set(|| face::send(Cmd::Conf));
     let _ = tools::HANDS.set(Box::new(java::Hands));
     let _ = claude::TELL.set(claude::Tell { note: |s| line(&format!("@NOTE {}", s.replace('\n', " "))), aloud });
@@ -109,15 +110,22 @@ fn aloud(text: String) {
 }
 
 fn read(text: &str) -> Result<(), String> {
+    HUSH.store(false, Relaxed);
+    let r = play(text);
+    if READS.swap(false, Relaxed) {
+        java::focus(false);
+        line("READY");
+    }
+    r
+}
+
+/// (the speaker is closed when this is over, before others may sound again)
+fn play(text: &str) -> Result<(), String> {
     let (mut i, mut o) = PC.exec("say")?;
     i.write(text.as_bytes())?;
     i.end();
     let (mut out, mut odd) = (None::<audio::Speaker>, Vec::new());
-    HUSH.store(false, Relaxed);
-    let r = loop {
-        if HUSH.load(Relaxed) {
-            break Ok(());
-        }
+    while !HUSH.load(Relaxed) {
         match o.next(Duration::from_millis(if out.is_some() { 100 } else { 15_000 })) {
             Next::Data(b) => {
                 if out.is_none() {
@@ -134,22 +142,17 @@ fn read(text: &str) -> Result<(), String> {
                     s.push(&pcm);
                 }
             }
-            Next::Nothing if out.is_none() => break Err("máy tính không đọc được".into()),
+            Next::Nothing if out.is_none() => return Err("máy tính không đọc được".into()),
             Next::Nothing => {}
             Next::Over(c) => {
-                let Some(s) = &mut out else { break Err(format!("máy tính không đọc được ({c:?})")) };
+                let Some(s) = &mut out else { return Err(format!("máy tính không đọc được ({c:?})")) };
                 s.end();
                 while !s.over() && !HUSH.load(Relaxed) {
                     std::thread::sleep(Duration::from_millis(40));
                 }
-                break Ok(());
+                return Ok(());
             }
         }
-    };
-    if out.take().is_some() {
-        java::focus(false);
-        line("READY");
     }
-    READS.store(false, Relaxed);
-    r
+    Ok(())
 }

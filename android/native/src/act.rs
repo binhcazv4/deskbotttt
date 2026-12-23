@@ -12,8 +12,13 @@ use std::time::{Duration, Instant};
 
 /// where the cards go (Card.java)
 pub static SCREEN: OnceLock<fn(&str)> = OnceLock::new();
-/// can they be seen: the screen is on and not locked
+/// can they be seen: the screen is on and not locked (as it was told last)
 pub static LIT: AtomicBool = AtomicBool::new(true);
+/// asks the phone itself: what it tells comes a moment late
+pub static SEEN: OnceLock<fn() -> bool> = OnceLock::new();
+fn seen() -> bool {
+    SEEN.get().map_or_else(|| LIT.load(Ordering::Relaxed), |f| f())
+}
 
 fn screen(line: &str) {
     if let Some(s) = SCREEN.get() {
@@ -210,9 +215,7 @@ pub fn allow(place: &str, title: &str, cmd: &str, rules: Rules) -> Result<String
         return Err(format!("DeskBot không chạy lệnh này: {why}. Không có cách nào cho phép bằng lời."));
     }
     // (looking too: a locked phone may be in anybody's hand)
-    if !LIT.load(Ordering::Relaxed) {
-        return Err(LOCKED.into());
-    }
+    unlocked()?;
     if l == Level::Read {
         note(place, cmd, "tự chạy", None, None);
         return Ok(cmd.into());
@@ -251,7 +254,7 @@ pub fn confirm(place: &str, title: &str, text: &str, why: &str, hold: bool) -> R
 }
 
 pub fn unlocked() -> Result<(), String> {
-    if LIT.load(Ordering::Relaxed) { Ok(()) } else { Err(LOCKED.into()) }
+    if seen() { Ok(()) } else { Err(LOCKED.into()) }
 }
 
 /// for sudo on the computer; it is typed here and goes over SSH only

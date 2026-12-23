@@ -5,7 +5,7 @@ use crate::act::{self, Rules};
 use crate::ssh::{host_key, Input, Key, Next, Output, Ssh};
 use crate::{conf, own};
 use serde_json::{json, Value};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::channel;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -42,9 +42,20 @@ pub fn key() -> Result<Key, String> {
     Key::new(&s)
 }
 
-/// The first address that answers. (At home that is the one at home; elsewhere
-/// it is Tailscale's. Both are tried, the first in the list a little earlier.)
-fn dial(at: &str) -> Option<(TcpStream, String)> {
+/// "host", "host:port", "name.local"
+fn whose(a: &str) -> Option<SocketAddr> {
+    let full = if a.contains(':') { a.to_string() } else { format!("{a}:22") };
+    let (host, port) = full.rsplit_once(':')?;
+    if host.ends_with(".local") {
+        return crate::mdns::find(host, Duration::from_millis(1800)).map(|ip| (ip, port.parse().unwrap_or(22)).into());
+    }
+    full.to_socket_addrs().ok()?.find(|s| s.is_ipv4())
+}
+
+/// The addresses that answer, the quickest first. (At home that is the one at
+/// home; elsewhere it is Tailscale's. All are tried, each a little after the
+/// one before it.)
+fn dial(at: &str) -> impl Iterator<Item = (TcpStream, String)> {
     let (tx, rx) = channel();
     let mut n = 0;
     for (k, a) in at.split_whitespace().enumerate() {
@@ -54,13 +65,12 @@ fn dial(at: &str) -> Option<(TcpStream, String)> {
             .stack_size(128 << 10)
             .spawn(move || {
                 std::thread::sleep(Duration::from_millis(250 * k as u64));
-                let full = if a.contains(':') { a.clone() } else { format!("{a}:22") };
-                let t = full.to_socket_addrs().ok().and_then(|mut l| l.find(|s| s.is_ipv4())).and_then(|s| TcpStream::connect_timeout(&s, Duration::from_secs(4)).ok());
+                let t = whose(&a).and_then(|s| TcpStream::connect_timeout(&s, Duration::from_secs(4)).ok());
                 let _ = tx.send(t.map(|t| (t, a)));
             })
             .is_ok() as usize;
     }
-    (0..n).find_map(|_| rx.recv_timeout(Duration::from_secs(6)).ok().flatten())
+    (0..n).filter_map(move |_| rx.recv_timeout(Duration::from_secs(6)).ok().flatten())
 }
 
 impl Place {
@@ -94,11 +104,24 @@ impl Place {
             at = [vec![good.as_str()], at.split_whitespace().filter(|a| *a != good).collect()].concat().join(" ");
         }
         let away = || if self.id == "pc" { "máy tính không kết nối được (đang tắt, hoặc đang ở ngoài mà chưa bật Tailscale)".to_string() } else { format!("{short} không kết nối được (đang tắt, ngủ, hoặc không ở nhà)") };
-        let (tcp, good) = dial(&at).ok_or_else(away)?;
-        let s = Ssh::open(tcp, &self.get("user").unwrap_or("root".into()), &key()?, &host).map_err(|e| format!("{}: {e}", self.name))?;
-        conf::set(&[(&format!("{}.good", self.id), Some(good))]);
-        *l = Some(s.clone());
-        Ok(s)
+        let (key, user) = (key()?, self.get("user").unwrap_or("root".into()));
+        let mut why = None;
+        for (tcp, good) in dial(&at) {
+            match Ssh::open(tcp, &user, &key, &host) {
+                Ok(s) => {
+                    conf::set(&[(&format!("{}.good", self.id), Some(good))]);
+                    *l = Some(s.clone());
+                    return Ok(s);
+                }
+                // (its old address may be another machine's now: the next one)
+                Err(e) => why = Some(format!("{}: {e}", self.name)),
+            }
+        }
+        Err(match why {
+            Some(e) if e.contains("KHÔNG đúng máy") => format!("{}; ở địa chỉ đã lưu giờ là một máy khác", away()),
+            Some(e) => e,
+            None => away(),
+        })
     }
 
     /// can it be reached now? (why not)
