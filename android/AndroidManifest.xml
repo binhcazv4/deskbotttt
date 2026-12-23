@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DeskBot for the OnePlus Ace 6: two eyes around the camera hole.
+     It is the phone's assistant (VoiceInteractionService): the system keeps it
+     alive, lets it use the microphone and open apps from the background, and
+     gives it a window above the status bar. No accessibility service. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.cheip.deskbot">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:hardwareAccelerated="false"
+        android:icon="@drawable/icon"
+        android:label="DeskBot"
+        android:theme="@style/Plain">
+
+        <!-- adb may measure it; no app can -->
+        <profileable android:shell="true" />
+
+        <service
+            android:name=".Brain"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/interaction" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".IslandService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- an assistant must name one; it hears nothing, and has no intent
+             filter so that no app picks it -->
+        <service
+            android:name=".Ears"
+            android:exported="false" />
+
+        <!-- in its own process: what it needs is gone when it closes -->
+        <activity
+            android:name=".Main"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:process=":ui">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

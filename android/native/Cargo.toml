@@ -1,0 +1,22 @@
+[package]
+name = "deskbot-android"
+version = "0.1.0"
+edition = "2021"
+description = "DeskBot for Android: two eyes around the camera hole"
+
+[lib]
+name = "deskbot"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21.1", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

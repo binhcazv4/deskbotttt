@@ -1,0 +1,52 @@
+name: DeskBot Android (Ace 6)
+
+on:
+  push:
+    branches: [ace6]
+  workflow_dispatch:
+
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/native
+          key: ace6-test
+          cache-on-failure: true
+      - run: cargo test --manifest-path android/native/Cargo.toml
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/native
+          key: ace6-apk
+          cache-on-failure: true
+      - name: Build
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          VERSION_CODE=$GITHUB_RUN_NUMBER VERSION_NAME="$(date +%Y.%m.%d)-$GITHUB_RUN_NUMBER" android/build.sh
+      - name: Compiler cache stats
+        run: sccache --show-stats
+      # not signed here: the key stays on the user's own computer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskBot-Android
+          path: |
+            android/out/DeskBot-unsigned.apk
+            android/out/apksigner.jar
