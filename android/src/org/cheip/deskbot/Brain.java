@@ -6,6 +6,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -19,7 +23,7 @@ import java.io.PrintWriter;
  */
 public final class Brain extends VoiceInteractionService {
     static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static Brain me;
+    private static volatile Brain me;
 
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -63,6 +67,49 @@ public final class Brain extends VoiceInteractionService {
         if (me != this) return;
         if (android.provider.Settings.canDrawOverlays(this)) Island.open(this);
         else Island.close();
+    }
+
+    // ---- what the talk needs ----
+
+    private final AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setOnAudioFocusChangeListener(this::heard, MAIN).build();
+    private boolean talks;
+
+    /** somebody else has the sound now: a call, a film that was started */
+    private void heard(int change) {
+        if (talks && (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT))
+            Native.line("@STOP");
+    }
+
+    static void focus(boolean on) {
+        MAIN.post(() -> {
+            Brain b = me;
+            if (b == null || b.talks == on) return;
+            b.talks = on;
+            AudioManager a = b.getSystemService(AudioManager.class);
+            if (on) a.requestAudioFocus(b.focus);
+            else a.abandonAudioFocusRequest(b.focus);
+            Island.stay(on);
+        });
+    }
+
+    static int volume(int to) {
+        Brain b = me;
+        if (b == null) return -1;
+        AudioManager a = b.getSystemService(AudioManager.class);
+        int top = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (to >= 0) a.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(to * top / 100f), 0);
+        return Math.round(a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / top);
+    }
+
+    static int battery() {
+        Brain b = me;
+        if (b == null) return 0;
+        BatteryManager m = b.getSystemService(BatteryManager.class);
+        int v = m.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        return m.isCharging() ? -v : v;
     }
 
     /** adb shell dumpsys activity service org.cheip.deskbot/.Brain face|test ... (needs DUMP: not for apps) */

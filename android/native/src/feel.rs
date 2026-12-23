@@ -1,7 +1,7 @@
 //! The feelings: 130 of them. The first 65 are the MORPH engine's, in its
 //! order; the other 65 are made here from the same eyes with what robots'
-//! eyes can do besides changing their shape: lids that cut into them, pupils,
-//! a head that tilts around the lens. Each has its own way to move and may
+//! eyes can do besides changing their shape: lids that cut into them, a head
+//! that tilts. (The eyes are light and nothing else.) Each has its own way to move and may
 //! drop something (a tear, hearts, a note) into the room beside the eyes.
 use crate::morph_engine::EXPR;
 use std::f32::consts::{PI, TAU};
@@ -15,11 +15,6 @@ pub struct Look {
     pub slant: [f32; 2],
     /// lower lids, round like a cheek: how far up
     pub low: [f32; 2],
-    /// pupils: their size (0 = none, of the eye's width), where they look (-1..1)
-    pub pupil: f32,
-    pub at: [f32; 2],
-    /// the light in them
-    pub shine: f32,
     pub w: f32,
     pub h: f32,
     /// the left eye larger than the right one
@@ -31,17 +26,17 @@ pub struct Look {
     pub y: f32,
 }
 
-pub const N: usize = 16;
+pub const N: usize = 12;
 impl Look {
     pub fn all(&self) -> [f32; N] {
         let l = self;
-        [l.up[0], l.up[1], l.slant[0], l.slant[1], l.low[0], l.low[1], l.pupil, l.at[0], l.at[1], l.shine, l.w, l.h, l.odd, l.tilt, l.x, l.y]
+        [l.up[0], l.up[1], l.slant[0], l.slant[1], l.low[0], l.low[1], l.w, l.h, l.odd, l.tilt, l.x, l.y]
     }
     pub fn from(v: [f32; N]) -> Look {
-        Look { up: [v[0], v[1]], slant: [v[2], v[3]], low: [v[4], v[5]], pupil: v[6], at: [v[7], v[8]], shine: v[9], w: v[10], h: v[11], odd: v[12], tilt: v[13], x: v[14], y: v[15] }
+        Look { up: [v[0], v[1]], slant: [v[2], v[3]], low: [v[4], v[5]], w: v[6], h: v[7], odd: v[8], tilt: v[9], x: v[10], y: v[11] }
     }
 }
-pub const PLAIN: Look = Look { up: [0.0; 2], slant: [0.0; 2], low: [0.0; 2], pupil: 0.0, at: [0.0; 2], shine: 0.0, w: 1.0, h: 1.0, odd: 0.0, tilt: 0.0, x: 0.0, y: 0.0 };
+pub const PLAIN: Look = Look { up: [0.0; 2], slant: [0.0; 2], low: [0.0; 2], w: 1.0, h: 1.0, odd: 0.0, tilt: 0.0, x: 0.0, y: 0.0 };
 
 /// what appears beside the eyes
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -133,7 +128,8 @@ pub const FEELS: [Feel; 130] = [
     e("winking", No, Still, 0.0, 1),
     e("silly", No, Swap, 1.0, 0),
     e("surprised", Bang, Pop, 1.0, 0),
-    e("shocked", Sweat, Shiver, 0.6, 0),
+    // (the engine draws a ring here, which looks like an eye with a pupil)
+    f("shocked", NE, Look { w: 0.7, h: 1.26, ..P }, Sweat, Shiver, 0.6, 0),
     e("sad", No, Sigh, 0.6, 0),
     e("crying", Tear, Sob, 0.7, 0),
     e("angry", No, Shiver, 0.5, 0),
@@ -167,7 +163,8 @@ pub const FEELS: [Feel; 130] = [
     e("lonely", No, Sigh, 0.7, 0),
     e("focused", No, Still, 0.0, 1),
     e("connecting", No, Still, 0.0, 0),
-    e("listening", No, Still, 0.0, 0),
+    // (as round as a coin)
+    f("listening", "listening", Look { h: 0.61, ..P }, No, Still, 0.0, 0),
     e("charging", No, Breathe, 0.6, 0),
     e("night", Zzz, Breathe, 0.8, 1),
     e("tears", No, Sob, 0.5, 0),
@@ -178,7 +175,7 @@ pub const FEELS: [Feel; 130] = [
     e("electric", No, Shiver, 0.7, 1),
     e("hot", Sweat, Breathe, 1.0, 0),
     e("healing", Spark, Beat, 0.5, 0),
-    e("hypnotized", No, Roll, 0.8, 0),
+    f("hypnotized", "dizzy", Look { w: 1.18, h: 1.18, ..P }, No, Roll, 0.8, 0),
     e("hungry", No, Hop, 0.3, 1),
     e("cat", No, Still, 0.0, 1),
     e("sly", No, Seek, 0.5, 1),
@@ -198,23 +195,23 @@ pub const FEELS: [Feel; 130] = [
     f("overjoyed", "happy", Look { w: 1.25, h: 1.3, ..P }, Spark, Hop, 1.4, 1),
     f("celebrating", "starstruck", Look { w: 1.1, h: 1.1, ..P }, Spark, Spin, 1.0, 0),
     f("dancing", "happy", P, Note, Sway, 1.6, 1),
-    f("thrilled", NE, Look { pupil: 0.62, shine: 1.0, w: 1.2, h: 1.08, ..P }, Spark, Hop, 1.2, 0),
+    f("thrilled", NE, Look { w: 1.24, h: 1.12, ..P }, Spark, Hop, 1.2, 0),
     f("content", NE, Look { low: [0.3; 2], up: [0.22; 2], ..P }, No, Breathe, 1.0, 1),
     // ---- love
-    f("adoring", NE, Look { pupil: 0.7, shine: 1.0, w: 1.25, h: 1.06, low: [0.12; 2], ..P }, Heart, Zoom, 0.7, 0),
+    f("adoring", NE, Look { w: 1.32, h: 1.0, low: [0.3; 2], ..P }, Heart, Zoom, 0.7, 0),
     f("heartbeat", "loving", Look { w: 1.12, h: 1.12, ..P }, Heart, Beat, 1.6, 1),
     f("cuddly", "relaxed", Look { w: 1.1, h: 1.1, ..P }, Blush, Sway, 0.8, 1),
-    f("puppy", NE, Look { pupil: 0.74, at: [0.0, -0.25], shine: 1.2, up: [0.16; 2], slant: [-14.0; 2], w: 1.22, h: 1.0, ..P }, No, Breathe, 0.6, 0),
+    f("puppy", NE, Look { up: [0.2; 2], slant: [-17.0; 2], w: 1.34, h: 0.96, ..P }, No, Breathe, 0.6, 0),
     f("flirty", NE, Look { up: [0.44; 2], low: [0.1; 2], w: 1.08, ..P }, Heart, Wink, 1.0, 1),
     f("blushing", NE, Look { low: [0.34; 2], up: [0.24; 2], x: -0.18, y: 0.12, ..P }, Blush, Peek, 0.4, 0),
     // ---- sorrow
     f("sobbing", "laughing", Look { h: 0.92, y: 0.1, ..P }, Stream, Sob, 1.4, 0),
     f("disappointed", NE, Look { up: [0.5; 2], slant: [-13.0; 2], y: 0.12, ..P }, No, Sigh, 1.1, 0),
     f("gloomy", NE, Look { up: [0.6; 2], slant: [-5.0; 2], w: 0.95, y: 0.14, ..P }, Dots, Breathe, 0.7, 0),
-    f("teary", NE, Look { pupil: 0.7, at: [0.0, -0.1], shine: 1.5, up: [0.1; 2], slant: [-14.0; 2], w: 1.15, ..P }, Tear, Shiver, 0.25, 0),
+    f("teary", NE, Look { up: [0.17; 2], slant: [-19.0; 2], w: 1.2, h: 0.96, ..P }, Tear, Shiver, 0.25, 0),
     f("sorry", NE, Look { up: [0.4; 2], slant: [-20.0; 2], y: 0.1, ..P }, No, Bow, 1.0, 0),
     f("pitying", NE, Look { up: [0.27; 2], slant: [-17.0; 2], tilt: 8.0, ..P }, No, Breathe, 0.6, 0),
-    f("moved", NE, Look { low: [0.32; 2], pupil: 0.64, shine: 1.4, w: 1.15, ..P }, Tear, Breathe, 1.0, 0),
+    f("moved", NE, Look { low: [0.32; 2], up: [0.1; 2], slant: [-11.0; 2], w: 1.18, ..P }, Tear, Breathe, 1.0, 0),
     // ---- anger
     f("grumpy", NE, Look { up: [0.42; 2], slant: [15.0; 2], x: 0.1, h: 0.95, ..P }, No, Puff, 0.5, 0),
     f("raging", NE, Look { up: [0.4; 2], slant: [25.0; 2], w: 1.2, ..P }, Steam, Shiver, 1.6, 0),
@@ -223,19 +220,19 @@ pub const FEELS: [Feel; 130] = [
     f("disgusted", NE, Look { up: [0.46, 0.3], slant: [12.0, -6.0], low: [0.3, 0.2], x: -0.15, ..P }, Sweat, Sigh, 0.4, 0),
     f("pouting", NE, Look { up: [0.3; 2], slant: [13.0; 2], w: 0.92, h: 0.8, y: 0.12, ..P }, Steam, Puff, 1.0, 0),
     // ---- surprise and fear
-    f("startled", "surprised", Look { pupil: 0.3, w: 1.06, h: 0.95, ..P }, Bang, Pop, 1.6, 0),
-    f("amazed", NE, Look { pupil: 0.5, shine: 1.0, w: 1.36, h: 1.06, ..P }, Spark, Zoom, 1.2, 0),
+    f("startled", "surprised", Look { w: 0.66, h: 0.44, ..P }, Bang, Pop, 1.6, 0),
+    f("amazed", NE, Look { w: 1.46, h: 1.02, ..P }, Spark, Zoom, 1.2, 0),
     f("speechless", NE, Look { h: 0.16, w: 1.1, ..P }, Dots, Still, 0.0, 1),
-    f("panicked", NE, Look { pupil: 0.28, w: 1.25, h: 1.04, ..P }, Sweat, Dart, 1.1, 0),
-    f("terrified", NE, Look { pupil: 0.2, w: 1.12, h: 1.14, up: [0.06; 2], slant: [-12.0; 2], ..P }, Sweat, Shiver, 1.6, 0),
-    f("mindblown", "hypnotized", Look { w: 1.12, h: 1.12, ..P }, Bang, Pop, 1.5, 0),
+    f("panicked", NE, Look { w: 0.84, h: 0.6, ..P }, Sweat, Dart, 1.1, 0),
+    f("terrified", NE, Look { w: 0.62, h: 0.44, ..P }, Sweat, Shiver, 1.6, 0),
+    f("mindblown", "dizzy", Look { w: 1.34, h: 1.34, ..P }, Bang, Pop, 1.5, 0),
     // ---- thought
     f("curious", NE, Look { odd: 0.22, tilt: 9.0, ..P }, Ask, Still, 0.0, 1),
     f("wondering", NE, Look { up: [0.16; 2], ..P }, Ask, Wander, 1.0, 1),
     f("calculating", NE, Look { up: [0.3; 2], low: [0.26; 2], ..P }, Dots, Dart, 0.7, 1),
     f("reading", NE, Look { up: [0.34; 2], low: [0.08; 2], ..P }, No, Scan, 1.0, 1),
     f("searching", NE, Look { up: [0.28; 2], low: [0.2; 2], w: 1.12, ..P }, No, Seek, 1.2, 1),
-    f("inspired", NE, Look { pupil: 0.5, shine: 1.0, w: 1.22, h: 1.06, at: [0.0, -0.2], ..P }, Bang, Pop, 1.2, 0),
+    f("inspired", NE, Look { w: 1.2, h: 1.12, y: -0.12, ..P }, Bang, Pop, 1.2, 0),
     f("attentive", NE, Look { w: 1.08, h: 1.06, ..P }, No, Nod, 0.5, 1),
     f("observing", NE, Look { up: [0.18, 0.5], low: [0.08, 0.28], ..P }, No, Seek, 0.6, 1),
     f("puzzled", NE, Look { up: [0.0, 0.46], slant: [0.0, -9.0], tilt: -8.0, odd: 0.14, ..P }, Ask, Still, 0.0, 1),
@@ -247,14 +244,14 @@ pub const FEELS: [Feel; 130] = [
     f("farewell", NE, Look { low: [0.34; 2], up: [0.22; 2], slant: [-8.0; 2], ..P }, No, Wave, 0.6, 0),
     f("thankful", "relaxed", P, Heart, Bow, 1.0, 0),
     f("encouraging", NE, Look { up: [0.2; 2], slant: [10.0; 2], low: [0.32; 2], w: 1.08, ..P }, Spark, Nod, 0.9, 0),
-    f("pleading", NE, Look { pupil: 0.78, shine: 1.4, at: [0.0, -0.15], up: [0.14; 2], slant: [-20.0; 2], w: 1.28, h: 1.04, ..P }, No, Shiver, 0.25, 0),
+    f("pleading", NE, Look { up: [0.17; 2], slant: [-23.0; 2], w: 1.36, h: 1.04, y: 0.05, ..P }, No, Shiver, 0.25, 0),
     // ---- airs
     f("smug", NE, Look { up: [0.52; 2], low: [0.16; 2], x: 0.12, w: 1.06, ..P }, No, Sway, 0.4, 1),
-    f("eyeroll", NE, Look { pupil: 0.48, up: [0.26; 2], w: 1.12, ..P }, No, Roll, 1.0, 0),
+    f("eyeroll", NE, Look { up: [0.26; 2], w: 1.12, h: 0.9, ..P }, No, Roll, 1.4, 0),
     f("teasing", "winking", Look { tilt: 8.0, w: 1.05, h: 1.05, ..P }, No, Wave, 0.5, 1),
     f("scheming", NE, Look { up: [0.44; 2], slant: [12.0; 2], low: [0.28; 2], w: 1.1, ..P }, No, Tap, 0.8, 1),
     f("whatever", NE, Look { up: [0.54; 2], w: 1.05, ..P }, Dots, Sigh, 0.7, 1),
-    f("innocent", NE, Look { pupil: 0.62, at: [0.0, -0.45], shine: 1.0, w: 1.18, ..P }, Spark, Breathe, 0.5, 0),
+    f("innocent", NE, Look { w: 1.2, h: 0.84, y: -0.16, ..P }, Spark, Breathe, 0.5, 0),
     // ---- the body
     f("yawning", NE, Look { up: [0.28; 2], ..P }, Zzz, Yawn, 1.0, 0),
     f("exhausted", NE, Look { up: [0.62; 2], slant: [-10.0; 2], y: 0.12, ..P }, Sweat, Sigh, 1.0, 0),
@@ -298,14 +295,12 @@ pub struct Pose {
     /// on the orbit around the lens (0..1), and where on it
     pub orbit: f32,
     pub turn: f32,
-    /// the pupils' look
-    pub at: (f32, f32),
     /// the body: moved down (dp), scaled
     pub by: f32,
     pub bs: f32,
 }
 
-pub const REST: Pose = Pose { d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, at: (0.0, 0.0), by: 0.0, bs: 1.0 };
+pub const REST: Pose = Pose { d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, by: 0.0, bs: 1.0 };
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -329,7 +324,6 @@ impl Pose {
             tilt: mix(a.tilt, b.tilt, t),
             orbit: mix(a.orbit, b.orbit, t),
             turn: if t < 0.5 { a.turn } else { b.turn },
-            at: p(a.at, b.at),
             by: mix(a.by, b.by, t),
             bs: mix(a.bs, b.bs, t),
         }
@@ -395,9 +389,7 @@ impl Go {
             Go::Roll => {
                 let w = TAU * t / 1.5;
                 let k = a * smooth(t / 0.3);
-                let mut p = r.both(0.24 * k * w.sin(), -0.2 * k * w.cos());
-                p.at = (0.9 * k * w.sin(), -0.9 * k * w.cos());
-                p
+                r.both(0.24 * k * w.sin(), -0.2 * k * w.cos())
             }
             Go::Beat => {
                 let k = t % 1.0;
@@ -411,9 +403,7 @@ impl Go {
                 let x = if k < 0.82 { mix(-0.42, 0.42, k / 0.82) } else { mix(0.42, -0.42, smooth((k - 0.82) / 0.18)) };
                 let y = |l: i32| (l as f32 - 1.0) * 0.12;
                 let y = if k < 0.82 { y(line) } else { mix(y(line), y((line + 1) % 3), smooth((k - 0.82) / 0.18)) };
-                let mut p = r.both(x * a.min(1.1), y * a.min(1.1));
-                p.at = (x, y);
-                p
+                r.both(x * a.min(1.1), y * a.min(1.1))
             }
             Go::Drowse => {
                 let k = t % 4.2;
@@ -479,9 +469,7 @@ impl Go {
                 const X: [f32; 6] = [-0.42, 0.36, -0.14, 0.44, -0.36, 0.2];
                 let (n, k) = ((t / 0.34) as usize, t / 0.34 % 1.0);
                 let x = mix(if n == 0 { 0.0 } else { X[(n - 1) % 6] }, X[n % 6], smooth(k / 0.35)) * a;
-                let mut p = r.both(x, 0.04 * a * (n as f32 * 2.1).sin());
-                p.at = (x * 1.8, 0.0);
-                p
+                r.both(x, 0.04 * a * (n as f32 * 2.1).sin())
             }
             Go::Twitch => {
                 let k = t % 1.5;
@@ -542,16 +530,12 @@ impl Go {
                 let k = t % 4.4;
                 let l = window(k, 0.1, 2.0, 0.4);
                 let q = window(k, 2.2, 4.2, 0.4);
-                let mut p = r.both(0.32 * a * (q - l), -0.24 * a * (l + q));
-                p.at = (0.6 * (q - l), -0.6 * (l + q));
-                p
+                r.both(0.32 * a * (q - l), -0.24 * a * (l + q))
             }
             Go::Seek => {
                 let s = (TAU * 0.32 * t).sin();
                 let s = s.signum() * s.abs().sqrt() * smooth(t / 0.4);
-                let mut p = r.both(0.36 * a * s, 0.0);
-                p.at = (0.8 * s, 0.0);
-                p
+                r.both(0.36 * a * s, 0.0)
             }
         }
     }
@@ -578,10 +562,13 @@ mod tests {
     fn a_hundred_and_thirty_different_ones() {
         let names: HashSet<_> = FEELS.iter().map(|f| f.name).collect();
         assert_eq!(names.len(), 130);
-        // the engine's own come first, in its order
+        // the engine's own come first, in its order; but none is drawn as a ring,
+        // as it does these two: that would be an eye with a pupil
+        const RINGS: [&str; 2] = ["shocked", "hypnotized"];
         for (f, x) in FEELS.iter().zip(EXPR.iter()) {
-            assert_eq!((f.name, f.base), (x.name, x.name));
+            assert!(f.name == x.name && (f.base == x.name) != RINGS.contains(&x.name), "{}", f.name);
         }
+        assert!(FEELS.iter().all(|f| !RINGS.contains(&f.base)));
         for f in &FEELS[65..] {
             assert!(EXPR.iter().any(|x| x.name == f.base), "{}: no {}", f.name, f.base);
             assert!(!EXPR.iter().any(|x| x.name == f.name), "{} is there twice", f.name);

@@ -1,7 +1,8 @@
 #!/bin/bash
 # On an emulator (never on a phone in use: it presses keys): does the head
 # start, stay, look right (try.sh look), can it be touched and carried, and does
-# everything else on the screen still work (try.sh hands)? Two parts, so that
+# everything else on the screen still work (try.sh hands), does it hear and talk
+# (try.sh talk, with a pretend server, never the real one)? Three parts, so that
 # they can run at the same time. Pictures and logs go to android/out/try.
 set -u
 cd "$(dirname "$0")"
@@ -23,11 +24,17 @@ IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
 adb logcat -c; adb logcat -v time > $O/log.txt & LOG=$!
+chmod +x out/mock
+# (how often it wants a code, how often it answers)
+MOCK=
+if [ $PART = talk ]; then out/mock 10.0.2.2 1 2 > $O/mock.txt 2>&1 & MOCK=$!; fi
+if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 > $O/mock.txt 2>&1 & MOCK=$!; fi
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 sleep 3
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 [ $PART = look ] && check "waits for the permission" "no island"
+say test conf ota http://10.0.2.2:8000/ota/
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
@@ -67,6 +74,37 @@ adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1.5; check "goes when 
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; check "and comes back" "pictures On"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
+elif [ $PART = talk ]; then
+adb shell input tap $X $Y; wait_for "words true" 40; sleep 0.6; pic 13-code
+check "a new device shows its code" "mood Speak, feeling attentive.*words true"
+wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
+wait_for "mood Idle" 40; check "and it rests" "mood Idle"
+adb shell input tap $X $Y; wait_for "mood Listen"; sleep 0.3; pic 14-listens
+check "a tap: it listens" "mood (Listen|Think)"
+wait_for "mood Speak" 60; sleep 1; pic 15-answers
+check "it answers, and laughs" "mood Speak, feeling (laughing|giggling|rofl).*words true"
+adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
+grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
+wait_for "mood Listen" 60; check "then it listens again" "mood (Listen|Think)"
+wait_for "mood Speak" 60; sleep 1.5
+adb shell input tap $X $Y; wait_for "mood Listen"; check "a tap cuts the answer" "mood Listen"
+sleep 1.5; adb shell input tap $X $Y; wait_for "mood Idle"; check "and one more ends the talk" "mood Idle"
+sleep 1; adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
+grep -q "$A" $O/focus.txt && is "others may sound again" 0 || is "others may sound again" 1
+adb shell cmd appops get $A RECORD_AUDIO | sed 's/^/        /'
+adb shell cmd appops get $A RECORD_AUDIO | grep -q running && is "the microphone is closed" 0 || is "the microphone is closed" 1
+adb shell input swipe $X $Y $X $Y 2500 & sleep 1.2; check "a finger that stays: it listens" "mood Listen"; wait $!
+wait_for "mood Think" 5; check "let go: it thinks" "mood (Think|Speak|Listen|Idle)"
+say face @STOP; wait_for "mood Idle"
+sort $O/mock.txt | uniq -c | sed 's/^/        /'
+for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do
+	grep -qx "$l" $O/mock.txt && is "the server heard: $l" 1 || is "the server heard: $l" 0
+done
+grep -E "DeskBot.*(mic|speaker|talk|ws):" $O/log.txt | sed 's/^.*DeskBot *([ 0-9]*): /        /'
+grep -q "mic: heard after" $O/log.txt && is "sound from the microphone" 1 || is "sound from the microphone" 0
+grep -q "speaker: open" $O/log.txt && is "a loudspeaker" 1 || is "a loudspeaker" 0
+adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
+
 else
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
@@ -74,7 +112,8 @@ sleep 1
 adb shell input tap $X $Y; wait_for "mood Listen"; pic 6-tapped
 check "a tap wakes it" "mood (Listen|Think|Speak)"
 wait_for "mood Speak" 40; sleep 1; pic 6b-speaks
-adb shell input tap $((W - 150)) $Y; wait_for "mood Idle"; check "a tap ends it" "mood Idle"
+adb shell input tap $((W - 150)) $Y; wait_for "mood Listen"; check "a tap on the bubble cuts it" "mood Listen"
+sleep 0.5; adb shell input tap $X $Y; wait_for "mood Idle"; check "a tap ends it" "mood Idle"
 sleep 1.5
 adb shell input swipe $X $Y $((W / 4)) $((H / 4)) 700; sleep 1.5
 check "carried to the other side" "mood Idle.*at the left"; pic 7-left
@@ -109,7 +148,7 @@ adb shell cmd window user-rotation lock 0; wait_for "pictures On"; sleep 1; pic 
 check "back upright" "shown black"
 fi
 state | sed 's/^ */        /'
-kill $LOG 2>/dev/null
+kill $LOG $MOCK 2>/dev/null
 grep -E " (DeskBot|AndroidRuntime) *\(|panic:" $O/log.txt | grep -vE "AndroidRuntime.*(START|Using default|Calling main|Shutting down|D/|I/)" | cut -c1-220 | tail -40
 grep -q "Process: $A" $O/log.txt && is "it did not crash" 0 || is "it did not crash" 1
 [ $BAD = 0 ] && echo "all fine" || echo "NOT fine"

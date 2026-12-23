@@ -44,6 +44,15 @@ pub fn set(changes: &[(&str, Option<String>)]) {
     }
 }
 
+/// for tests: they share the one there is, so one after the other
+#[cfg(test)]
+pub fn alone(dir: &str) -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    open(dir);
+    g
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,7 +62,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("deskbot-conf-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let d = dir.to_str().unwrap();
-        open(d);
+        let _one = alone(d);
         assert_eq!(num("y", 0.5), 0.5);
         set(&[("y", Some("0.25".into())), ("side", Some("left".into())), ("note", Some("two\nlines".into()))]);
         open(d);

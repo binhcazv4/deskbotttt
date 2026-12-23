@@ -8,8 +8,17 @@ pub mod conf;
 pub mod feel;
 pub mod island;
 pub mod life;
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
+pub mod opus;
 pub mod react;
+pub mod tools;
+pub mod voice;
 
+#[cfg(any(target_os = "android", looked_at))]
+mod audio;
+#[cfg(any(target_os = "android", looked_at))]
+mod device;
 #[cfg(any(target_os = "android", looked_at))]
 mod face;
 #[cfg(any(target_os = "android", looked_at))]
@@ -24,7 +33,7 @@ mod sys;
 mod native {
     use crate::face::{send, Cmd, Way};
     use crate::island::Place;
-    use crate::{conf, face, java, sys};
+    use crate::{conf, device, face, java, sys};
     use jni::objects::{JClass, JObject, JString};
     use jni::sys::{jboolean, jfloat, jint, jstring};
     use jni::JNIEnv;
@@ -35,6 +44,7 @@ mod native {
         std::panic::set_hook(Box::new(|i| sys::log(&format!("panic: {i}"))));
         conf::open(&java::text(&mut env, &dir));
         face::start();
+        device::start();
     }
 
     /// the screen: its size and that of the bars (pixels), pixels per dp
@@ -72,7 +82,7 @@ mod native {
         send(Cmd::Screen(on != 0));
     }
 
-    /// for tests over adb: "way auto|gpu|off", "life 0..2 seed", "stat"
+    /// for tests over adb: "way auto|gpu|off", "life 0..2 seed", "conf name [value]", "stat"
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_test(mut env: JNIEnv, _: JClass, s: JString) -> jstring {
         let s = java::text(&mut env, &s);
@@ -90,12 +100,18 @@ mod native {
                 send(Cmd::Life(k.parse().unwrap_or(1), w.next().and_then(|v| v.parse().ok()).unwrap_or(7)));
                 "ok".into()
             }
+            (Some("conf"), Some(k)) => {
+                let v = w.collect::<Vec<_>>().join(" ");
+                conf::set(&[(k, (!v.is_empty()).then_some(v))]);
+                send(Cmd::Conf);
+                "ok".into()
+            }
             (Some("stat"), _) => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 send(Cmd::Stat(tx));
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_else(|_| "no answer from the face".into())
             }
-            _ => "way auto|gpu|off, life 0..2 [seed], stat".into(),
+            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], stat".into(),
         };
         env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }

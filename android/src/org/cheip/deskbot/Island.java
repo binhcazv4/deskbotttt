@@ -234,6 +234,11 @@ final class Island implements SurfaceHolder.Callback2 {
         });
     }
 
+    /** the screen does not go dark in the middle of a talk */
+    static void stay(boolean on) {
+        if (me != null) me.pad.setKeepScreenOn(on);
+    }
+
     static void buzz() {
         Brain.MAIN.post(() -> {
             if (me != null) me.pad.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

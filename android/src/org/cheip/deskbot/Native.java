@@ -97,6 +97,21 @@ final class Native {
         Island.buzz();
     }
 
+    /** it listens or talks: others are quiet, the screen stays on */
+    static void focus(boolean on) {
+        Brain.focus(on);
+    }
+
+    /** how loud, 0..100; to: set it first (-1: do not) */
+    static int volume(int to) {
+        return Brain.volume(to);
+    }
+
+    /** percent, less than nothing while it is charged */
+    static int battery() {
+        return Brain.battery();
+    }
+
     static void pad(int l, int t, int r, int b, float bl, float bt, float br, float bb, float round) {
         Island.pad(l, t, r, b, bl, bt, br, bb, round);
     }

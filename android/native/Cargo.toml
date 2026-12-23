@@ -8,6 +8,21 @@ description = "DeskBot for Android: a head that looks in over the edge of the sc
 name = "deskbot"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# the pretend server (src/mock.rs)
+mock = []
+
+[[example]]
+name = "mock"
+required-features = ["mock"]
+
+[dependencies]
+serde_json = "1"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+# libopus itself, turned into Rust: no C compiler for each kind of phone
+unsafe-libopus = "0.2"
+
 # (cfg(looked_at): RUSTFLAGS="--cfg looked_at" cargo check, on any computer)
 [target.'cfg(any(target_os = "android", looked_at))'.dependencies]
 libc = "0.2"
@@ -22,3 +37,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.release.package.unsafe-libopus]
+opt-level = 3
+[profile.dev.package.unsafe-libopus]
+opt-level = 3

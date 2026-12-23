@@ -1,0 +1,872 @@
+//! The talk with the Xiaozhi server: a WebSocket with Opus sound both ways and
+//! JSON lines beside it (the same as DeskBot elsewhere, src/main.rs).
+//!
+//! There is a connection only while there is something to say. A touch opens the
+//! microphone at once; what is said meanwhile waits until the server is there.
+use crate::react::React;
+use crate::{conf, opus};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Message, WebSocket};
+
+type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// 60 ms at 16 kHz: what the server is sent
+pub const FRAME: usize = 960;
+pub const OTA: &str = "https://api.tenclass.net/xiaozhi/ota/";
+/// said while the connection is made: at most so many frames (12 s)
+const EARLY: usize = 200;
+
+pub enum Ev {
+    /// begin a talk; stop it; cut an answer short
+    Tap,
+    /// one sentence, as long as the finger is there
+    Hold,
+    Release,
+    /// away with all of it
+    Cancel,
+    /// from the microphone: which time it was opened, 60 ms
+    Mic(u32, Vec<i16>),
+    /// it cannot be opened
+    Deaf(u32, String),
+    /// a tool has finished: session, answer
+    Reply(String, Value),
+}
+
+/// What the talk needs of the device
+pub trait Body {
+    /// a line for the face
+    fn face(&self, line: &str);
+    /// open the microphone, its frames come as Ev::Mic with this number; 0: close it
+    fn mic(&self, n: u32);
+    fn speaker(&self, rate: u32) -> Result<Box<dyn Out>, String>;
+    /// others are quiet meanwhile
+    fn focus(&self, on: bool);
+    /// a message of the server's tools; what comes later comes as Ev::Reply
+    fn mcp(&self, msg: &Value, session: &str) -> Option<Value>;
+    /// the talk is over, nothing is needed for a while
+    fn rest(&self) {}
+    fn log(&self, s: &str);
+}
+
+/// a loudspeaker
+pub trait Out {
+    fn push(&mut self, pcm: &[i16]);
+    /// nothing more comes
+    fn end(&mut self);
+    /// all of it was heard
+    fn over(&self) -> bool;
+}
+
+/// how long things last
+#[derive(Clone, Copy)]
+pub struct Times {
+    /// nobody says anything: the talk is over
+    pub quiet: Duration,
+    /// the connection stays for another question
+    pub linger: Duration,
+    /// no answer
+    pub answer: Duration,
+    /// it listens at most so long without a sentence that is one
+    pub open: Duration,
+    /// asking whether the code was typed in
+    pub again: Duration,
+}
+pub const TIMES: Times = Times { quiet: Duration::from_secs(12), linger: Duration::from_secs(25), answer: Duration::from_secs(14), open: Duration::from_secs(45), again: Duration::from_secs(4) };
+
+/// the microphone's sound for the server's ears: no hum, not too quiet
+pub struct Agc {
+    x: f32,
+    y: f32,
+    gain: f32,
+}
+impl Default for Agc {
+    fn default() -> Self {
+        Agc { x: 0.0, y: 0.0, gain: 2.0 }
+    }
+}
+impl Agc {
+    pub fn process(&mut self, f: &mut [i16]) {
+        let mut v: Vec<f32> = Vec::with_capacity(f.len());
+        for s in f.iter() {
+            let x = *s as f32;
+            self.y = 0.969 * (self.y + x - self.x);
+            self.x = x;
+            v.push(self.y);
+        }
+        let peak = v.iter().fold(0f32, |m, x| m.max(x.abs())).max(300.0);
+        let want = (14000.0 / peak).clamp(1.0, 6.0);
+        self.gain = if want < self.gain { want } else { self.gain + (want - self.gain) * 0.04 };
+        for (s, x) in f.iter_mut().zip(v) {
+            let y = x * self.gain;
+            // bent, not cut, above 24000
+            let y = if y.abs() > 24000.0 { y.signum() * (24000.0 + (y.abs() - 24000.0) * 0.2) } else { y };
+            *s = y.clamp(-32767.0, 32767.0) as i16;
+        }
+    }
+}
+
+/// how loud it is, 0..100: a syllable is well above what is between two
+pub fn level(f: &[i16]) -> i32 {
+    let e: f32 = f.iter().map(|s| (*s as f32).powi(2)).sum::<f32>() / f.len().max(1) as f32;
+    ((e.sqrt() - 180.0).max(0.0) / 45.0).min(100.0) as i32
+}
+
+// ---- what is played --------------------------------------------------------
+
+#[derive(PartialEq, Debug)]
+pub enum Take {
+    /// nothing to play yet
+    Wait,
+    /// so many samples
+    Play(usize),
+    Over,
+}
+
+/// The answer between the network and the loudspeaker: it begins when a little
+/// has come, so that a late packet does not cut a word
+pub struct Flow {
+    q: VecDeque<i16>,
+    start: usize,
+    primed: bool,
+    since: Option<Instant>,
+    ended: bool,
+    // the loudspeaker is small and may be loud
+    x: f32,
+    y: f32,
+}
+impl Flow {
+    pub fn new(rate: u32) -> Flow {
+        Flow { q: VecDeque::new(), start: rate as usize * 24 / 100, primed: false, since: None, ended: false, x: 0.0, y: 0.0 }
+    }
+    pub fn push(&mut self, pcm: &[i16]) {
+        self.q.extend(pcm);
+        self.since.get_or_insert_with(Instant::now);
+    }
+    pub fn end(&mut self) {
+        self.ended = true;
+    }
+    /// be quiet at once, without a click
+    pub fn cut(&mut self) {
+        self.q.truncate(240);
+        let n = self.q.len();
+        for (k, s) in self.q.iter_mut().enumerate() {
+            *s = (*s as i32 * (n - k) as i32 / n as i32) as i16;
+        }
+        self.ended = true;
+        self.primed = true;
+    }
+    pub fn take(&mut self, out: &mut [i16]) -> Take {
+        if self.q.is_empty() {
+            self.primed = false;
+            self.since = None;
+            return if self.ended { Take::Over } else { Take::Wait };
+        }
+        if !self.primed && !self.ended && self.q.len() < self.start && self.since.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
+            return Take::Wait;
+        }
+        self.primed = true;
+        let n = self.q.len().min(out.len());
+        for (o, s) in out.iter_mut().zip(self.q.drain(..n)) {
+            let x = s as f32;
+            self.y = 0.985 * (self.y + x - self.x);
+            self.x = x;
+            let more = (self.y.abs() - 24000.0).max(0.0);
+            *o = (self.y.signum() * (self.y.abs().min(24000.0) + more / (1.0 + more / 8000.0))) as i16;
+        }
+        Take::Play(n)
+    }
+}
+
+// ---- the way there -----------------------------------------------------------
+
+/// who this is for the server: (Device-Id, Client-Id), made up once
+pub fn identity() -> (String, String) {
+    let uid = conf::get("id").filter(|s| s.len() == 36).unwrap_or_else(|| {
+        let mut b = [0u8; 16];
+        let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b));
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        let id = format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]);
+        conf::set(&[("id", Some(id.clone()))]);
+        id
+    });
+    let hex = uid.replace('-', "");
+    let mac = format!("02:{}", (0..5).map(|i| &hex[i * 2..i * 2 + 2]).collect::<Vec<_>>().join(":"));
+    (mac, uid)
+}
+
+enum Link {
+    Ready(Box<Ws>, String, u32),
+    Code(String),
+}
+
+/// the server's address: the user may have one of their own
+fn home(or: &str) -> String {
+    conf::get("ota").filter(|s| s.starts_with("http")).unwrap_or_else(|| or.into())
+}
+
+/// asks where the server is; the code to type in, when it does not know us yet
+fn ask(ota: &str) -> Result<Result<(String, String), String>, String> {
+    let (mac, uid) = identity();
+    let body = json!({"version": 2, "mac_address": mac, "uuid": uid, "chip_model_name": "esp32s3",
+        "application": {"name": "deskbot", "version": "1.9.0"}, "board": {"type": "bread-compact-wifi", "mac": mac}});
+    let r: Value = ureq::builder()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .post(ota)
+        .set("Device-Id", &mac)
+        .set("Client-Id", &uid)
+        .set("Protocol-Version", "1")
+        .set("User-Agent", "bread-compact-wifi/1.9.0")
+        .set("Activation-Version", "1")
+        .send_json(body)
+        .map_err(|e| net(&e.to_string()))?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    if let Some(a) = r.get("activation") {
+        let code = a.get("code").map(|c| c.as_str().map(String::from).unwrap_or_else(|| c.to_string())).unwrap_or_default();
+        return Ok(Err(code));
+    }
+    let url = r["websocket"]["url"].as_str().ok_or("máy chủ không cho địa chỉ")?.to_string();
+    // (one's own server at home may do without)
+    if !url.starts_with("wss://") && ota.starts_with("https://") {
+        return Err("máy chủ đòi kết nối không mã hoá".into());
+    }
+    Ok(Ok((url, r["websocket"]["token"].as_str().unwrap_or("").to_string())))
+}
+
+fn net(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("dns") || l.contains("resolve") || l.contains("lookup") || l.contains("unreachable") { "không có mạng".into() } else { "không tới được máy chủ".into() }
+}
+
+fn open(url: &str, token: &str) -> Result<Link, String> {
+    let (mac, uid) = identity();
+    let mut req = url.into_client_request().map_err(|e| e.to_string())?;
+    let host = req.uri().host().unwrap_or("").to_string();
+    let port = req.uri().port_u16().unwrap_or(if url.starts_with("wss") { 443 } else { 80 });
+    let h = req.headers_mut();
+    for (k, v) in [("Device-Id", mac.as_str()), ("Client-Id", uid.as_str()), ("Protocol-Version", "1")] {
+        h.insert(k, v.parse().map_err(|_| "tên máy")?);
+    }
+    if !token.is_empty() {
+        let t = token.strip_prefix("Bearer ").unwrap_or(token);
+        h.insert("Authorization", format!("Bearer {t}").parse().map_err(|_| "token")?);
+    }
+    // each address for a moment only: one that is not there would hold us for minutes
+    let mut tcp = Err("không có mạng".to_string());
+    for a in (host.as_str(), port).to_socket_addrs().map_err(|_| "không có mạng")?.take(4) {
+        tcp = TcpStream::connect_timeout(&a, Duration::from_secs(4)).map_err(|e| net(&e.to_string()));
+        if tcp.is_ok() {
+            break;
+        }
+    }
+    let tcp = tcp?;
+    let _ = tcp.set_nodelay(true);
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(8)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(8)));
+    let (mut ws, _) = tungstenite::client_tls(req, tcp).map_err(|e| format!("ws: {e}"))?;
+    ws.send(Message::text(
+        json!({"type": "hello", "version": 1, "transport": "websocket", "features": {"mcp": true},
+            "audio_params": {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}})
+        .to_string(),
+    ))
+    .map_err(|e| e.to_string())?;
+    let hello: Value = loop {
+        if let Message::Text(t) = ws.read().map_err(|e| format!("hello: {e}"))? {
+            break serde_json::from_str(&t).map_err(|e| e.to_string())?;
+        }
+    };
+    if hello["type"] != "hello" {
+        return Err("máy chủ không chào lại".into());
+    }
+    let rate = hello["audio_params"]["sample_rate"].as_u64().unwrap_or(24000) as u32;
+    if ![8000, 12000, 16000, 24000, 48000].contains(&rate) {
+        return Err("tần số lạ".into());
+    }
+    Ok(Link::Ready(Box::new(ws), hello["session_id"].as_str().unwrap_or("").to_string(), rate))
+}
+
+/// Straight there with what the server said last time; asks again when that
+/// does not work any more
+fn connect(ota: &str) -> Result<Link, String> {
+    if let (Some(url), Some(token), true) = (conf::get("ws_url"), conf::get("ws_token"), conf::get("ws_from").as_deref() == Some(ota)) {
+        if let Ok(l) = open(&url, &token) {
+            return Ok(l);
+        }
+    }
+    match ask(ota)? {
+        Err(code) => Ok(Link::Code(code)),
+        Ok((url, token)) => {
+            keep(ota, &url, &token);
+            open(&url, &token)
+        }
+    }
+}
+
+fn keep(ota: &str, url: &str, token: &str) {
+    conf::set(&[("ws_url", Some(url.into())), ("ws_token", Some(token.into())), ("ws_from", Some(ota.into()))]);
+}
+
+fn patience(ws: &Ws, t: Duration) {
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        MaybeTlsStream::Rustls(s) => s.get_ref(),
+        _ => return,
+    };
+    let _ = tcp.set_read_timeout(Some(t));
+}
+
+// ---- the talk --------------------------------------------------------------
+
+pub struct Voice<B: Body> {
+    body: B,
+    rx: Receiver<Ev>,
+    react: React,
+    ota: String,
+    times: Times,
+    /// the number of the microphone's last opening
+    n: u32,
+}
+
+/// why a session ends
+enum End {
+    /// by the user, or nothing more to say
+    Over,
+    /// by the server; begin again when it was in the middle of something
+    Lost(bool),
+}
+
+impl<B: Body> Voice<B> {
+    pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
+        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0 }
+    }
+
+    pub fn run(&mut self) {
+        while let Ok(e) = self.rx.recv() {
+            let mut hold = match e {
+                Ev::Tap => false,
+                Ev::Hold => true,
+                _ => continue,
+            };
+            // (a server that hangs up at the first word is asked once more)
+            for turn in 0..2 {
+                let r = self.talk(hold);
+                self.body.mic(0);
+                self.body.focus(false);
+                match r {
+                    Ok(End::Lost(true)) if turn == 0 && !hold => {
+                        hold = false;
+                        conf::set(&[("ws_token", None)]);
+                        continue;
+                    }
+                    Ok(_) => self.body.face("READY"),
+                    Err(e) => {
+                        self.body.log(&format!("talk: {e}"));
+                        self.body.face("ERROR");
+                        self.body.face(&format!("@TXT {}", upper(&e)));
+                    }
+                }
+                break;
+            }
+            self.body.rest();
+        }
+    }
+
+    fn listen(&mut self) {
+        self.n += 1;
+        self.body.mic(self.n);
+        self.body.face("LISTENING");
+    }
+
+    fn talk(&mut self, hold: bool) -> Result<End, String> {
+        // (first what is seen)
+        self.listen();
+        self.body.focus(true);
+        let (tx, linked) = channel();
+        let ota = home(&self.ota);
+        let _ = std::thread::Builder::new().name("connect".into()).spawn(move || {
+            let _ = tx.send(connect(&ota));
+        });
+        let mut early: VecDeque<Vec<i16>> = VecDeque::new();
+        let mut agc = Agc::default();
+        let mut released = false;
+        let link = loop {
+            match linked.try_recv() {
+                Ok(l) => break l?,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("không nối được".into()),
+                Err(_) => {}
+            }
+            match self.rx.recv_timeout(Duration::from_millis(40)) {
+                Ok(Ev::Mic(n, mut f)) if n == self.n && !released => {
+                    agc.process(&mut f);
+                    self.body.face(&format!("@LVL {}", level(&f)));
+                    if early.len() >= EARLY {
+                        early.pop_front();
+                    }
+                    early.push_back(f);
+                }
+                Ok(Ev::Deaf(n, e)) if n == self.n => return Err(e),
+                Ok(Ev::Tap | Ev::Cancel) => return Ok(End::Over),
+                Ok(Ev::Release) if hold => {
+                    released = true;
+                    self.body.mic(0);
+                    self.body.face("DANG NGHI");
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(End::Over),
+                _ => {}
+            }
+        };
+        match link {
+            Link::Code(code) => self.wait_for_code(&code),
+            Link::Ready(ws, sid, rate) => self.session(*ws, sid, rate, hold, released, early, agc),
+        }
+    }
+
+    /// the user types the code on the server's page; then it knows us
+    fn wait_for_code(&mut self, code: &str) -> Result<End, String> {
+        self.body.mic(0);
+        self.body.focus(false);
+        self.body.face(&format!("MA {code}"));
+        let until = Instant::now() + Duration::from_secs(300);
+        while Instant::now() < until {
+            match self.rx.recv_timeout(self.times.again) {
+                Ok(Ev::Tap | Ev::Cancel) | Err(RecvTimeoutError::Disconnected) => return Ok(End::Over),
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(_) => continue,
+            }
+            let ota = home(&self.ota);
+            if let Ok(Ok((url, token))) = ask(&ota) {
+                keep(&ota, &url, &token);
+                self.body.face("SPEAKING");
+                self.body.face("@EMO celebrating");
+                self.body.face("@TXT Xong, t được nhận rồi! Chạm vào t để nói chuyện nha.");
+                let _ = self.rx.recv_timeout(self.times.again);
+                return Ok(End::Over);
+            }
+        }
+        Ok(End::Over)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, hold: bool, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc) -> Result<End, String> {
+        let mut enc = opus::Encoder::new()?;
+        let mut dec = opus::Decoder::new(rate)?;
+        let mut pcm = vec![0i16; rate as usize * 12 / 100];
+        let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string())).map_err(|e| format!("ws: {e}"));
+        let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
+        patience(&ws, Duration::from_millis(30));
+
+        // a tap: a talk, the server hears where a sentence ends. A finger that
+        // stays: one sentence
+        let mut talk = !hold;
+        let mut open = !released;
+        let mut said = early.len();
+        listen(&mut ws, "start", if hold { "manual" } else { "auto" })?;
+        for f in early {
+            ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+        }
+        let mut waiting: Option<Instant> = None;
+        if released {
+            listen(&mut ws, "stop", "manual")?;
+            waiting = Some(Instant::now());
+        }
+        let mut out: Option<Box<dyn Out>> = None;
+        // the last time something was said, by whom ever
+        let mut last = Instant::now();
+        let mut since = last;
+        let mut done = false;
+        loop {
+            match ws.read() {
+                Ok(Message::Binary(b)) => {
+                    let n = dec.decode(&b, &mut pcm)?;
+                    if out.is_none() && !done {
+                        self.body.mic(0);
+                        out = Some(self.body.speaker(rate)?);
+                        self.body.face("SPEAKING");
+                    }
+                    waiting = None;
+                    last = Instant::now();
+                    if let Some(o) = &mut out {
+                        o.push(&pcm[..n]);
+                    }
+                }
+                Ok(Message::Text(t)) => {
+                    let m: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                    last = Instant::now();
+                    match (m["type"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or("")) {
+                        ("stt", _) => {
+                            // (it hears nothing while it thinks and talks: it would hear itself)
+                            waiting = Some(last);
+                            self.body.mic(0);
+                            self.body.face("DANG NGHI");
+                            self.text(&m);
+                        }
+                        ("llm", _) => {
+                            if let Some(e) = m["emotion"].as_str() {
+                                let n = self.react.answer(e);
+                                self.feel(n);
+                            }
+                        }
+                        ("tts", "start") => {
+                            waiting = None;
+                            done = false;
+                            self.body.mic(0);
+                        }
+                        ("tts", "sentence_start") => {
+                            if done {
+                                continue;
+                            }
+                            if let Some(s) = m["text"].as_str() {
+                                let n = self.react.sentence(s);
+                                self.feel(n);
+                                if out.is_none() {
+                                    self.body.mic(0);
+                                    out = Some(self.body.speaker(rate)?);
+                                    self.body.face("SPEAKING");
+                                }
+                            }
+                            self.text(&m);
+                        }
+                        ("tts", "stop") => {
+                            waiting = None;
+                            match &mut out {
+                                Some(o) => o.end(),
+                                None if !done => self.next(&mut ws, talk, &listen)?,
+                                None => {}
+                            }
+                        }
+                        ("mcp", _) => {
+                            if let Some(p) = self.body.mcp(&m["payload"], &sid) {
+                                send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
+                            }
+                        }
+                        ("goodbye", _) => return Ok(End::Lost(false)),
+                        ("alert", _) => self.text(&m),
+                        _ => {}
+                    }
+                }
+                Ok(Message::Close(_)) if !open && waiting.is_none() && out.is_none() => return Ok(End::Over),
+                Ok(Message::Close(_)) => return Ok(End::Lost(true)),
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(e) => {
+                    self.body.log(&format!("ws: {e}"));
+                    // (while nobody talks it may go)
+                    return if !open && waiting.is_none() && out.is_none() { Ok(End::Over) } else if said == 0 { Ok(End::Lost(true)) } else { Err("mất kết nối giữa chừng".into()) };
+                }
+            }
+            if out.as_ref().is_some_and(|o| o.over()) {
+                out = None;
+                last = Instant::now();
+                since = last;
+                open = talk;
+                self.next(&mut ws, talk, &listen)?;
+            }
+            if waiting.is_some_and(|t| t.elapsed() > self.times.answer) {
+                return Err("chờ mãi không thấy trả lời".into());
+            }
+            // nobody there any more: the microphone first, the connection later
+            if open && talk && out.is_none() && waiting.is_none() && (last.elapsed() > self.times.quiet || since.elapsed() > self.times.open) {
+                listen(&mut ws, "stop", "auto")?;
+                (talk, open) = (false, false);
+                self.stop();
+                last = Instant::now();
+            }
+            if !open && out.is_none() && waiting.is_none() && last.elapsed() > self.times.linger {
+                return Ok(End::Over);
+            }
+            // (a few at a time: the server is heard in between, however busy the
+            // phone is)
+            for _ in 0..6 {
+                let e = match self.rx.try_recv() {
+                    Ok(e) => e,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(_) => return Ok(End::Over),
+                };
+                match e {
+                    Ev::Mic(n, mut f) if n == self.n && open => {
+                        if out.is_some() || waiting.is_some() {
+                            continue;
+                        }
+                        agc.process(&mut f);
+                        let l = level(&f);
+                        self.body.face(&format!("@LVL {l}"));
+                        if l > 12 {
+                            last = Instant::now();
+                        }
+                        ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                        said += 1;
+                    }
+                    Ev::Deaf(n, e) if n == self.n && open => return Err(e),
+                    Ev::Reply(s, p) if s == sid => send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?,
+                    Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() => {
+                        // enough of this answer
+                        out = None;
+                        done = true;
+                        waiting = None;
+                        last = Instant::now();
+                        since = last;
+                        send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
+                        talk = matches!(e, Ev::Tap);
+                        open = true;
+                        listen(&mut ws, "start", if talk { "auto" } else { "manual" })?;
+                        self.listen();
+                    }
+                    Ev::Tap if open => {
+                        listen(&mut ws, "stop", "auto")?;
+                        (talk, open) = (false, false);
+                        last = Instant::now();
+                        self.stop();
+                    }
+                    Ev::Tap | Ev::Hold => {
+                        // another question, the connection is still there
+                        talk = matches!(e, Ev::Tap);
+                        open = true;
+                        last = Instant::now();
+                        since = last;
+                        self.listen();
+                        self.body.focus(true);
+                        listen(&mut ws, "start", if talk { "auto" } else { "manual" })?;
+                    }
+                    Ev::Release if open && !talk => {
+                        open = false;
+                        self.body.mic(0);
+                        listen(&mut ws, "stop", "manual")?;
+                        self.body.face("DANG NGHI");
+                        waiting = Some(Instant::now());
+                    }
+                    Ev::Cancel => {
+                        if out.is_some() || waiting.is_some() {
+                            send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
+                        }
+                        out = None;
+                        done = true;
+                        waiting = None;
+                        (talk, open) = (false, false);
+                        last = Instant::now();
+                        self.stop();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// an answer was heard: listen again, or rest
+    fn next(&mut self, ws: &mut Ws, talk: bool, listen: &impl Fn(&mut Ws, &str, &str) -> Result<(), String>) -> Result<(), String> {
+        if talk {
+            listen(ws, "start", "auto")?;
+            self.listen();
+        } else {
+            self.stop();
+        }
+        Ok(())
+    }
+
+    /// quiet; the connection may stay a while
+    fn stop(&mut self) {
+        self.body.mic(0);
+        self.body.focus(false);
+        self.body.face("READY");
+    }
+
+    fn feel(&self, n: usize) {
+        self.body.face(&format!("@EMO {}", crate::feel::FEELS[n].name));
+    }
+    fn text(&self, m: &Value) {
+        if let Some(t) = m["text"].as_str().or(m["message"].as_str()) {
+            let t = t.replace(['\n', '\r'], " ");
+            if !t.trim().is_empty() {
+                self.body.face(&format!("@TXT {}", t.trim()));
+            }
+        }
+    }
+}
+
+fn upper(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Doll {
+        lines: Arc<Mutex<Vec<String>>>,
+        heard: Arc<Mutex<Vec<i16>>>,
+        mic: Arc<Mutex<u32>>,
+    }
+    struct Ear(Arc<Mutex<Vec<i16>>>, Flow, bool);
+    impl Out for Ear {
+        fn push(&mut self, p: &[i16]) {
+            self.1.push(p);
+            self.0.lock().unwrap().extend(p);
+        }
+        fn end(&mut self) {
+            self.2 = true;
+        }
+        fn over(&self) -> bool {
+            self.2
+        }
+    }
+    impl Body for Doll {
+        fn face(&self, l: &str) {
+            if !l.starts_with("@LVL") {
+                self.lines.lock().unwrap().push(l.into());
+            }
+        }
+        fn mic(&self, n: u32) {
+            *self.mic.lock().unwrap() = n;
+        }
+        fn speaker(&self, rate: u32) -> Result<Box<dyn Out>, String> {
+            Ok(Box::new(Ear(self.heard.clone(), Flow::new(rate), false)))
+        }
+        fn focus(&self, _: bool) {}
+        fn mcp(&self, m: &Value, _: &str) -> Option<Value> {
+            Some(json!({"jsonrpc": "2.0", "id": m["id"], "result": {}}))
+        }
+        fn log(&self, _: &str) {}
+    }
+
+    fn server(codes: usize) -> (String, crate::mock::Log) {
+        let (http, sock) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
+        let (url, ws) = (format!("http://{}/ota/", http.local_addr().unwrap()), format!("ws://{}/", sock.local_addr().unwrap()));
+        (url, crate::mock::serve(http, sock, ws, crate::mock::Manner { codes, answers: 9, frames: 5, slow: false }))
+    }
+
+    fn wait(what: &str, d: &Doll, f: impl Fn(&[String]) -> bool) {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(8) {
+            if f(&d.lines.lock().unwrap()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{what}: {:#?}", d.lines.lock().unwrap());
+    }
+
+    /// a voice as long as the microphone is open
+    fn mouth(d: &Doll, tx: &Sender<Ev>) {
+        let (d, tx) = (d.clone(), tx.clone());
+        std::thread::spawn(move || loop {
+            let n = *d.mic.lock().unwrap();
+            if n > 0 {
+                let f = (0..FRAME).map(|k| ((k as f32 * 0.11).sin() * 5000.0) as i16).collect();
+                if tx.send(Ev::Mic(n, f)).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        });
+    }
+
+    /// the whole way: the code, a tap, a talk, a tap to end it, a finger that stays
+    #[test]
+    fn a_talk() {
+        let dir = std::env::temp_dir().join(format!("deskbot-voice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        let (url, log) = server(1);
+        let (tx, rx) = channel();
+        let d = Doll::default();
+        mouth(&d, &tx);
+        let times = Times { quiet: Duration::from_secs(5), linger: Duration::from_millis(700), answer: Duration::from_secs(3), open: Duration::from_secs(9), again: Duration::from_millis(150) };
+        let mut v = Voice::new(d.clone(), rx, &url, times, 3);
+        std::thread::spawn(move || v.run());
+        tx.send(Ev::Tap).unwrap();
+        wait("the code", &d, |l| l.iter().any(|l| l == "MA 123456"));
+        wait("known", &d, |l| l.iter().any(|l| l == "@EMO celebrating") && l.last().unwrap() == "READY");
+
+        d.lines.lock().unwrap().clear();
+        tx.send(Ev::Tap).unwrap();
+        wait("an answer, and it listens again", &d, |l| l.iter().any(|l| l == "@TXT Haha, có ngay đây!") && l.iter().filter(|l| *l == "LISTENING").count() >= 2);
+        let l = d.lines.lock().unwrap().clone();
+        let at = |s: &str| l.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s} in {l:?}"));
+        assert!(at("LISTENING") < at("DANG NGHI") && at("DANG NGHI") < at("@TXT mở nhạc đi") && at("@TXT mở nhạc đi") < at("SPEAKING") && at("SPEAKING") < at("@TXT Haha, có ngay đây!"));
+        assert!(l.iter().any(|x| ["@EMO laughing", "@EMO giggling", "@EMO rofl"].contains(&x.as_str())), "{l:?}");
+        assert!(d.heard.lock().unwrap().len() >= 10 * 1440 && level(&d.heard.lock().unwrap()) > 40);
+
+        // the end of it, and later the connection's
+        tx.send(Ev::Cancel).unwrap();
+        wait("rest", &d, |l| l.last().unwrap() == "READY");
+        assert_eq!(*d.mic.lock().unwrap(), 0);
+        std::thread::sleep(Duration::from_millis(1000));
+        let said = log.lock().unwrap().clone();
+        assert_eq!(said.iter().filter(|s| *s == "hello").count(), 1, "{said:?}");
+        assert!(said.contains(&"listen start auto".into()) && said.contains(&"mcp".into()), "{said:?}");
+
+        // a finger that stays, let go: one sentence and rest
+        d.lines.lock().unwrap().clear();
+        log.lock().unwrap().clear();
+        tx.send(Ev::Hold).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        tx.send(Ev::Release).unwrap();
+        wait("one sentence", &d, |l| l.iter().any(|l| l == "@TXT Haha, có ngay đây!") && l.last().unwrap() == "READY");
+        let said = log.lock().unwrap().clone();
+        assert!(said.contains(&"listen start manual".into()) && !said.contains(&"listen start auto".into()), "{said:?}");
+        assert_eq!(*d.mic.lock().unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn no_network() {
+        let dir = std::env::temp_dir().join(format!("deskbot-voice-no-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        let (tx, rx) = channel();
+        let d = Doll::default();
+        let mut v = Voice::new(d.clone(), rx, "http://127.0.0.1:9/", TIMES, 3);
+        std::thread::spawn(move || v.run());
+        tx.send(Ev::Tap).unwrap();
+        wait("says so", &d, |l| l.iter().any(|l| l == "ERROR") && l.last().unwrap() == "@TXT Không tới được máy chủ");
+        assert_eq!(*d.mic.lock().unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sound() {
+        // quiet speech becomes louder, a constant offset goes away
+        let mut a = Agc::default();
+        let mut p = 0;
+        for k in 0..120 {
+            let mut f: Vec<i16> = (0..FRAME).map(|n| 900 + (((n + k * FRAME) as f32 * 0.12).sin() * 1500.0) as i16).collect();
+            a.process(&mut f);
+            p = f.iter().map(|s| s.abs()).max().unwrap();
+        }
+        assert!((7000..=15000).contains(&p), "{p}");
+        // it waits for a little, plays all of it, and is over
+        let mut f = Flow::new(24000);
+        let mut o = [0i16; 480];
+        f.push(&[1000; 1440]);
+        assert_eq!(f.take(&mut o), Take::Wait);
+        f.push(&[1000; 1440 * 4]);
+        assert_eq!(f.take(&mut o), Take::Play(480));
+        f.end();
+        let mut n = 480;
+        while let Take::Play(k) = f.take(&mut o) {
+            n += k;
+        }
+        assert!(n == 1440 * 5 && f.take(&mut o) == Take::Over);
+        // cut: a few samples that fade, then nothing
+        let mut f = Flow::new(24000);
+        f.push(&(0..24000).map(|n| ((n as f32 * 0.09).sin() * 8000.0) as i16).collect::<Vec<_>>());
+        f.take(&mut o);
+        f.cut();
+        assert_eq!(f.take(&mut o), Take::Play(240));
+        assert!(f.take(&mut o) == Take::Over && o[239].abs() < 200);
+    }
+}

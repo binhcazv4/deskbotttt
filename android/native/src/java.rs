@@ -84,6 +84,24 @@ pub fn buzz() {
     with(|env, c| env.call_static_method(c, "buzz", "()V", &[])?.v());
 }
 
+/// others are quiet, and the screen stays on
+pub fn focus(on: bool) {
+    with(|env, c| env.call_static_method(c, "focus", "(Z)V", &[on.into()])?.v());
+}
+
+/// what the tools use (tools.rs)
+pub struct Hands;
+impl crate::tools::Hands for Hands {
+    fn volume(&self, to: Option<i32>) -> Option<i32> {
+        with(|env, c| env.call_static_method(c, "volume", "(I)I", &[to.unwrap_or(-1).into()])?.i()).filter(|v| *v >= 0)
+    }
+    fn battery(&self) -> Option<(i32, bool)> {
+        // (the sign says whether it is charging)
+        let v = with(|env, c| env.call_static_method(c, "battery", "()I", &[])?.i())?;
+        Some((v.abs().min(100), v < 0))
+    }
+}
+
 /// a layer that takes GPU frames: the layer, its window, what to give back later
 pub fn canvas(root: &GlobalRef, w: i32, h: i32) -> Option<(Plane, *mut ANativeWindow, [Held; 2])> {
     with(|env, c| {

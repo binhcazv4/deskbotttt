@@ -23,6 +23,12 @@ jobs:
           key: ace6-test
           cache-on-failure: true
       - run: cargo test --manifest-path android/native/Cargo.toml
+      - name: The pretend server for the emulator
+        run: cargo build --manifest-path android/native/Cargo.toml --features mock --example mock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: try-mock
+          path: android/native/target/debug/examples/mock
 
   build:
     runs-on: ubuntu-24.04
@@ -78,17 +84,21 @@ jobs:
           path: android/out/DeskBot.apk
 
   try:
-    needs: try-build
+    needs: [try-build, test]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        part: [look, hands]
+        part: [look, hands, talk]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: try-apk
+          path: android/out
+      - uses: actions/download-artifact@v4
+        with:
+          name: try-mock
           path: android/out
       - name: Let the emulator use KVM
         run: |

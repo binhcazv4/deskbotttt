@@ -27,6 +27,47 @@ const GOLD: [f32; 4] = [1.0, 0.82, 0.34, 1.0];
 pub const RIM: f32 = 0.16;
 pub const RIM_W: f32 = 0.8;
 
+/// How the eyes show that they hear
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hears {
+    /// two round drops that quiver with your voice
+    Drops,
+    /// blue, and brighter with your voice
+    Blue,
+    /// round, and larger with your voice
+    Moons,
+    /// the head tilts, one eye is larger: all ears
+    Tilt,
+}
+
+/// and that they talk
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Talks {
+    /// they stretch with each syllable
+    Stretch,
+    /// each becomes three bars
+    Bars,
+    /// they open and shut like mouths
+    Mouths,
+}
+
+/// (the numbers are those the user chose from: 1 to 4)
+pub fn style(hears: f32, talks: f32) -> (Hears, Talks) {
+    (
+        match hears as i32 {
+            1 => Hears::Drops,
+            2 => Hears::Blue,
+            3 => Hears::Moons,
+            _ => Hears::Tilt,
+        },
+        match talks as i32 {
+            3 => Talks::Bars,
+            4 => Talks::Mouths,
+            _ => Talks::Stretch,
+        },
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Mood {
     #[default]
@@ -150,6 +191,8 @@ const GAP: f32 = 8.0;
 const APART: f32 = 6.0;
 /// around the words
 pub const PAD: (f32, f32) = (14.0, 11.0);
+/// the face when it listens and talks: how wide
+const WIDE: f32 = 126.0;
 
 impl Shape {
     fn all(&self) -> [f32; 9] {
@@ -171,13 +214,15 @@ impl Shape {
     }
     fn of(m: Mood, held: bool, p: &Place) -> Shape {
         let rest = Shape::rest(p);
-        let out = |w: f32, h: f32, r: f32| Shape { x: p.edge() - p.out() * (GAP + w / 2.0), y: p.fit(p.y, h), w, h, r, eye: 17.5, ax: 21.0, fx: 0.0, fy: 0.0 };
+        let out = |w: f32, h: f32, r: f32| Shape { x: p.edge() - p.out() * (GAP + w / 2.0), y: p.fit(p.y, h), w, h, r, eye: 22.0, ax: 25.0, fx: 0.0, fy: 0.0 };
         match m {
-            Mood::Listen | Mood::Speak => Shape { fy: -8.0, ..out(122.0, 78.0, 35.0) },
+            // it hears with large round eyes, it talks with small ones
+            Mood::Listen => Shape { eye: 34.5, ax: 27.0, ..out(WIDE, 80.0, 37.0) },
+            Mood::Speak => out(WIDE, 80.0, 37.0),
             // two drops go round each other
             Mood::Think => Shape { eye: 9.0, ax: 10.0, ..out(62.0, 62.0, 31.0) },
             Mood::Connect => Shape { eye: 12.0, ax: 14.5, ..out(82.0, 54.0, 26.0) },
-            Mood::Error => out(122.0, 66.0, 31.0),
+            Mood::Error => Shape { eye: 20.0, ..out(WIDE, 70.0, 33.0) },
             // a finger on it: it comes out a little
             Mood::Idle if held => Shape { x: rest.x - p.out() * 7.0, w: rest.w + 3.0, h: rest.h + 6.0, r: rest.r + 3.0, eye: rest.eye * 1.14, ax: rest.ax * 1.14, ..rest },
             Mood::Idle => rest,
@@ -210,11 +255,21 @@ pub struct Island {
     bubble: [Spring; 3],
     orbit: Spring,
     turn: f32,
-    bars: Spring,
+    pub style: (Hears, Talks),
+    /// how much it listens, how much it talks
+    hear: Spring,
+    talk: Spring,
     hop: Spring,
     phase: f32,
-    level: f32,
+    /// the voice, for the left eye and the right one (that one is a moment
+    /// behind); what was heard last, how long ago
+    level: [f32; 2],
     level_to: f32,
+    heard: f32,
+    /// somebody talks to it, for so long; quiet since; its nod, 0..1
+    told: f32,
+    quiet: f32,
+    nod: f32,
     since: f32,
     // the feeling's own: how the eyes are held, how they move
     hold: [Spring; feel::N],
@@ -247,11 +302,17 @@ impl Island {
             bubble: [Spring::default(); 3],
             orbit: Spring::default(),
             turn: 0.0,
-            bars: Spring::default(),
+            style: style(0.0, 0.0),
+            hear: Spring::default(),
+            talk: Spring::default(),
             hop: Spring::default(),
             phase: 0.0,
-            level: 0.0,
+            level: [0.0; 2],
             level_to: 0.0,
+            heard: 0.0,
+            told: 0.0,
+            quiet: 0.0,
+            nod: 0.0,
             since: 0.0,
             hold: feel::PLAIN.all().map(Spring::at),
             now: 0,
@@ -273,7 +334,8 @@ impl Island {
     }
     /// how loud the voice is now, 0..1
     pub fn voice(&mut self, v: f32) {
-        self.level_to = self.level_to.max(v.clamp(0.0, 1.0));
+        self.level_to = v.clamp(0.0, 1.0);
+        self.heard = 0.0;
     }
     pub fn set(&mut self, m: Mood) {
         if m != self.mood {
@@ -396,28 +458,55 @@ impl Island {
             }
             on = true;
         }
-        let talk = matches!(mood, Mood::Listen | Mood::Speak);
-        self.level_to *= (1.0 - dt * 5.0).max(0.0);
-        if self.level_to < 0.004 {
+        // the voice: up at once, down a little slower
+        self.heard += dt;
+        if self.heard > 0.15 {
             self.level_to = 0.0;
         }
-        let up = if self.level_to > self.level { 25.0 } else { 8.0 };
-        self.level += (self.level_to - self.level) * (dt * up).min(1.0);
-        if self.level < 0.004 && self.level_to == 0.0 {
-            self.level = 0.0;
+        let mut to = self.level_to;
+        for (x, up, down) in [(0, 38.0, 15.0), (1, 24.0, 20.0)] {
+            let x = &mut self.level[x];
+            *x += (to - *x) * (1.0 - (-dt * if to > *x { up } else { down }).exp());
+            if to == 0.0 && *x < 0.004 {
+                *x = 0.0;
+            }
+            on |= *x > 0.0;
+            to = *x;
         }
-        on |= self.level > 0.0;
-        on |= self.bars.to(dt, if talk { 1.0 } else { 0.0 }, 15.0, 0.72, 0.003);
+        on |= self.hear.to(dt, if mood == Mood::Listen { 1.0 } else { 0.0 }, 16.0, 1.0, 0.003);
+        on |= self.talk.to(dt, if mood == Mood::Speak { 1.0 } else { 0.0 }, 16.0, 1.0, 0.003);
+        // where you pause it nods, with its eyes
+        if mood != Mood::Listen {
+            (self.told, self.quiet) = (0.0, 0.0);
+        } else if self.level[0] > 0.1 {
+            (self.told, self.quiet) = (self.told + dt, 0.0);
+        } else if self.told > 0.0 {
+            self.quiet += dt;
+            if self.quiet > 0.3 {
+                if self.told > 0.6 {
+                    self.nod = 0.01;
+                }
+                self.told = 0.0;
+            }
+            on = true;
+        }
+        if self.nod > 0.0 {
+            self.nod += dt / 0.5;
+            if self.nod >= 1.0 {
+                self.nod = 0.0;
+            }
+            on = true;
+        }
         // no answer for a while: they wait without moving (and without frames)
         let hop = mood == Mood::Connect && self.since < 12.0;
         on |= self.hop.to(dt, if hop { 1.0 } else { 0.0 }, 9.0, 1.0, 0.003) | hop;
-        if hop || self.hop.x > 0.0 || (self.bars.x > 0.0 && self.level > 0.0) {
+        if hop || self.hop.x > 0.0 || self.level[1] > 0.0 {
             self.phase = (self.phase + dt) % 600.0;
         }
         on
     }
 
-    /// the feeling: lids, pupils, movement, the things beside the eyes
+    /// the feeling: lids, movement, the things beside the eyes
     fn feels(&mut self, dt: f32) -> bool {
         let n = self.feeling();
         let f = &FEELS[n];
@@ -442,7 +531,7 @@ impl Island {
         }
         on |= k < 1.0 && (self.was != feel::REST || self.moves);
         // there is room for them beside the wide face only
-        let wide = matches!(self.acting(), Mood::Speak | Mood::Error) && self.body[2].x > 100.0;
+        let wide = matches!(self.acting(), Mood::Speak | Mood::Error) && self.body[2].x > 104.0;
         let want = if wide && self.moves { f.mark } else { Mark::No };
         let m = &mut self.mark;
         if m.0 != want && m.1.x < 0.02 {
@@ -457,11 +546,18 @@ impl Island {
         on
     }
 
+    /// how loud, as the eye would have it: 0..1
+    fn loud(&self, n: usize) -> f32 {
+        self.level[n].powf(0.7).min(1.0)
+    }
+
     /// The body as it is now: middle, half size, corner
     pub fn body(&self) -> Piece {
         let [x, y, w, h, r, ..] = self.body.map(|s| s.x);
-        let b = ((w / 2.0 * self.pose.bs).max(1.0), (h / 2.0 * self.pose.bs).max(1.0));
-        Piece { c: (x, y + self.pose.by), b, r: r.min(b.0).min(b.1), ..Default::default() }
+        // the head goes a little with what the eyes say
+        let l = self.talk.x * self.loud(0);
+        let b = ((w / 2.0 * self.pose.bs * (1.0 - 0.015 * l)).max(1.0), (h / 2.0 * self.pose.bs * (1.0 + 0.03 * l)).max(1.0));
+        Piece { c: (x, y + self.pose.by - 1.2 * l), b, r: r.min(b.0).min(b.1), ..Default::default() }
     }
 
     /// the bubble: the piece, and how far it is open (0..1)
@@ -492,14 +588,14 @@ impl Island {
     /// the part of the screen in which all of it stays while it is awake at
     /// its edge: left, top, width, height
     pub fn stage(p: &Place) -> (f32, f32, f32, f32) {
-        let h = 132.0;
+        let h = 140.0;
         (0.0, p.fit(p.y, 98.0) - h / 2.0, p.w, h)
     }
     /// and around its middle while it is carried
     pub const HEAD: (f32, f32) = (150.0, 104.0);
     /// how wide the words may be
     pub fn room(p: &Place) -> f32 {
-        p.w - 2.0 * GAP - 122.0 - APART - 2.0 * PAD.0
+        p.w - 2.0 * GAP - WIDE - APART - 2.0 * PAD.0
     }
 
     /// what a touch may land on: where it is all going, left top right bottom
@@ -521,8 +617,8 @@ impl Island {
         ((x + fx, y + fy + self.pose.by), eye.max(1.0), ax)
     }
 
-    /// Each eye with what lies on it, from below: the white, the pupil, the
-    /// light in it, the lids. (The lids are black on a black body.)
+    /// Each eye with what lies on it, from below: the white, the lids. (They are
+    /// black on a black body.)
     pub fn eyes(&self) -> [Vec<Layer>; 2] {
         let l = self.e.layers(&self.input());
         let mut out = [Vec::with_capacity(4), Vec::with_capacity(4)];
@@ -552,10 +648,43 @@ impl Island {
         // the small eyes at rest do not swell as much as the large ones
         let big = ((eye - 9.5) / 6.0).clamp(0.0, 1.0);
         let soft = |v: f32| mix(1.0 + (v - 1.0) * 0.55, v, big);
-        let loud = self.level.sqrt() * self.bars.x.clamp(0.0, 1.0);
+        // it talks with its eyes: round between the syllables, tall with each.
+        // It hears with them too: they open
+        let (talk, hear) = (self.talk.x.clamp(0.0, 1.0), self.hear.x.clamp(0.0, 1.0));
+        let (say, told) = (self.loud(n), hear * self.loud(n));
+        let nod = bump(self.nod) * hear;
         let odd = 1.0 - side * hold.odd * 0.5;
-        let sw = soft(hold.w * odd * pose.s[n].0) * (1.0 + 0.05 * loud);
-        let sh = soft(hold.h * odd * pose.s[n].1) * (1.0 + 0.14 * loud) * (1.0 - 0.92 * pose.shut[n].clamp(0.0, 1.0));
+        // drawn eyes (hearts, stars) stay what they are
+        let drawn = (parts[0].s[0].1 + parts[0].s[1].1).clamp(0.0, 1.0);
+        let (tw, th) = if self.style.1 == Talks::Mouths {
+            let least = mix(0.13, 0.55, drawn);
+            (1.16 - 0.16 * say, least + (1.2 - least) * say)
+        } else {
+            (1.08 - 0.13 * say, 0.74 + 0.62 * say)
+        };
+        let (mut hw, mut hh) = (1.0 + 0.2 * told, 1.0 + 0.2 * told);
+        let (mut lean, mut quiver) = (0.0, 0.0);
+        let mut white = WHITE;
+        match self.style.0 {
+            Hears::Drops => {
+                let (a, b) = ((self.phase * 27.0 + n as f32 * 1.1).sin(), (self.phase * 41.0 + n as f32 * 2.0).sin());
+                (hw, hh) = (1.0 + told * (0.06 + 0.11 * a), 1.0 + told * (0.06 - 0.11 * a));
+                quiver = 0.9 * told * b;
+            }
+            Hears::Blue => {
+                let k = 0.62 + 0.38 * told;
+                white = [mix(1.0, 0.25 * k, hear), mix(1.0, 0.72 * k, hear), mix(1.0, k, hear), 1.0];
+            }
+            Hears::Moons => {}
+            Hears::Tilt => {
+                lean = -self.place.out() * hear * (9.0 + 3.0 * told);
+                let k = 1.0 + side * self.place.out() * 0.13;
+                (hw, hh) = (k * (1.0 + 0.12 * told), k * (1.0 + 0.12 * told));
+            }
+        }
+        let sw = soft(hold.w * odd * pose.s[n].0) * mix(1.0, tw, talk) * mix(1.0, hw, hear);
+        let shut = pose.shut[n].max(nod * 0.86).clamp(0.0, 1.0);
+        let sh = soft(hold.h * odd * pose.s[n].1) * mix(1.0, th, talk) * mix(1.0, hh, hear) * (1.0 - 0.92 * shut);
         // round the face's middle: thinking, or for joy
         let (o, turn, r, d) = if self.orbit.x >= pose.orbit {
             (self.orbit.x.clamp(0.0, 1.0), self.turn, 10.6, 4.7)
@@ -563,12 +692,12 @@ impl Island {
             (pose.orbit.clamp(0.0, 1.0), pose.turn, eye * 0.74, eye * 0.33)
         };
         let q0 = parts[0];
-        let a = (hold.tilt + pose.tilt).to_radians() * (1.0 - o);
+        let a = (hold.tilt + pose.tilt + lean).to_radians() * (1.0 - o);
         let (sn, cs) = a.sin_cos();
         // (wide eyes need more room between them)
         let ax = ax * (1.0 + 0.4 * (sw - 1.0).max(0.0));
         let ox = side * ax + (q0.c.0 - RUN / 2.0 - side * EYE_X) * f + (hold.x + pose.d[n].0) * eye;
-        let mut oy = (q0.c.1 - EYE_Y) * f + (hold.y + pose.d[n].1) * eye;
+        let mut oy = (q0.c.1 - EYE_Y) * f + (hold.y + pose.d[n].1 + 0.1 * nod - 0.17 * talk * say) * eye;
         if self.hop.x > 0.0 {
             oy += self.hop.x * eye * 0.24 * (self.phase * 6.2 + if n == 0 { 0.0 } else { 1.9 }).sin();
         }
@@ -593,7 +722,7 @@ impl Island {
             let (sn, cs) = turn.sin_cos();
             c = (mix(c.0, mx + side * r * cs, o), mix(c.1, my + side * r * sn, o));
         }
-        let mut white = Vec::with_capacity(parts.len());
+        let mut skin = Vec::with_capacity(parts.len() + 2);
         for q in parts {
             let mut p = *q;
             p.c = (c.0 + (q.c.0 - q0.c.0) * f * sw, c.1 + (q.c.1 - q0.c.1) * f * sh);
@@ -602,7 +731,7 @@ impl Island {
             p.r = p.b.0.min(p.b.1);
             p.g = (q.g.0 * f * sw, q.g.1 * f * sh);
             p.k = q.k * f;
-            p.wave = q.wave * f;
+            p.wave = q.wave * f + quiver;
             p.rot = q.rot + a;
             if o > 0.0 {
                 let d = d * (1.0 + 0.1 * side * turn.sin());
@@ -612,29 +741,31 @@ impl Island {
                 p.s = p.s.map(|s| (s.0, s.1 * (1.0 - o)));
                 p.wave *= 1.0 - o;
             }
-            white.push(p);
+            skin.push(p);
         }
-        out.push(Layer { col: WHITE, p: white });
-        if o > 0.6 {
+        let split = if self.style.1 == Talks::Bars { talk * (1.0 - o) * (1.0 - drawn) } else { 0.0 };
+        if split > 0.02 {
+            // three bars where the eye was; they part as it begins to talk
+            let e = skin[0];
+            let w = mix(e.b.0, eye * 0.155, smooth(split));
+            let (sn, cs) = e.rot.sin_cos();
+            skin.clear();
+            for k in [-1.0, 0.0, 1.0] {
+                let t = self.phase * 15.0 + k * 2.1 + n as f32 * 1.4;
+                let l = say * (0.58 + 0.42 * t.sin()) * if k == 0.0 { 1.15 } else { 0.9 };
+                let h = mix(e.b.1, (w + eye * 0.86 * l).min(eye), smooth(split));
+                let x = k * eye * 0.5 * smooth(split);
+                skin.push(Piece { c: (c.0 + x * cs, c.1 + x * sn), b: (w, h), r: w.min(h), k: if k > -1.0 { 9.0 * (1.0 - split) } else { 0.0 }, ..e });
+            }
+        }
+        out.push(Layer { col: white, p: skin });
+        if o > 0.6 || split > 0.3 {
             return;
         }
         let (bw, bh) = half;
         // from the eye's own frame to the screen
         let (sn, cs) = rot.sin_cos();
         let at = |x: f32, y: f32| (c.0 + x * cs - y * sn, c.1 + x * sn + y * cs);
-        let rp = hold.pupil * bw * (1.0 - o);
-        if rp > 0.25 {
-            let look = |a: f32, b: f32, l: f32| (a + b + l).clamp(-1.0, 1.0);
-            let x = look(hold.at[0], pose.at.0, self.look.0 / 26.0) * (bw - rp).max(0.0) * 0.8;
-            let y = look(hold.at[1], pose.at.1, self.look.1 / 18.0) * (bh - rp).max(0.0) * 0.62;
-            out.push(Layer { col: BLACK, p: vec![Piece { c: at(x, y), b: (rp, rp), r: rp, ..Default::default() }] });
-            // a shut eye has no light in it
-            let s = hold.shine * smooth((bh / rp - 0.7) / 0.5);
-            if s > 0.03 {
-                let dot = |dx: f32, dy: f32, r: f32| Piece { c: at(x + dx * rp, y + dy * rp), b: (r, r), r, ..Default::default() };
-                out.push(Layer { col: WHITE, p: vec![dot(-0.32, -0.36, rp * 0.27 * s.min(1.6)), dot(0.36, 0.34, rp * 0.14 * s.min(1.6))] });
-            }
-        }
         let (up, low) = (hold.up[n].max(0.0), hold.low[n].max(0.0));
         if up > 0.004 || low > 0.004 {
             // black beside the eye too: where a lid meets the eye's side the
@@ -767,46 +898,17 @@ impl Island {
     /// The pieces of this frame
     pub fn layers(&self) -> Vec<Layer> {
         let mut out = Vec::with_capacity(12);
-        let body = self.body();
-        let mut black = vec![body];
-        let bubble = self.bubble();
-        if let Some((b, _)) = bubble {
-            black.push(b);
-        }
-        out.push(Layer { col: BLACK, p: black });
+        // All of it in the colour of its edge, and the black on it, a line's
+        // width smaller: so the edge is right where one flows into another too
+        let mut all = vec![self.body()];
+        all.extend(self.bubble().map(|b| b.0));
+        let ink = all.iter().map(|p| Piece { b: ((p.b.0 - RIM_W).max(0.01), (p.b.1 - RIM_W).max(0.01)), r: (p.r - RIM_W).max(0.0), ..*p }).collect();
+        out.push(Layer { col: [RIM, RIM, RIM, 1.0], p: all });
+        out.push(Layer { col: BLACK, p: ink });
         let [l, r] = self.eyes();
         out.extend(l);
         out.extend(r);
         self.marks(&mut out);
-        let b = self.bars.x;
-        if b > 0.01 {
-            let (x, y) = (body.c.0, body.c.1 + 24.5 * b.min(1.05));
-            let lv = self.level.sqrt();
-            let mut p = Vec::with_capacity(9);
-            for n in 0..9 {
-                let k = n as f32 - 4.0;
-                let fall = 1.0 - k * k / 25.0;
-                let t = self.phase;
-                let hh = if self.acting() == Mood::Listen {
-                    8.0 * lv * (0.6 + 0.4 * (t * 11.0 + k * 2.3).sin())
-                } else {
-                    9.0 * lv * (0.55 + 0.45 * (t * 9.0 + k * 1.7).sin()) * (0.7 + 0.3 * (t * 5.3 + k * k).sin())
-                };
-                let r = 1.4 * b.clamp(0.0, 1.1);
-                p.push(Piece { c: (x + k * 5.4 * b, y), b: (r, r + hh * fall * b.clamp(0.0, 1.0)), r, k: 12.0 * (b * (1.0 - b)).max(0.0), ..Default::default() });
-            }
-            out.push(Layer { col: [1.0, 1.0, 1.0, b.clamp(0.0, 1.0)], p });
-        }
-        // its rim; while the two are one drop there is none
-        let ring = |p: Piece| Piece { line: RIM_W, k: 0.0, ..p };
-        let apart = bubble.map_or(1.0, |b| smooth((b.1 - 0.8) / 0.2));
-        let mut rim = vec![ring(body)];
-        if let Some((b, _)) = bubble {
-            rim.push(ring(b));
-        }
-        if apart > 0.02 {
-            out.push(Layer { col: [1.0, 1.0, 1.0, RIM * apart], p: rim });
-        }
         out
     }
 }
@@ -848,8 +950,9 @@ mod tests {
     #[test]
     fn every_mood_comes_to_rest() {
         for right in [true, false] {
-            for m in [Mood::Idle, Mood::Listen, Mood::Speak, Mood::Error] {
+            for (m, s) in [Mood::Idle, Mood::Listen, Mood::Speak, Mood::Error].into_iter().flat_map(|m| (1..=4).map(move |s| (m, s as f32))) {
                 let mut i = Island::new(Place { right, ..Default::default() });
+                i.style = style(s, s);
                 i.set(m);
                 // (it bows as long as it is sorry)
                 i.moves = m != Mood::Error;
@@ -870,6 +973,9 @@ mod tests {
                 }
                 i.feel = n;
                 for k in 0..200 {
+                    // (silent, then louder and louder, each way to talk)
+                    i.style = style(1.0, 1.0 + (n % 3 + (n % 3 > 0) as usize) as f32);
+                    i.voice(((k as f32 - 60.0) / 100.0).max(0.0) * (k as f32 * 0.5).sin().abs());
                     i.step(1.0 / 60.0);
                     clear(&i, &format!("{m:?} {} after {k} frames", f.name));
                 }
@@ -1005,7 +1111,7 @@ mod tests {
                     for _ in 0..50 {
                         i.voice(1.0);
                         i.step(1.0 / 60.0);
-                        for (q, (_, qh)) in i.layers().iter().flat_map(|l| &l.p).filter(|q| q.line == 0.0).map(|q| (q, half(q))).take(2) {
+                        for (q, (_, qh)) in i.layers()[0].p.iter().map(|q| (q, half(q))) {
                             assert!(q.c.1 - qh >= t && q.c.1 + qh <= t + h, "{} {m:?} at {y}: {} .. {} of {t} .. {}", f.name, q.c.1 - qh, q.c.1 + qh, t + h);
                         }
                     }
@@ -1094,6 +1200,77 @@ mod tests {
             all.push(shot(&i, (310.0, 434.0, 50.0, 52.0), 3.0, n % 2 == 1));
         }
         sheet(&format!("{dir}/rest.ppm"), &all, 12);
+        // it hears: louder and louder, then the nod; it talks, some syllables
+        let at = (222.0, 408.0, 138.0, 96.0);
+        let mut all = Vec::new();
+        let mut i = Island::new(p);
+        i.set(Mood::Listen);
+        for _ in 0..90 {
+            i.step(1.0 / 60.0);
+        }
+        all.push(shot(&i, at, 2.5, false));
+        for v in [0.1, 0.35, 0.7, 1.0] {
+            for _ in 0..10 {
+                i.voice(v);
+                i.step(1.0 / 60.0);
+            }
+            all.push(shot(&i, at, 2.5, false));
+        }
+        for n in 0..70 {
+            i.step(1.0 / 60.0);
+            if n > 26 && n % 5 == 0 && all.len() < 10 {
+                all.push(shot(&i, at, 2.5, false));
+            }
+        }
+        for f in ["neutral", "happy", "curious"] {
+            let mut i = Island::new(p);
+            i.set(Mood::Speak);
+            i.feel = feel::find(f).unwrap();
+            for n in 0..150 {
+                let s = n as f32 / 60.0;
+                i.voice((0.1 + 0.75 * (s * 14.0).sin()).max(0.0) * if (s * 1.4).sin() > -0.7 { 1.0 } else { 0.0 });
+                i.step(1.0 / 60.0);
+                if n >= 60 && n % 5 == 0 && all.len() % 10 != 9 || n == 149 {
+                    all.push(shot(&i, at, 2.5, f != "neutral"));
+                }
+            }
+        }
+        all.truncate(40);
+        sheet(&format!("{dir}/voice.ppm"), &all, 5);
+        // the four ways to hear and to talk, as films
+        for (n, style) in [style(1.0, 1.0), style(2.0, 2.0), style(3.0, 3.0), style(4.0, 4.0)].into_iter().enumerate() {
+            for (m, name, feels) in [(Mood::Listen, "nghe", ["neutral", "neutral"]), (Mood::Speak, "noi", ["neutral", "happy"])] {
+                let mut i = Island::new(p);
+                i.style = style;
+                i.set(m);
+                // syllables, as they come: when, how loud, how long
+                let mut words = Vec::new();
+                let (mut t, mut dice) = (0.35f32, 7u32);
+                while t < 5.6 {
+                    dice = dice.wrapping_mul(1103515245).wrapping_add(12345);
+                    let r = (dice >> 16 & 255) as f32 / 255.0;
+                    words.push((t, 0.45 + 0.55 * r, 0.07 + 0.04 * r));
+                    t += 0.17 + 0.09 * r;
+                    if words.len() % 8 == 0 {
+                        t += 0.75;
+                    }
+                }
+                for _ in 0..60 {
+                    i.step(1.0 / 60.0);
+                }
+                for k in 0..180 {
+                    let t = k as f32 / 30.0;
+                    i.feel = feel::find(feels[usize::from(t > 3.0)]).unwrap();
+                    i.voice(words.iter().map(|w| w.1 * (-((t - w.0) / w.2).powi(2)).exp()).fold(0.0, f32::max));
+                    i.step(1.0 / 60.0);
+                    i.step(1.0 / 60.0);
+                    let (w, h, img) = shot(&i, (226.0, 412.0, 134.0, 92.0), 3.0, true);
+                    let mut f = format!("P6 {w} {h} 255\n").into_bytes();
+                    f.extend(img);
+                    std::fs::write(format!("{dir}/film/{n}-{name}-{k:03}.ppm"), f).unwrap();
+                }
+            }
+        }
         // the way out, and the bubble
         let mut all = Vec::new();
         let mut i = Island::new(p);

@@ -9,9 +9,10 @@
 use crate::book::{self, Book, Eyes};
 use crate::feel::{self, FEELS};
 use crate::gpu::{Gl, Paper};
-use crate::island::{Island, Mood, Place};
+use crate::island::{style, Island, Mood, Place};
 use crate::life::{Event, Life};
-use crate::{conf, java, sys::*};
+use crate::voice::Ev;
+use crate::{conf, device, java, sys::*};
 use jni::objects::GlobalRef;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -57,6 +58,8 @@ pub enum Cmd {
     Screen(bool),
     Way(Way),
     Life(u8, u32),
+    /// a setting was changed
+    Conf,
     Stat(Sender<String>),
 }
 
@@ -218,8 +221,6 @@ struct Face {
     page_at: i64,
     /// the words that did not fit
     more: String,
-    /// a show of all states, until the voice is there: which one, when the next
-    demo: (u8, i64),
     stat: Stat,
 }
 
@@ -254,7 +255,6 @@ fn run() {
         grab_at: NEVER,
         page_at: NEVER,
         more: String::new(),
-        demo: (0, NEVER),
         stat: Stat::default(),
     };
     f.life.lively = conf::num("lively", 1.0) as u8;
@@ -285,13 +285,16 @@ impl Face {
     fn due(&self) -> i64 {
         let life = if self.living() { self.life.due() } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
-        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.demo.1, life, going].into_iter().min().unwrap_or(NEVER)
+        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, life, going].into_iter().min().unwrap_or(NEVER)
     }
 
     fn cmd(&mut self, c: Cmd) {
         match c {
             Cmd::Attach(plane, java, place) => self.attach(plane, java, place),
-            Cmd::Detach => self.detach(),
+            Cmd::Detach => {
+                self.detach();
+                device::tell(Ev::Cancel);
+            }
             Cmd::Line(s) => self.line(&s),
             Cmd::Touch(a, x, y) => self.touch(a, x, y),
             Cmd::Inked => self.inked(),
@@ -304,6 +307,11 @@ impl Face {
                 self.life.lively = lively;
                 self.stat = Stat { gl_ms: self.stat.gl_ms, first_ms: self.stat.first_ms, book_ms: self.stat.book_ms, ..Default::default() };
                 self.life.reseed(now(), seed);
+            }
+            Cmd::Conf => {
+                self.life.lively = conf::num("lively", 1.0) as u8;
+                self.island.style = style(conf::num("hears", 4.0), conf::num("talks", 1.0));
+                self.tick();
             }
             Cmd::Stat(s) => {
                 let _ = s.send(self.state());
@@ -348,6 +356,7 @@ impl Face {
         log(&format!("attached: {:.0} x {:.0} dp, {} px each, bars {:.0} and {:.0}", place.w, place.h, place.px, place.top, place.h - place.bottom));
         let (mood, feel) = (self.island.mood, self.island.feel);
         self.island = Island::new(place);
+        self.island.style = style(conf::num("hears", 4.0), conf::num("talks", 1.0));
         self.island.set(mood);
         self.island.feel = feel;
         self.root = Some(Root { plane, stage, head });
@@ -717,10 +726,6 @@ impl Face {
         }
         let dt = if self.last == 0 { 1.0 / 120.0 } else { (t - self.last) as f32 / 1e9 };
         self.last = t;
-        if self.demo.0 != 0 && matches!(self.island.mood, Mood::Listen | Mood::Speak) {
-            let s = t as f32 / 1e9;
-            self.island.voice((0.35 + 0.35 * (s * 9.0).sin() * (s * 2.3).sin()).max(0.0));
-        }
         let carried = self.island.carried();
         let moving = self.island.step(dt);
         if carried && !self.island.carried() && self.island.mood != Mood::Idle {
@@ -833,7 +838,7 @@ impl Face {
             if let Some(f) = self.finger.as_mut().filter(|f| f.what == Hold::Press) {
                 f.what = Hold::Talk;
                 java::buzz();
-                self.asked(Ask::Hold);
+                device::tell(Ev::Hold);
             }
         }
         if t >= self.grab_at {
@@ -843,9 +848,6 @@ impl Face {
         if t >= self.page_at {
             let more = std::mem::take(&mut self.more);
             self.say(&more);
-        }
-        if t >= self.demo.1 {
-            self.demo_next(t);
         }
         if self.living() {
             if let Some(e) = self.life.next(t) {
@@ -891,10 +893,17 @@ impl Face {
         } else if let Some(t) = arg("@TXT") {
             self.say(t);
         } else if s == "@CALL" {
-            self.asked(Ask::Tap);
+            device::tell(Ev::Tap);
+        } else if s == "@STOP" {
+            // (a call, another app that talks)
+            device::tell(Ev::Cancel);
+        } else if let Some(code) = arg("MA ") {
+            self.calm_at = NEVER;
+            self.mood(Mood::Speak);
+            self.island.feel = feel::find("attentive").unwrap_or(0);
+            self.say(&format!("Mã của t: {code}\nMở xiaozhi.me, thêm thiết bị rồi gõ mã này vào."));
         } else if !s.starts_with('@') {
             self.calm_at = NEVER;
-            self.demo = (0, NEVER);
             self.mood(match s {
                 "LISTENING" => Mood::Listen,
                 "SPEAKING" => Mood::Speak,
@@ -954,12 +963,12 @@ impl Face {
                 self.island.drop(v);
                 self.moved();
             }
-            Hold::Talk => self.asked(if what == 2 { Ask::Release } else { Ask::Cancel }),
+            Hold::Talk => device::tell(if what == 2 { Ev::Release } else { Ev::Cancel }),
             Hold::Press if far > FAR => {
                 self.fling = Some((p, v));
                 self.grab();
             }
-            Hold::Press if what == 2 => self.asked(Ask::Tap),
+            Hold::Press if what == 2 => device::tell(Ev::Tap),
             Hold::Press => {}
         }
         self.pad();
@@ -986,7 +995,7 @@ impl Face {
         let at = f.at;
         self.hold_at = NEVER;
         if was == Hold::Talk {
-            self.asked(Ask::Cancel);
+            device::tell(Ev::Cancel);
         }
         self.island.carry(at.0, at.1);
         self.awake();
@@ -1020,55 +1029,7 @@ impl Face {
         }
     }
 
-    // ---- what it is asked, until the voice is there ----------------------------------
-
-    fn asked(&mut self, a: Ask) {
-        let t = now();
-        match a {
-            Ask::Tap if self.island.mood != Mood::Idle => {
-                self.demo = (0, NEVER);
-                self.mood(Mood::Idle);
-            }
-            Ask::Tap => {
-                self.demo = (1, t + 2600 * MS);
-                self.mood(Mood::Listen);
-            }
-            Ask::Hold => {
-                self.demo = (1, NEVER);
-                self.mood(Mood::Listen);
-            }
-            Ask::Release => self.demo.1 = t,
-            Ask::Cancel => {
-                self.demo = (0, NEVER);
-                self.mood(Mood::Idle);
-            }
-        }
-    }
-
-    fn demo_next(&mut self, t: i64) {
-        const SHOW: [(&str, &str); 3] = [
-            ("cheerful", "Chỗ này vừa tay hơn chưa? Giữ t rồi kéo đi đâu cũng được, thả ra t tự bám vào mép."),
-            ("sorry", "Phần nghe và nói t chưa nối xong, giờ mới có cái mặt thôi."),
-            ("winking", "Chạm vào t lần nữa là t im liền."),
-        ];
-        let n = self.demo.0;
-        if n == 1 {
-            self.demo = (2, t + 1600 * MS);
-            return self.mood(Mood::Think);
-        }
-        match SHOW.get(n as usize - 2) {
-            Some((f, text)) => {
-                self.demo = (n + 1, t + (text.chars().count() as i64 * 55 + 700) * MS);
-                self.mood(Mood::Speak);
-                self.island.feel = feel::find(f).unwrap_or(0);
-                self.say(text);
-            }
-            None => {
-                self.demo = (0, NEVER);
-                self.mood(Mood::Idle);
-            }
-        }
-    }
+    // ---- the screen ------------------------------------------------------------------
 
     fn screen(&mut self, on: bool) {
         if on == self.lit {
@@ -1081,7 +1042,10 @@ impl Face {
                 self.settle();
             }
         } else {
-            // nobody sees it: no context, no timers
+            // nobody sees it: no talk, no context, no timers
+            if self.island.mood != Mood::Idle {
+                device::tell(Ev::Cancel);
+            }
             if self.pics == Pics::Going {
                 self.unrest();
             }
@@ -1091,14 +1055,6 @@ impl Face {
             self.drop_gl = NEVER;
         }
     }
-}
-
-/// what a touch asks for
-enum Ask {
-    Tap,
-    Hold,
-    Release,
-    Cancel,
 }
 
 /// where the carried head's layer is, so that the head is in its middle
