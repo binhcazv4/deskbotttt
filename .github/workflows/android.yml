@@ -52,7 +52,7 @@ jobs:
             android/out/apksigner.jar
 
   # on an emulator first, so that a phone never gets a build that does not start
-  try:
+  try-build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +72,24 @@ jobs:
           cd android/out
           keytool -genkeypair -keystore try.p12 -storepass tryout -alias try -keyalg EC -dname CN=try -validity 30
           java -jar apksigner.jar sign --ks try.p12 --ks-pass pass:tryout --out DeskBot.apk DeskBot-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: try-apk
+          path: android/out/DeskBot.apk
+
+  try:
+    needs: try-build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [look, hands]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: try-apk
+          path: android/out
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -87,9 +105,9 @@ jobs:
           ram-size: 4096M
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: android/try.sh
+          script: android/try.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: try
+          name: try-${{ matrix.part }}
           path: android/out/try

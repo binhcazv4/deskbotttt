@@ -128,6 +128,8 @@ final class Island implements SurfaceHolder.Callback2 {
         w.setBackgroundDrawable(null);
         w.setFormat(PixelFormat.TRANSLUCENT);
         w.setWindowAnimations(0);
+        // (room for a shadow would move all that hangs under it)
+        w.setElevation(0);
         WindowManager.LayoutParams p = w.getAttributes();
         p.setTitle("DeskBot");
         p.width = WindowManager.LayoutParams.MATCH_PARENT;

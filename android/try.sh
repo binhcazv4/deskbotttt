@@ -1,9 +1,11 @@
 #!/bin/bash
 # On an emulator (never on a phone in use: it presses keys): does the head
-# start, stay, look right, can it be touched and carried, and does everything
-# else on the screen still work? Pictures and logs go to android/out/try.
+# start, stay, look right (try.sh look), can it be touched and carried, and does
+# everything else on the screen still work (try.sh hands)? Two parts, so that
+# they can run at the same time. Pictures and logs go to android/out/try.
 set -u
 cd "$(dirname "$0")"
+PART=${1:-look}
 A=org.cheip.deskbot S=$A/.Brain O=out/try BAD=0
 mkdir -p $O
 adb shell getprop ro.boot.qemu | grep -q 1 || { echo "not an emulator"; exit 2; }
@@ -24,7 +26,8 @@ adb logcat -c; adb logcat -v time > $O/log.txt & LOG=$!
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 sleep 3
-check "waits for the permission" "not-allowed"
+adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
+[ $PART = look ] && check "waits for the permission" "no island"
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
@@ -32,8 +35,9 @@ check "there as soon as it is allowed" "island: ${W}x$H.*attached"
 wait_for "pictures On" 40
 check "its pictures are made" "gpu false, view false, pictures On, book [0-9]+x"
 check "the pad is the black" "shown black"
-pic 1-rest
 
+if [ $PART = look ]; then
+pic 1-rest
 say face LISTENING; wait_for "view true"; sleep 1.5; say face @LVL 70; sleep 0.4; pic 2-listen
 check "the GPU draws when awake" "gpu true, view true, pictures Off"
 check "the pad grew and is clear" "shown clear"
@@ -44,6 +48,8 @@ say face "@TXT Xong rồi nè, nhạc đang chạy trên máy tính. Muốn đ�
 sleep 1; say face @LVL 60; sleep 0.4; pic 4-speak
 check "it speaks with words" "mood Speak, feeling beaming.*words true"
 adb shell dumpsys input > $O/input.txt
+# (the large window's frame is empty and in the corner, or all under it is moved)
+grep -qE "name=[^,]* DeskBot, .*frame=\[0,0\]\[0,0\]" $O/input.txt && is "the layers are where they belong" 1 || is "the layers are where they belong" 0
 grep -E "name=.*DeskBot" $O/input.txt | grep -oE "name='[^']*'|frame=\[[^ ]*|touchableRegion=[^ ]*|inputConfig=[^,]*|alpha=[^,]*" | paste -sd' ' | cut -c1-500
 say face READY; wait_for "view false"; sleep 0.5; pic 5-rest-again
 check "pictures again after a talk" "view false, pictures On.*words false"
@@ -52,7 +58,16 @@ grep -qE "DeskBot live|words" $O/layers.txt && { is "the live layers are gone" 0
 sleep 10; check "the GPU is let go" "gpu false"
 F() { grep -oE "frames [0-9]+" $O/state.txt; }
 F1=$(F); sleep 6; state > $O/state.txt; [ "$F1" = "$(F)" ] && is "no frame drawn at rest" 1 || is "no frame drawn at rest ($F1, $(F))" 0
+adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; sleep 1; pic 12-lock
+adb shell wm dismiss-keyguard; sleep 2
+check "there after the lock screen" "island: [0-9].*shown black"
+say face LISTENING; wait_for "view true"; check "and awake" "mood Listen.*view true"
+say face READY; wait_for "view false"
+adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1.5; check "goes when it is forbidden" "no island"
+adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; check "and comes back" "pictures On"
+adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
+else
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
 sleep 1
@@ -72,7 +87,7 @@ check "and back to the right" "at the right"
 adb shell input swipe $((W - 12)) $((Y2 + 240)) $((W - 200)) $((Y2 + 300)) 40; sleep 1.5
 check "thrown" "mood Idle"
 wait $REC; adb pull /sdcard/try.mp4 $O/ >/dev/null
-adb shell cmd voiceinteraction show; wait_for "mood Listen"
+adb shell input keyevent ASSIST; wait_for "mood Listen"
 check "the phone's own way to call it" "mood (Listen|Think|Speak)"
 say face READY; wait_for "pictures On"
 
@@ -92,14 +107,7 @@ adb shell dumpsys window displays | grep -oE "cur=[0-9]+x[0-9]+" | head -1
 check "away on its side" "hidden"
 adb shell cmd window user-rotation lock 0; wait_for "pictures On"; sleep 1; pic 11b-upright
 check "back upright" "shown black"
-adb shell input keyevent SLEEP; sleep 2; adb shell input keyevent WAKEUP; sleep 1; pic 12-lock
-adb shell wm dismiss-keyguard; sleep 2
-check "there after the lock screen" "island: [0-9].*shown black"
-say face LISTENING; wait_for "view true"; check "and awake" "mood Listen.*view true"
-say face READY; wait_for "view false"
-adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1.5; check "goes when it is forbidden" "no island"
-adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; check "and comes back" "pictures On"
-adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
+fi
 state | sed 's/^ */        /'
 kill $LOG 2>/dev/null
 grep -E " (DeskBot|AndroidRuntime) *\(|panic:" $O/log.txt | grep -vE "AndroidRuntime.*(START|Using default|Calling main|Shutting down|D/|I/)" | cut -c1-220 | tail -40

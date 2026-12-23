@@ -291,8 +291,10 @@ impl Island {
     }
     /// let go while carried, with this speed (dp/s): to the nearer edge
     pub fn drop(&mut self, v: (f32, f32)) {
-        if self.finger.take().is_some() {
-            let (x, y) = self.middle();
+        if let Some((x, y)) = self.finger.take() {
+            // (where the finger left, not where the last frame had it)
+            let (x, y) = (x + self.grip[0].x, y + self.grip[1].x);
+            (self.body[0].x, self.body[1].x) = (x, y);
             // a throw goes on for a moment before the edge is chosen
             self.place.dock(x + v.0 * 0.12, y + v.1 * 0.08);
             self.body[0].v = v.0.clamp(-2600.0, 2600.0);
@@ -969,8 +971,10 @@ mod tests {
             let m = i.middle();
             assert!((m.0 - 200.0).abs() < 16.0 && (m.1 - 300.0).abs() < 16.0, "{m:?} is not under the finger");
             i.held = false;
-            // to the left, but not half way yet
+            // to the left, but not half way yet; a last step no frame has shown
+            i.carry(195.0, 302.0);
             i.drop((-900.0, 0.0));
+            assert!(i.middle().0 < m.0 - 3.0, "the last step was lost");
             assert!(!i.place.right && i.place.y > 270.0 && i.place.y < 330.0);
             let mut n = 0;
             while i.carried() {

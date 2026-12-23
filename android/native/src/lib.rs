@@ -8,6 +8,7 @@ pub mod conf;
 pub mod feel;
 pub mod island;
 pub mod life;
+pub mod react;
 
 #[cfg(any(target_os = "android", looked_at))]
 mod face;

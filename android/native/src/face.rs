@@ -924,7 +924,9 @@ impl Face {
         }
         let Some(f) = &mut self.finger else { return };
         let far = (p.0 - f.down.0).hypot(p.1 - f.down.1);
-        if what == 1 {
+        let step = (p.0 - f.at.0).hypot(p.1 - f.at.1);
+        // (a finger may leave from a place it was not seen at before)
+        if what == 1 || what == 2 && step > 2.0 {
             let dt = ((t - f.t) as f32 / 1e9).max(0.001);
             let k = (dt / 0.035).min(1.0);
             let v = ((p.0 - f.at.0) / dt, (p.1 - f.at.1) / dt);
@@ -937,6 +939,8 @@ impl Face {
                 Hold::Talk if far > FAR * 3.0 => self.grab(),
                 _ => {}
             }
+        }
+        if what == 1 {
             return;
         }
         // up, or taken away
