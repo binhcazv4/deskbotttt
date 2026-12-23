@@ -309,7 +309,7 @@ final class Card {
         box.addView(what);
         output = block("", 12, 0.26f);
         LinearLayout row = row();
-        if (runs) row.addView(pill("Dừng", RED, WHITE, () -> Native.answer("{\"r\":\"stop\"}")), wide(1));
+        if (runs) row.addView(pill("Dừng", RED, WHITE, () -> say(j, "r", "stop", "place", j.optString("place"))), wide(1));
         row.addView(pill("Ẩn", BLOCK, WHITE, () -> {
             if (running != null) hidden = running;
             close(false);

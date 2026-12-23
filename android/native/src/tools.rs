@@ -317,6 +317,13 @@ fn shortcut(name: &str) -> Result<Value, String> {
     Ok(json!({"done": k, "results": out}))
 }
 
+/// the button on the card of what runs: on that machine only
+pub fn stop_at(name: &str) {
+    if let Some(p) = place::all().into_iter().find(|p| p.name == name) {
+        act::note(p.name, &p.stop().unwrap_or_else(|e| e), "dừng", None, None);
+    }
+}
+
 /// the emergency stop: everything DeskBot started, wherever it runs
 pub fn stop_all() -> Value {
     act::refuse_all();

@@ -98,11 +98,12 @@ mod native {
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_answer(mut env: JNIEnv, _: JClass, s: JString) {
         let s = java::text(&mut env, &s);
-        match s.as_str() {
-            "{\"r\":\"stop\"}" => {
-                let _ = std::thread::Builder::new().name("stop".into()).spawn(tools::stop_all);
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+        match v["r"].as_str() {
+            Some("stop") => {
+                let _ = std::thread::Builder::new().name("stop".into()).spawn(move || tools::stop_at(v["place"].as_str().unwrap_or("")));
             }
-            "{\"r\":\"again\"}" => act::again(),
+            Some("again") => act::again(),
             _ => act::answered(&s),
         }
     }
