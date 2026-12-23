@@ -2,7 +2,10 @@
 #[path = "../../../src/morph_engine.rs"]
 #[allow(dead_code)]
 pub mod morph_engine;
+#[path = "../../../src/guard.rs"]
+pub mod guard;
 
+pub mod act;
 pub mod book;
 pub mod conf;
 pub mod feel;
@@ -11,7 +14,10 @@ pub mod life;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod opus;
+pub mod own;
+pub mod place;
 pub mod react;
+pub mod ssh;
 pub mod tools;
 pub mod voice;
 

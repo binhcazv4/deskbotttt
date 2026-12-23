@@ -9,10 +9,10 @@
 use crate::book::{self, Book, Eyes};
 use crate::feel::{self, FEELS};
 use crate::gpu::{Gl, Paper};
-use crate::island::{style, Island, Mood, Place};
+use crate::island::{style, Hears, Island, Mood, Place, Talks};
 use crate::life::{Event, Life};
 use crate::voice::Ev;
-use crate::{conf, device, java, sys::*};
+use crate::{conf, device, java, own, sys::*};
 use jni::objects::GlobalRef;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -30,8 +30,7 @@ const LINGER: i64 = 10_000 * MS;
 const WHILE: i64 = 2_000 * MS;
 /// the resting pictures are made anew, with other feelings, after so long
 const STALE: i64 = 600_000 * MS;
-/// a finger that stays this long talks; one that goes so far (dp) carries
-const HOLD: i64 = 280 * MS;
+/// a finger that goes so far (dp) carries
 const FAR: f32 = 9.0;
 /// lines in the bubble, the size of the letters (dp)
 const LINES: i32 = 4;
@@ -257,7 +256,7 @@ fn run() {
         more: String::new(),
         stat: Stat::default(),
     };
-    f.life.lively = conf::num("lively", 1.0) as u8;
+    f.life.lively = own::num("lively") as u8;
     loop {
         let wait = f.due().saturating_sub(now());
         // (up, so that it does not wake a hair early and sleep again)
@@ -309,8 +308,8 @@ impl Face {
                 self.life.reseed(now(), seed);
             }
             Cmd::Conf => {
-                self.life.lively = conf::num("lively", 1.0) as u8;
-                self.island.style = style(conf::num("hears", 4.0), conf::num("talks", 1.0));
+                self.life.lively = own::num("lively") as u8;
+                self.island.style = eyes();
                 self.tick();
             }
             Cmd::Stat(s) => {
@@ -345,7 +344,7 @@ impl Face {
 
     fn attach(&mut self, plane: Plane, java_root: GlobalRef, mut place: Place) {
         self.detach();
-        place.size = conf::num("size", 1.0).clamp(0.7, 1.6);
+        place.size = own::num("size") as f32 / 100.0;
         place.right = conf::get("side").as_deref() != Some("left");
         // (kept as a part of the height: another screen size, the same reach)
         place.y = conf::num("y", 0.58).clamp(0.0, 1.0) * place.h;
@@ -356,7 +355,7 @@ impl Face {
         log(&format!("attached: {:.0} x {:.0} dp, {} px each, bars {:.0} and {:.0}", place.w, place.h, place.px, place.top, place.h - place.bottom));
         let (mood, feel) = (self.island.mood, self.island.feel);
         self.island = Island::new(place);
-        self.island.style = style(conf::num("hears", 4.0), conf::num("talks", 1.0));
+        self.island.style = eyes();
         self.island.set(mood);
         self.island.feel = feel;
         self.root = Some(Root { plane, stage, head });
@@ -926,7 +925,7 @@ impl Face {
         let (p, t) = ((x / s, y / s), now());
         if what == 0 {
             self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0) });
-            self.hold_at = t + HOLD;
+            self.hold_at = t + own::num("hold") as i64 * MS;
             self.fling = None;
             self.island.held = true;
             return self.awake();
@@ -1055,6 +1054,11 @@ impl Face {
             self.drop_gl = NEVER;
         }
     }
+}
+
+/// how they hear and talk
+fn eyes() -> (Hears, Talks) {
+    style(own::num("hears") as f32, own::num("talks") as f32)
 }
 
 /// where the carried head's layer is, so that the head is in its middle

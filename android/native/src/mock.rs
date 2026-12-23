@@ -15,7 +15,7 @@ pub type Log = Arc<Mutex<Vec<String>>>;
 pub struct Manner {
     /// it wants a code typed in so many times first
     pub codes: usize,
-    /// so many answers in one connection, then it only listens
+    /// so many answers, then it only listens
     pub answers: usize,
     /// a sentence is so many times 60 ms long
     pub frames: usize,
@@ -43,21 +43,21 @@ pub fn serve(http: TcpListener, sock: TcpListener, ws: String, how: Manner) -> L
     });
     let log = Log::default();
     let l = log.clone();
+    let left = Arc::new(Mutex::new(how.answers));
     std::thread::spawn(move || {
         for s in sock.incoming().flatten() {
-            let l = l.clone();
+            let (l, left) = (l.clone(), left.clone());
             std::thread::spawn(move || {
-                let _ = talk(s, &l, how);
+                let _ = talk(s, &l, how, &left);
             });
         }
     });
     log
 }
 
-fn talk(s: std::net::TcpStream, log: &Log, how: Manner) -> Result<(), Box<dyn std::error::Error>> {
+fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> Result<(), Box<dyn std::error::Error>> {
     let mut ws = tungstenite::accept(s).map_err(|e| e.to_string())?;
     let (mut heard, mut answered, mut dec) = (0, false, opus::Decoder::new(16000)?);
-    let mut left = how.answers;
     let mut pcm = vec![0i16; 1920];
     loop {
         match ws.read()? {
@@ -77,11 +77,11 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner) -> Result<(), Box<dyn st
                     return Err("not 60 ms".into());
                 }
                 heard += 1;
-                if heard < 8 || answered || left == 0 {
+                if heard < 8 || answered || *left.lock().unwrap() == 0 {
                     continue;
                 }
+                *left.lock().unwrap() -= 1;
                 answered = true;
-                left -= 1;
                 let mut say = |v: Value| ws.send(Message::text(v.to_string()));
                 say(json!({"type": "stt", "text": "mở nhạc đi"}))?;
                 say(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}}))?;

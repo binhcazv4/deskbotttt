@@ -149,7 +149,8 @@ fn hear(n: u32, to: &Sender<Ev>) -> Result<(), String> {
             // nothing at all is not silence: the phone's switch for the
             // microphone is off, or a call has it
             zeros = if f.iter().all(|s| *s == 0) { zeros + 1 } else { 0 };
-            if zeros == 50 {
+            // (an emulator has no other sound)
+            if zeros == 50 && crate::conf::get("zeros").is_none() {
                 return Err("micro đang bị chặn".into());
             }
             if sent == 0 {

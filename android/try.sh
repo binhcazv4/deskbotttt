@@ -27,7 +27,7 @@ adb logcat -c; adb logcat -v time > $O/log.txt & LOG=$!
 chmod +x out/mock
 # (how often it wants a code, how often it answers)
 MOCK=
-if [ $PART = talk ]; then out/mock 10.0.2.2 1 2 > $O/mock.txt 2>&1 & MOCK=$!; fi
+if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 > $O/mock.txt 2>&1 & MOCK=$!; fi
 if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 > $O/mock.txt 2>&1 & MOCK=$!; fi
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
@@ -35,6 +35,8 @@ sleep 3
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 [ $PART = look ] && check "waits for the permission" "no island"
 say test conf ota http://10.0.2.2:8000/ota/
+# (it hears nothing at all, and a tap takes its time here)
+say test conf zeros ok; say test conf hold 1500
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
@@ -75,26 +77,27 @@ adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; ch
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = talk ]; then
-adb shell input tap $X $Y; wait_for "words true" 40; sleep 0.6; pic 13-code
-check "a new device shows its code" "mood Speak, feeling attentive.*words true"
+adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
+check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
-adb shell input tap $X $Y; wait_for "mood Listen"; sleep 0.3; pic 14-listens
+adb shell input tap $X $Y; wait_for "mood Listen"
 check "a tap: it listens" "mood (Listen|Think)"
-wait_for "mood Speak" 60; sleep 1; pic 15-answers
-check "it answers, and laughs" "mood Speak, feeling (laughing|giggling|rofl).*words true"
+wait_for "mood Speak.*words true" 60
+check "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
-wait_for "mood Listen" 60; check "then it listens again" "mood (Listen|Think)"
-wait_for "mood Speak" 60; sleep 1.5
+wait_for "mood (Listen|Think)" 60; check "then it listens again" "mood (Listen|Think)"
+wait_for "mood Speak" 60
 adb shell input tap $X $Y; wait_for "mood Listen"; check "a tap cuts the answer" "mood Listen"
 sleep 1.5; adb shell input tap $X $Y; wait_for "mood Idle"; check "and one more ends the talk" "mood Idle"
 sleep 1; adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others may sound again" 0 || is "others may sound again" 1
 adb shell cmd appops get $A RECORD_AUDIO | sed 's/^/        /'
 adb shell cmd appops get $A RECORD_AUDIO | grep -q running && is "the microphone is closed" 0 || is "the microphone is closed" 1
-adb shell input swipe $X $Y $X $Y 2500 & sleep 1.2; check "a finger that stays: it listens" "mood Listen"; wait $!
-wait_for "mood Think" 5; check "let go: it thinks" "mood (Think|Speak|Listen|Idle)"
+adb shell input swipe $X $Y $X $Y 6000 & SW=$!
+wait_for "mood Listen" 12; check "a finger that stays: it listens" "mood Listen"; wait $SW
+wait_for "mood Think"; check "let go: it thinks" "mood Think"
 say face @STOP; wait_for "mood Idle"
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
 for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do

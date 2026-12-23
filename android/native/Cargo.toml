@@ -22,10 +22,13 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 # libopus itself, turned into Rust: no C compiler for each kind of phone
 unsafe-libopus = "0.2"
+# for ssh.rs; both are there already, for TLS
+ring = "0.17"
+base64 = "0.22"
+libc = "0.2"
 
 # (cfg(looked_at): RUSTFLAGS="--cfg looked_at" cargo check, on any computer)
 [target.'cfg(any(target_os = "android", looked_at))'.dependencies]
-libc = "0.2"
 jni = { version = "0.21.1", default-features = false }
 
 [lints.rust]

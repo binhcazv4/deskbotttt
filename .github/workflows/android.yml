@@ -22,6 +22,10 @@ jobs:
           workspaces: android/native
           key: ace6-test
           cache-on-failure: true
+      - name: A server for the SSH tests
+        run: |
+          which sshd || sudo apt-get install -y -q openssh-server
+          sudo mkdir -p /run/sshd
       - run: cargo test --manifest-path android/native/Cargo.toml
       - name: The pretend server for the emulator
         run: cargo build --manifest-path android/native/Cargo.toml --features mock --example mock

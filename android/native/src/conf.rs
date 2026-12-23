@@ -11,6 +11,11 @@ pub fn open(dir: &str) {
     *CONF.lock().unwrap() = Some((path, map));
 }
 
+/// a file of our own beside it
+pub fn file(name: &str) -> Option<PathBuf> {
+    CONF.lock().unwrap().as_ref().map(|c| c.0.with_file_name(name))
+}
+
 fn parse(s: &str) -> BTreeMap<String, String> {
     s.lines().filter_map(|l| l.trim().split_once(' ')).map(|(k, v)| (k.to_string(), v.trim().to_string())).collect()
 }
