@@ -234,10 +234,14 @@ shell v50s "touch $D/x"; asks "asks" "Sửa"; press Sửa; asks "a field to writ
 press Xong; asks "asked again, with the new text" "\[Chạy\]"; pic 23b-again; there no "not run yet" $D/xyz; press Chạy
 says "then it runs" 'exit[^0-9]*0'; there yes "the new text" $D/xyz; there no "not the old one" $D/x
 shell j2 "touch $D/no"; asks "asks" "Không"; press Không; says "no means no" "từ chối"; there no "nothing was done" $D/no
-tool self.pc.shell "{\"command\":\"sudo touch $D/root\"}"; asks "the computer too" "asks"
-if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
-asks "sudo wants a password" "field.*Gửi"; keys "with a keyboard"; adb shell input text wrong; press Gửi; sleep 2; asks "a wrong one: once more" "field.*Gửi"; keys "and the keyboard too"
-adb shell input text hunter22; sleep 0.5; pic 24-password; press Gửi; says "then it runs" 'exit[^0-9]*0'; there yes "it was done" $D/root
+as_root() {
+	tool self.pc.shell "{\"command\":\"sudo touch $D/root\"}"; asks "the computer too" "asks"
+	if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
+	asks "sudo wants a password" "field.*Gửi"; keys "with a keyboard"; adb shell input text wrong; press Gửi; sleep 2
+	asks "a wrong one: once more" "field.*Gửi"; keys "and the keyboard too"
+}
+as_root; adb shell input text wrong; press Gửi; says "wrong again: it gives up" "sudo sai"; there no "nothing was done" $D/root
+as_root; adb shell input text hunter22; sleep 0.5; pic 24-password; press Gửi; says "then it runs" 'exit[^0-9]*0'; there yes "it was done" $D/root
 grep -qa hunter22 $O/log.txt && is "the password is written down nowhere" 0 || is "the password is written down nowhere" 1
 shell j2 "for i in 1 2 3 4 5; do echo dòng \$i; sleep 2; done"; asks "asks" "asks"
 if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi

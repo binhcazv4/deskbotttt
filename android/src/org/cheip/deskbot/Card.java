@@ -176,7 +176,7 @@ final class Card {
         if (!note.isEmpty()) box.addView(words(note, 13, WARN, 8));
         LinearLayout row = row();
         if (secret) {
-            EditText e = field("", true);
+            Field e = field("", true);
             row.addView(pill("Huỷ", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
             row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
             type(e);
@@ -251,7 +251,7 @@ final class Card {
     private void write(JSONObject j, String title, String text, String as) {
         box.removeAllViews();
         head(j.optString("place"), title, GREY);
-        EditText e = field(text, false);
+        Field e = field(text, false);
         LinearLayout row = row();
         row.addView(pill("Thôi", BLOCK, WHITE, () -> {
             fill(j);
@@ -379,8 +379,8 @@ final class Card {
         return v;
     }
 
-    private EditText field(String text, boolean secret) {
-        EditText e = new EditText(c);
+    private Field field(String text, boolean secret) {
+        Field e = new Field(c);
         e.setText(text);
         e.setTextSize(15);
         e.setTextColor(WHITE);
@@ -409,14 +409,43 @@ final class Card {
         }
     }
 
-    /** The keyboard for this field. It opens by itself for a window that gets the
-     *  focus, but not for one that has it already (after a wrong password). */
-    private void type(EditText e) {
+    /**
+     * The keyboard for this field. It opens by itself only for a window that is
+     * new to the focus: not for one that has it already, nor for one that lost
+     * it for a moment (a wrong password: asked, running, asked again).
+     */
+    private void type(Field e) {
         typing(true);
         e.requestFocus();
-        e.post(() -> {
-            if (e.hasWindowFocus()) c.getSystemService(InputMethodManager.class).showSoftInput(e, 0);
-        });
+        e.keys();
+    }
+
+    private static final class Field extends EditText {
+        private final Runnable open = this::open;
+        private int tries;
+
+        Field(Context c) {
+            super(c);
+        }
+
+        void keys() {
+            tries = 4;
+            removeCallbacks(open);
+            post(open);
+        }
+
+        private void open() {
+            WindowInsets i = getRootWindowInsets();
+            // (without the focus: once it comes)
+            if (tries-- <= 0 || !hasWindowFocus() || i != null && i.isVisible(WindowInsets.Type.ime())) return;
+            getContext().getSystemService(InputMethodManager.class).showSoftInput(this, 0);
+            postDelayed(open, 300);
+        }
+
+        @Override public void onWindowFocusChanged(boolean has) {
+            super.onWindowFocusChanged(has);
+            if (has) keys();
+        }
     }
 
     private LinearLayout row() {
