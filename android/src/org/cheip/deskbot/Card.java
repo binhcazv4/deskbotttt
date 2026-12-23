@@ -275,18 +275,18 @@ final class Card {
     private static String hidden = "";
 
     private static void run(JSONObject j) {
-        // (a question is more important)
-        if (asks) return;
         String state = j.optString("state"), out = j.optString("out");
         String id = j.optString("place") + "\n" + j.optString("text");
-        boolean runs = state.equals("run");
-        if (runs && id.equals(hidden)) return;
+        boolean runs = state.equals("run"), unseen = id.equals(hidden);
+        // (over: the same command is seen again the next time)
+        if (!runs && unseen) hidden = "";
+        // (a question is more important)
+        if (asks || runs && unseen) return;
         Card k = open();
         if (k == null) return;
         boolean same = id.equals(k.running);
         // (two at a time: the one that began last is seen)
         if (runs && !same && k.running != null && !out.isEmpty()) return;
-        if (id.equals(hidden)) hidden = "";
         Brain.MAIN.removeCallbacks(gone);
         if (!runs || !same) k.result(j, state);
         k.running = runs ? id : null;
