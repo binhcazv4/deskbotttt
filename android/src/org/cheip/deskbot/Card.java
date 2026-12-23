@@ -1,6 +1,5 @@
 package org.cheip.deskbot;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -20,7 +19,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.animation.LinearInterpolator;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -431,22 +429,31 @@ final class Card {
 
     /** for what is dangerous: two seconds, and it says so while it fills */
     private final class Hold extends View {
-        private static final long LONG = 2000;
+        private static final long LONG = 2000, BACK = 160;
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final String label;
-        private final Runnable go;
-        private ValueAnimator run;
+        private final Runnable done;
+        private boolean down;
         private float part;
+        private long last;
 
         Hold(Context c, String label, Runnable go) {
             super(c);
             this.label = label;
-            this.go = go;
+            done = () -> {
+                performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+                go.run();
+            };
             ink.setTextAlign(Paint.Align.CENTER);
             ink.setTextSize(15 * getResources().getDisplayMetrics().scaledDensity);
         }
 
         @Override protected void onDraw(Canvas g) {
+            // (by the clock: the phone's setting for animations is not asked)
+            long t = SystemClock.uptimeMillis();
+            float dt = t - last;
+            last = t;
+            part = Math.max(0, Math.min(1, part + (down ? dt / LONG : -dt / BACK)));
             float w = getWidth(), h = getHeight(), r = h / 2;
             ink.setColor(0xff3a1614);
             g.drawRoundRect(0, 0, w, h, r, r, ink);
@@ -459,57 +466,29 @@ final class Card {
             }
             ink.setColor(WHITE);
             g.drawText(label, w / 2, h / 2 - (ink.ascent() + ink.descent()) / 2, ink);
+            if (down ? part < 1 : part > 0) postInvalidateOnAnimation();
         }
-
-        private void to(float end, long ms, boolean done) {
-            if (run != null) run.cancel();
-            run = ValueAnimator.ofFloat(part, end);
-            run.setInterpolator(new LinearInterpolator());
-            run.setDuration(ms);
-            boolean[] cut = {false};
-            run.addUpdateListener(a -> {
-                part = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            run.addListener(new android.animation.AnimatorListenerAdapter() {
-                @Override public void onAnimationCancel(android.animation.Animator a) {
-                    cut[0] = true;
-                }
-
-                @Override public void onAnimationEnd(android.animation.Animator a) {
-                    if (!done || cut[0]) return;
-                    performHapticFeedback(HapticFeedbackConstants.CONFIRM);
-                    go.run();
-                }
-            });
-            run.start();
-        }
-
-        private long down;
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
+            boolean off = e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight();
             if (a == MotionEvent.ACTION_DOWN) {
                 if (early()) return false;
-                down = SystemClock.uptimeMillis();
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                // (animations may be switched off in the settings: then it is
-                // the clock alone that counts)
-                if (ValueAnimator.areAnimatorsEnabled()) to(1, LONG, true);
-                else postDelayed(late, LONG);
-            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL
-                    || a == MotionEvent.ACTION_MOVE && (e.getX() < 0 || e.getY() < 0 || e.getX() > getWidth() || e.getY() > getHeight())) {
-                removeCallbacks(late);
-                if (down != 0 && part < 1) to(0, 160, false);
-                down = 0;
+                postDelayed(done, LONG);
+                hold(true);
+            } else if (down && (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL || off)) {
+                removeCallbacks(done);
+                hold(false);
             }
             return true;
         }
 
-        private final Runnable late = () -> {
-            performHapticFeedback(HapticFeedbackConstants.CONFIRM);
-            Hold.this.go.run();
-        };
+        private void hold(boolean on) {
+            down = on;
+            last = SystemClock.uptimeMillis();
+            invalidate();
+        }
     }
 
     /** for tests: what can be touched, and where its middle is */
