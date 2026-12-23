@@ -60,4 +60,5 @@ adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2
 
 - Hệ thống đóng băng tiến trình của trợ lý khoảng 5 giây sau lần chạm cuối, trừ khi app có một cửa sổ nổi thường đang hiện. Vì vậy đầu DeskBot là cửa sổ nổi, không phải lớp phủ của trợ lý.
 - Cửa sổ nổi có cờ "không nhận chạm" bị hệ thống làm mờ. Ở đây dùng cửa sổ không có ảnh và vùng chạm rỗng.
+- Trong ứng dụng Cài đặt và hộp thoại xin quyền, Android tự ẩn mọi cửa sổ nổi, nên ở đó không thấy DeskBot.
 - Cửa sổ có độ nổi (elevation) làm lệch các lớp treo dưới nó, nên phải đặt bằng 0.

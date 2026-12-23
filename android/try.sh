@@ -20,6 +20,10 @@ check() { # name, what the state must contain
 	state > $O/state.txt
 	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
 }
+soon() { # the same, as soon as it does (it may be over a moment later)
+	for _ in $(seq "${3:-60}"); do state > $O/state.txt; grep -qE "$2" $O/state.txt && { is "$1" 1; return; }; sleep 0.3; done
+	is "$1" 0
+}
 wait_for() { for _ in $(seq "${2:-20}"); do state | grep -qE "$1" && return; sleep 0.4; done; }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
@@ -86,23 +90,21 @@ adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
 check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
-adb shell input tap $X $Y; wait_for "mood Listen"
-check "a tap: it listens" "mood (Listen|Think)"
-wait_for "mood Speak.*words true" 60
-check "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
+adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think)"
+soon "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
-wait_for "mood (Listen|Think)" 60; check "then it listens again" "mood (Listen|Think)"
+soon "then it listens again" "mood (Listen|Think)" 120
 wait_for "mood Speak" 60
-adb shell input tap $X $Y; wait_for "mood Listen"; check "a tap cuts the answer" "mood Listen"
-sleep 1.5; adb shell input tap $X $Y; wait_for "mood Idle"; check "and one more ends the talk" "mood Idle"
+adb shell input tap $X $Y; soon "a tap cuts the answer" "mood Listen"
+sleep 1.5; adb shell input tap $X $Y; soon "and one more ends the talk" "mood Idle"
 sleep 1; adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others may sound again" 0 || is "others may sound again" 1
 adb shell cmd appops get $A RECORD_AUDIO | sed 's/^/        /'
 adb shell cmd appops get $A RECORD_AUDIO | grep -q running && is "the microphone is closed" 0 || is "the microphone is closed" 1
 adb shell input swipe $X $Y $X $Y 6000 & SW=$!
-wait_for "mood Listen" 12; check "a finger that stays: it listens" "mood Listen"; wait $SW
-wait_for "mood Think"; check "let go: it thinks" "mood Think"
+soon "a finger that stays: it listens" "mood Listen" 15; wait $SW
+soon "let go: it thinks" "mood Think"
 say face @STOP; wait_for "mood Idle"
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
 for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do
@@ -185,7 +187,7 @@ says() { # name, what the tool answers
 there() { if [ "$1" = no ]; then [ ! -e "$3" ]; else [ -e "$3" ]; fi && is "$2" 1 || is "$2" 0; }
 shell() { tool self.machine.shell "{\"machine\":\"$1\",\"command\":\"$2\"}"; }
 
-shell v50s "uname -a"; says "what only looks runs at once" "Linux.*exit"
+shell v50s "uname -a"; says "what only looks runs at once" "exit.*0.*Linux"
 asks "its result is on the screen" "card: runs"; pic 20-result
 shell v50s "mkdir -p $D/made && echo xin > $D/made/a"; asks "what changes something asks" "asks.*Không.*Sửa.*\[Chạy\]"; pic 21-asks
 there no "nothing is done before" $D/made; press Chạy; says "a touch: it runs" 'exit[^0-9]*0'; there yes "it was done" $D/made/a
@@ -213,7 +215,7 @@ grep -q "Giọt nước.*Ace 6, J2" $D/home/answers && is "Claude has the answer
 wait_for "mood Idle" 60
 tool self.claude.read '{"aloud":true}'; says "read aloud" "tự đọc to"; wait_for "mood Speak" 30; check "it does" "mood Speak"; sleep 1; pic 27b-aloud
 adb shell input tap $X $Y; wait_for "mood Idle" 12; check "a touch: quiet" "mood Idle"
-adb shell am start -W -a android.settings.SETTINGS >/dev/null; shell v50s "touch $D/t"; asks "asks" "asks"
+adb shell am start -W -a android.intent.action.SHOW_ALARMS >/dev/null; shell v50s "touch $D/t"; asks "asks" "asks"
 adb shell cmd window user-rotation lock 1; sleep 3; asks "it asks on its side too" "asks"; pic 28-wide
 press Không; says "no" "từ chối"; adb shell cmd window user-rotation lock 0; adb shell input keyevent HOME; sleep 2
 tool self.phone.app '{"action":"open","name":"settings"}'; says "it opens an app" "opened"; sleep 1.5
@@ -256,11 +258,13 @@ for k in BACK HOME APP_SWITCH HOME; do adb shell input keyevent $k; sleep 0.7; d
 check "stays through the keys" "island: [0-9].*shown black"
 adb shell cmd statusbar expand-notifications; sleep 1; pic 9-shade
 adb shell cmd statusbar collapse; sleep 1
-adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 1.5
-T1=$(top); adb shell input tap $((W / 3)) $((H / 2)); sleep 2; T2=$(top); pic 10-app
+# (not with the settings: they hide all that floats) an icon at the bottom of the home screen
+adb shell input keyevent HOME; sleep 1; T1=$(top)
+for x in 15 38 61; do adb shell input tap $((W * x / 100)) $((H * 82 / 100)); sleep 2; T2=$(top); [ "$T1" != "$T2" ] && break; done; pic 10-app
 [ -n "$T1" ] && [ "$T1" != "$T2" ] && is "the app under it is touched" 1 || is "the app under it is touched ($T1, $T2)" 0
 grep -q "Untrusted touch" $O/log.txt && is "no touch is held back" 0 || is "no touch is held back" 1
 check "and it is not" "mood Idle"
+adb shell am start -W -a android.intent.action.SHOW_ALARMS >/dev/null; sleep 1.5; check "it is over other apps" "shown black"
 adb shell cmd window user-rotation lock 1; sleep 3; pic 11-wide
 adb shell dumpsys window displays | grep -oE "cur=[0-9]+x[0-9]+" | head -1
 check "away on its side" "hidden"
