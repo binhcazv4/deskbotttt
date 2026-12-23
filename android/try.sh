@@ -192,6 +192,7 @@ asks "its result is on the screen" "card: runs"; pic 20-result
 shell v50s "mkdir -p $D/made && echo xin > $D/made/a"; asks "what changes something asks" "asks.*Không.*Sửa.*\[Chạy\]"; pic 21-asks
 there no "nothing is done before" $D/made; press Chạy; says "a touch: it runs" 'exit[^0-9]*0'; there yes "it was done" $D/made/a
 shell j2 "rm -r $D/made"; asks "what is dangerous must be held" "Giữ để chạy"; pic 22-danger
+press Sửa; asks "a field to write in" "field"; press Thôi; asks "back to the question" "Giữ để chạy"
 press "Giữ để chạy"; sleep 1; there yes "a short touch does nothing" $D/made; card | grep -q asks && is "and it still asks" 1 || is "and it still asks" 0
 press "Giữ để chạy" 2700 & sleep 2; pic 22b-held; wait $!; says "held: it runs" 'exit[^0-9]*0'; there no "it was done" $D/made
 shell v50s "touch $D/x"; asks "asks" "Sửa"; press Sửa; asks "a field to write in" "field"; adb shell input text yz; sleep 1; pic 23-edit
@@ -203,7 +204,11 @@ if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Ch�
 asks "sudo wants a password" "field.*Gửi"; adb shell input text wrong; press Gửi; sleep 2; asks "a wrong one: once more" "field.*Gửi"
 adb shell input text hunter22; sleep 0.5; pic 24-password; press Gửi; says "then it runs" 'exit[^0-9]*0'; there yes "it was done" $D/root
 grep -qa hunter22 $O/log.txt && is "the password is written down nowhere" 0 || is "the password is written down nowhere" 1
-shell j2 "for i in 1 2 3 4 5; do echo dòng \$i; sleep 1; done; sleep 70"; asks "asks" "asks"
+shell j2 "for i in 1 2 3 4 5; do echo dòng \$i; sleep 2; done"; asks "asks" "asks"
+if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
+asks "what runs is seen" "runs.*Dừng"; press Ẩn; sleep 1.5; card | grep -q "no card" && is "hidden while it runs" 1 || is "hidden while it runs" 0
+says "it is over, and seen again" "dòng 5"; asks "with its result" "runs.*Ẩn"
+shell j2 "for i in 1 2 3 4 5; do echo dòng \$i; sleep 1; done; sleep 71"; asks "asks" "asks"
 if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi
 sleep 3; asks "what runs is seen" "runs.*Dừng"; pic 25-runs; press Dừng; says "and is stopped" "dòng 1"
 tool self.claude.start '{"text":"sửa lỗi đi","project":"deskbot"}'; says "Claude is started" "opened"

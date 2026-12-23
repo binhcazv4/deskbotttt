@@ -162,6 +162,7 @@ final class Card {
 
     private void fill(JSONObject j) {
         typing(false);
+        running = null;
         box.removeAllViews();
         head(j.optString("place"), j.optString("title"), GREY);
         boolean secret = j.optBoolean("secret"), edit = j.optBoolean("edit"), hold = j.optBoolean("hold");
@@ -252,7 +253,11 @@ final class Card {
         head(j.optString("place"), title, GREY);
         EditText e = field(text, false);
         LinearLayout row = row();
-        row.addView(pill("Thôi", BLOCK, WHITE, () -> fill(j)), wide(1));
+        row.addView(pill("Thôi", BLOCK, WHITE, () -> {
+            fill(j);
+            show();
+            since = SystemClock.uptimeMillis();
+        }), wide(1));
         row.addView(pill("Xong", WHITE, Color.BLACK, () -> say(j, "r", as, "text", e.getText().toString())), wide(1));
         box.addView(row);
         typing(true);
@@ -263,33 +268,53 @@ final class Card {
 
     // ---- what runs ----
 
+    /** the command whose output comes in; its card stays the same: a finger may be on it */
+    private String running;
+    private ScrollView output;
+    /** a command that was put out of sight until it is over */
+    private static String hidden = "";
+
     private static void run(JSONObject j) {
         // (a question is more important)
         if (asks) return;
+        String state = j.optString("state"), out = j.optString("out");
+        String id = j.optString("place") + "\n" + j.optString("text");
+        boolean runs = state.equals("run");
+        if (runs && id.equals(hidden)) return;
         Card k = open();
         if (k == null) return;
-        k.typing(false);
-        k.box.removeAllViews();
-        String state = j.optString("state");
-        boolean runs = state.equals("run");
-        k.head(j.optString("place"), runs ? "Đang chạy…" : state.equals("ok") ? "Xong" : "Không được", runs ? GREY : state.equals("ok") ? GREEN : RED);
-        TextView what = k.words(j.optString("text"), 13, GREY, 0);
+        boolean same = id.equals(k.running);
+        // (two at a time: the one that began last is seen)
+        if (runs && !same && k.running != null && !out.isEmpty()) return;
+        if (id.equals(hidden)) hidden = "";
+        Brain.MAIN.removeCallbacks(gone);
+        if (!runs || !same) k.result(j, state);
+        k.running = runs ? id : null;
+        ((TextView) k.output.getChildAt(0)).setText(out);
+        k.output.setVisibility(out.isEmpty() ? View.GONE : View.VISIBLE);
+        k.output.post(() -> k.output.fullScroll(View.FOCUS_DOWN));
+        k.show();
+        if (!runs) Brain.MAIN.postDelayed(gone, 1000L * j.optInt("secs", 6));
+    }
+
+    private void result(JSONObject j, String state) {
+        boolean runs = state.equals("run"), ok = state.equals("ok");
+        typing(false);
+        box.removeAllViews();
+        head(j.optString("place"), runs ? "Đang chạy…" : ok ? "Xong" : "Không được", runs ? GREY : ok ? GREEN : RED);
+        TextView what = words(j.optString("text"), 13, GREY, 0);
         what.setTypeface(Typeface.MONOSPACE);
         what.setMaxLines(2);
         what.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        k.box.addView(what);
-        String out = j.optString("out");
-        if (!out.isEmpty()) {
-            ScrollView v = k.block(out, 12, 0.26f);
-            v.post(() -> v.fullScroll(View.FOCUS_DOWN));
-        }
-        LinearLayout row = k.row();
-        if (runs) row.addView(k.pill("Dừng", RED, WHITE, () -> Native.answer("{\"r\":\"stop\"}")), k.wide(1));
-        row.addView(k.pill("Ẩn", BLOCK, WHITE, () -> close(false)), k.wide(1));
-        k.box.addView(row);
-        k.show();
-        Brain.MAIN.removeCallbacks(gone);
-        if (!runs) Brain.MAIN.postDelayed(gone, 1000L * j.optInt("secs", 6));
+        box.addView(what);
+        output = block("", 12, 0.26f);
+        LinearLayout row = row();
+        if (runs) row.addView(pill("Dừng", RED, WHITE, () -> Native.answer("{\"r\":\"stop\"}")), wide(1));
+        row.addView(pill("Ẩn", BLOCK, WHITE, () -> {
+            if (running != null) hidden = running;
+            close(false);
+        }), wide(1));
+        box.addView(row);
     }
 
     // ---- its parts ----
