@@ -2,7 +2,7 @@
 # On an emulator (never on a phone in use: it presses keys): does the head
 # start, stay, look right (try.sh look), can it be touched and carried, and does
 # everything else on the screen still work (try.sh hands), does it hear and talk
-# (try.sh talk, with a pretend server, never the real one), does it ask before it
+# (try.sh talk, with a pretend server: a build for the emulator knows no other), does it ask before it
 # does something on a machine (try.sh cards, this computer plays all of them)?
 # Four parts, so that they can run at the same time. Pictures and logs go to
 # android/out/try.
@@ -15,6 +15,10 @@ adb shell getprop ro.boot.qemu | grep -q 1 || { echo "not an emulator"; exit 2; 
 state() { adb shell dumpsys activity service $S | grep -E "island|way |card"; }
 pic() { adb exec-out screencap -p > "$O/$1.png"; }
 say() { adb shell "dumpsys activity service $S $*" >/dev/null; }
+conf() { # a setting, and whether it was taken
+	for _ in $(seq 8); do adb shell "dumpsys activity service $S test conf $*" | grep -qE "^ *ok" && return; sleep 1; done
+	echo "FAIL  the setting $1"; exit 1
+}
 is() { if [ "$2" = 1 ]; then echo "ok    $1"; else echo "FAIL  $1"; sed 's/^/        /' $O/state.txt; BAD=1; fi; }
 check() { # name, what the state must contain
 	state > $O/state.txt
@@ -37,12 +41,11 @@ if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!;
 if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 200 > $O/mock.txt 2>&1 & MOCK=$!; fi
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
-sleep 3
+wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 [ $PART = look ] && check "waits for the permission" "no island"
-say test conf ota http://10.0.2.2:8000/ota/
 # (it hears nothing at all, and a tap takes its time here)
-say test conf zeros ok; say test conf hold 1500
+conf zeros ok; conf hold 1500
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
@@ -159,7 +162,7 @@ serve() { # name, port, what stands before the key
 serve agent 2222 "restrict,command=\"env HOME=$D/home PATH=$D/bin:$PATH bash $(cd .. && pwd)/pc/j2-pc-agent\" "
 serve shell 2223 ""
 for m in pc:2222 v50s:2223 j2:2223; do
-	say test conf ${m%:*}.at 10.0.2.2:${m#*:}; say test conf ${m%:*}.host "$(cut -d' ' -f2 $D/host.pub)"; say test conf ${m%:*}.user "$(id -un)"
+	conf ${m%:*}.at 10.0.2.2:${m#*:}; conf ${m%:*}.host "$(cut -d' ' -f2 $D/host.pub)"; conf ${m%:*}.user "$(id -un)"
 done
 adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/        /' $O/state.txt
 [ "$(grep -c ": ok" $O/state.txt)" = 3 ] && is "it reaches all three" 1 || is "it reaches all three" 0
@@ -171,7 +174,8 @@ asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
 press() { # what stands on it, how long
 	local p w; p=$(card | grep -oE "\[$1\] -?[0-9]+ -?[0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
 	# (where the window is: over a keyboard it is moved without being told)
-	w=$(adb shell dumpsys input | grep -E "name=[^,]*DeskBot card" | grep -oE " frame=\[[0-9]+,[0-9]+" | head -1 | grep -oE "[0-9]+" | paste -sd' ')
+	adb shell dumpsys window windows > $O/windows.txt
+	w=$(awk '/Window #.*DeskBot card}/ {on = 1} on && match($0, / frame=\[[0-9]+,[0-9]+/) {print substr($0, RSTART + 8, RLENGTH - 8); exit}' $O/windows.txt | tr , ' ')
 	read -r px py wx wy <<<"$p $w"
 	[ -n "$wy" ] || { is "there is a button $1" 0; return; }
 	p="$((px + wx)) $((py + wy))"

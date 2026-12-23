@@ -18,7 +18,14 @@ type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// 60 ms at 16 kHz: what the server is sent
 pub const FRAME: usize = 960;
-pub const OTA: &str = "https://api.tenclass.net/xiaozhi/ota/";
+pub const OTA: &str = if cfg!(test) {
+    "http://127.0.0.1:9/"
+} else if cfg!(all(target_os = "android", target_arch = "x86_64")) {
+    // the emulator: tests never go to the real one, so this build does not know it
+    "http://10.0.2.2:8000/ota/"
+} else {
+    "https://api.tenclass.net/xiaozhi/ota/"
+};
 /// said while the connection is made: at most so many frames (12 s)
 const EARLY: usize = 200;
 

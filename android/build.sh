@@ -24,6 +24,10 @@ export "CARGO_TARGET_${U}_LINKER=$BIN/$T$MIN-clang" "CC_$L=$BIN/$T$MIN-clang" "C
 export "CARGO_TARGET_${U}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 $CPU"
 (cd native && cargo build --release --target "$T")
 cp "native/target/$T/release/libdeskbot.so" "out/zip/lib/$ABI/"
+# (voice.rs OTA: an emulator must not be able to reach the real voice server)
+if [ "$ABI" = x86_64 ] && grep -q tenclass "out/zip/lib/$ABI/libdeskbot.so"; then
+	echo "the build for the emulator knows the real server" >&2; exit 1
+fi
 
 "$BT/aapt2" compile --dir res -o out/res.zip
 "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml --min-sdk-version $MIN --target-sdk-version 36 \
