@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DeskBot for the OnePlus Ace 6: two eyes around the camera hole.
-     It is the phone's assistant (VoiceInteractionService): the system keeps it
-     alive, lets it use the microphone and open apps from the background, and
-     gives it a window above the status bar. No accessibility service. -->
+<!-- DeskBot for the OnePlus Ace 6: a head that looks in over the edge of the
+     screen. It is the phone's assistant (VoiceInteractionService): the system
+     keeps it alive and lets it use the microphone and open apps from the
+     background. It is seen in floating windows. No accessibility service. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.cheip.deskbot">
 
@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application

@@ -32,6 +32,7 @@ extern "C" {
     pub fn ASurfaceTransaction_setBuffer(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, b: *mut AHardwareBuffer, fence: c_int);
     pub fn ASurfaceTransaction_setGeometry(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, from: *const ARect, to: *const ARect, turn: i32);
     pub fn ASurfaceTransaction_setPosition(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, x: i32, y: i32);
+    pub fn ASurfaceTransaction_setBufferAlpha(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, a: f32);
     pub fn ASurfaceTransaction_setBufferTransparency(t: *mut ASurfaceTransaction, sc: *mut ASurfaceControl, kind: i8);
     pub fn ASurfaceTransaction_setDesiredPresentTime(t: *mut ASurfaceTransaction, ns: i64);
     pub fn AHardwareBuffer_fromHardwareBuffer(env: *mut c_void, b: *mut c_void) -> *mut AHardwareBuffer;
@@ -93,12 +94,6 @@ pub fn now() -> i64 {
     t.tv_sec as i64 * 1_000_000_000 + t.tv_nsec as i64
 }
 
-pub fn prop(name: &CStr) -> String {
-    let mut b = [0u8; 92];
-    let n = unsafe { libc::__system_property_get(name.as_ptr(), b.as_mut_ptr().cast()) };
-    String::from_utf8_lossy(&b[..n.clamp(0, 91) as usize]).into_owned()
-}
-
 /// Several changes that the screen shows at once
 pub struct Change(*mut ASurfaceTransaction);
 impl Change {
@@ -122,6 +117,9 @@ impl Change {
     }
     pub fn place(&self, s: &Plane, x: i32, y: i32) {
         unsafe { ASurfaceTransaction_setPosition(self.0, s.0, x, y) };
+    }
+    pub fn alpha(&self, s: &Plane, a: f32) {
+        unsafe { ASurfaceTransaction_setBufferAlpha(self.0, s.0, a) };
     }
     pub fn sheet(&self, s: &Plane, b: &Sheet, opaque: bool) {
         unsafe {

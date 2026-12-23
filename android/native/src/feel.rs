@@ -310,7 +310,7 @@ pub const REST: Pose = Pose { d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-fn smooth(t: f32) -> f32 {
+pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -554,6 +554,10 @@ impl Go {
                 p
             }
         }
+    }
+    /// pictures of the eyes can do it: nothing changes but their places
+    pub fn only_moves(self) -> bool {
+        !matches!(self, Go::Beat | Go::Drowse | Go::Pop | Go::Wink | Go::Swap | Go::Spin | Go::Peek | Go::Zoom | Go::Twitch | Go::Puff | Go::Yawn | Go::Glitch | Go::Sigh)
     }
     /// it goes on by itself; false: at rest after its beginning
     pub fn runs(self, t: f32) -> bool {

@@ -5,9 +5,11 @@ import android.app.Activity;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -15,7 +17,7 @@ import android.widget.TextView;
 /** What DeskBot still needs from the user, and nothing else. */
 public final class Main extends Activity {
     private TextView text;
-    private Button assistant, mic;
+    private Button assistant, over, mic;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -32,6 +34,11 @@ public final class Main extends Activity {
         assistant.setText("Chọn DeskBot làm trợ lý");
         assistant.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)));
         l.addView(assistant);
+        over = new Button(this);
+        over.setText("Cho phép hiện trên ứng dụng khác");
+        over.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.fromParts("package", getPackageName(), null))));
+        l.addView(over);
         mic = new Button(this);
         mic.setText("Cho phép dùng micro");
         mic.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1));
@@ -43,10 +50,13 @@ public final class Main extends Activity {
         super.onResume();
         boolean on = getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_ASSISTANT);
         boolean hears = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        assistant.setVisibility(on ? android.view.View.GONE : android.view.View.VISIBLE);
-        mic.setVisibility(hears ? android.view.View.GONE : android.view.View.VISIBLE);
-        text.setText(on && hears ? "DeskBot đang ở quanh camera.\nChạm vào mắt để nói chuyện."
-                : "DeskBot cần hai thứ để sống quanh camera:");
+        boolean floats = Settings.canDrawOverlays(this);
+        assistant.setVisibility(on ? View.GONE : View.VISIBLE);
+        over.setVisibility(floats ? View.GONE : View.VISIBLE);
+        mic.setVisibility(hears ? View.GONE : View.VISIBLE);
+        text.setText(on && hears && floats
+                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nGiữ yên: nói tới khi thả.\nKéo: dời đi chỗ khác.\n"
+                : "DeskBot còn cần:");
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {

@@ -1,9 +1,15 @@
 package org.cheip.deskbot;
 
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
 import android.hardware.HardwareBuffer;
 import android.media.Image;
 import android.media.ImageReader;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.Surface;
 import android.view.SurfaceControl;
 
@@ -11,18 +17,26 @@ import android.view.SurfaceControl;
 final class Native {
     static {
         System.loadLibrary("deskbot");
-        start();
     }
+
+    private static boolean begun;
 
     private Native() {}
 
-    private static native void start();
-    static native void attach(SurfaceControl root, int width, int panelWidth);
+    /** once, before anything else: where its settings are */
+    static void begin(String dir) {
+        if (!begun) start(dir);
+        begun = true;
+    }
+
+    private static native void start(String dir);
+    /** the screen: its size, that of the bars, pixels per dp */
+    static native void attach(SurfaceControl root, int w, int h, int top, int bottom, float density);
     static native void detach();
     /** a line of the face protocol */
     static native void line(String s);
     static native void touch(int what, float x, float y);
-    /** the pad shows the black of the resting island now */
+    /** the pad shows the black of the resting head now */
     static native void inked();
     static native void screen(boolean on);
     static native String test(String s);
@@ -52,6 +66,35 @@ final class Native {
             i.getFence().awaitForever();
             return i.getHardwareBuffer();
         }
+    }
+
+    /** how many of the first lines go on the picture; got: its width, height, characters */
+    static HardwareBuffer words(String s, int room, float size, int lines, int[] got) throws java.io.IOException {
+        TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setTextSize(size);
+        StaticLayout l = StaticLayout.Builder.obtain(s, 0, s.length(), p, room)
+                .setIncludePad(false).setLineSpacing(0, 1.06f).build();
+        int n = Math.min(l.getLineCount(), lines);
+        if (n < 1) return null;
+        float w = 1;
+        for (int i = 0; i < n; i++) w = Math.max(w, l.getLineMax(i));
+        got[0] = Math.min((int) Math.ceil(w), room);
+        got[1] = l.getLineBottom(n - 1);
+        got[2] = l.getLineEnd(n - 1);
+        ImageReader r = ImageReader.newInstance(got[0], got[1], PixelFormat.RGBA_8888, 1,
+                HardwareBuffer.USAGE_CPU_WRITE_OFTEN | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
+                        | HardwareBuffer.USAGE_COMPOSER_OVERLAY);
+        Surface to = r.getSurface();
+        Canvas c = to.lockCanvas(null);
+        c.drawColor(0, PorterDuff.Mode.CLEAR);
+        l.draw(c);
+        to.unlockCanvasAndPost(c);
+        return take(r);
+    }
+
+    static void buzz() {
+        Island.buzz();
     }
 
     static void pad(int l, int t, int r, int b, float bl, float bt, float br, float bb, float round) {

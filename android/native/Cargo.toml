@@ -2,17 +2,19 @@
 name = "deskbot-android"
 version = "0.1.0"
 edition = "2021"
-description = "DeskBot for Android: two eyes around the camera hole"
+description = "DeskBot for Android: a head that looks in over the edge of the screen"
 
 [lib]
 name = "deskbot"
 crate-type = ["cdylib", "rlib"]
 
-[dependencies]
+# (cfg(looked_at): RUSTFLAGS="--cfg looked_at" cargo check, on any computer)
+[target.'cfg(any(target_os = "android", looked_at))'.dependencies]
 libc = "0.2"
-
-[target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21.1", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(looked_at)"] }
 
 [profile.release]
 opt-level = "s"

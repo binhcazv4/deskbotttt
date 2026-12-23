@@ -1,43 +1,48 @@
-//! DeskBot for Android: two eyes around the camera hole.
+//! DeskBot for Android: a head that looks in over the edge of the screen.
 #[path = "../../../src/morph_engine.rs"]
 #[allow(dead_code)]
 pub mod morph_engine;
 
 pub mod book;
+pub mod conf;
 pub mod feel;
 pub mod island;
 pub mod life;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", looked_at))]
 mod face;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", looked_at))]
 mod gpu;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", looked_at))]
 mod java;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", looked_at))]
 mod sys;
 
 /// class org.cheip.deskbot.Native
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", looked_at))]
 mod native {
     use crate::face::{send, Cmd, Way};
-    use crate::{face, java, sys};
+    use crate::island::Place;
+    use crate::{conf, face, java, sys};
     use jni::objects::{JClass, JObject, JString};
     use jni::sys::{jboolean, jfloat, jint, jstring};
     use jni::JNIEnv;
 
     #[no_mangle]
-    extern "system" fn Java_org_cheip_deskbot_Native_start(mut env: JNIEnv, class: JClass) {
+    extern "system" fn Java_org_cheip_deskbot_Native_start(mut env: JNIEnv, class: JClass, dir: JString) {
         java::init(&mut env, &class);
         std::panic::set_hook(Box::new(|i| sys::log(&format!("panic: {i}"))));
+        conf::open(&java::text(&mut env, &dir));
         face::start();
     }
 
+    /// the screen: its size and that of the bars (pixels), pixels per dp
     #[no_mangle]
-    extern "system" fn Java_org_cheip_deskbot_Native_attach(mut env: JNIEnv, _: JClass, root: JObject, w: jint, wide: jint) {
+    extern "system" fn Java_org_cheip_deskbot_Native_attach(mut env: JNIEnv, _: JClass, root: JObject, w: jint, h: jint, top: jint, bottom: jint, px: jfloat) {
         let plane = sys::Plane(unsafe { sys::ASurfaceControl_fromJava(env.get_raw().cast(), root.as_raw().cast()) });
         if let Some(java) = java::keep(&mut env, &root) {
-            send(Cmd::Attach(plane, java, w, wide));
+            let dp = |v: jint| v as f32 / px;
+            send(Cmd::Attach(plane, java, Place { w: dp(w), h: dp(h), top: dp(top), bottom: dp(h - bottom), px, ..Default::default() }));
         }
     }
 

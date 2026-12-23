@@ -1,17 +1,17 @@
 //! The face's own thread: what is on the screen, and what draws it.
 //!
-//! At rest the island is the pad (the small window that is touched, it shows
-//! the black) and two small layers cut out of one sheet (book.rs): a blink is
-//! sent ahead as a whole, each frame with the time it is shown, so this thread
-//! wakes once per blink and nothing is drawn. When it talks, is touched or
-//! shows something, the GPU draws it live, a frame only while something moves;
-//! a while later the GPU's context is gone again.
+//! At rest the head is the pad (the small window that is touched, it shows the
+//! black) and two small layers cut out of one sheet (book.rs): a blink is sent
+//! ahead as a whole, each frame with the time it is shown, so this thread wakes
+//! once per blink and nothing is drawn. When it talks, is touched or carried,
+//! the GPU draws it live, a frame only while something moves; a while later the
+//! GPU's context is gone again.
 use crate::book::{self, Book, Eyes};
+use crate::feel::{self, FEELS};
 use crate::gpu::{Gl, Paper};
 use crate::island::{Island, Mood, Place};
 use crate::life::{Event, Life};
-use crate::morph_engine::emotion;
-use crate::{java, sys::*};
+use crate::{conf, java, sys::*};
 use jni::objects::GlobalRef;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -22,10 +22,19 @@ use std::sync::Mutex;
 
 const MS: i64 = 1_000_000;
 const FRAME: i64 = 16_666_667;
+const NEVER: i64 = i64::MAX;
 /// the GPU's context stays this long after the last thing it drew
 const LINGER: i64 = 10_000 * MS;
-/// the part of the screen for talking, dp: around the hole, from the top
-const STAGE: (f32, f32) = (184.0, 92.0);
+/// a small feeling at rest lasts so long
+const WHILE: i64 = 2_000 * MS;
+/// the resting pictures are made anew, with other feelings, after so long
+const STALE: i64 = 600_000 * MS;
+/// a finger that stays this long talks; one that goes so far (dp) carries
+const HOLD: i64 = 280 * MS;
+const FAR: f32 = 9.0;
+/// lines in the bubble, the size of the letters (dp)
+const LINES: i32 = 4;
+const LETTERS: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
@@ -37,12 +46,13 @@ pub enum Way {
 }
 
 pub enum Cmd {
-    Attach(Plane, GlobalRef, i32, i32),
+    /// the window's layer, and the screen it is on
+    Attach(Plane, GlobalRef, Place),
     Detach,
     Line(String),
     /// 0 down, 1 move, 2 up, 3 cancel; pixels
     Touch(i32, f32, f32),
-    /// the pad shows the black of the resting island
+    /// the pad shows the black of the resting head
     Inked,
     Screen(bool),
     Way(Way),
@@ -70,43 +80,102 @@ extern "C" fn tick(t: i64, _: *mut c_void) {
     TICK.set(t);
 }
 
-struct Root {
+/// A place for live layers. It is there before they are: what is sent to the
+/// screen waits in line, and a layer that had to be placed first could be seen
+/// elsewhere while a blink is still going on
+struct Spot {
     plane: Plane,
-    /// where the live island goes: its layers are made under it, already in place
-    _stage: Plane,
-    java_stage: java::Held,
-    stage_px: (i32, i32, i32, i32),
+    java: java::Held,
+    at: (i32, i32),
+    size: (i32, i32),
 }
 
-/// the resting island's pictures
+impl Spot {
+    fn new(root: &GlobalRef, z: i32, at: (i32, i32), size: (i32, i32)) -> Option<Spot> {
+        let (plane, java) = java::spot(root)?;
+        let c = Change::new();
+        c.place(&plane, at.0, at.1);
+        c.z(&plane, z);
+        c.go();
+        Some(Spot { plane, java, at, size })
+    }
+    fn go(&mut self, at: (i32, i32)) {
+        if at != self.at {
+            let c = Change::new();
+            c.place(&self.plane, at.0, at.1);
+            c.go();
+            self.at = at;
+        }
+    }
+}
+
+struct Root {
+    plane: Plane,
+    /// at its edge, and carried around
+    stage: Spot,
+    head: Spot,
+}
+
+/// the resting head's pictures
 struct Shown {
     book: Book,
     _sheet: Sheet,
     eyes: [Plane; 2],
     now: Eyes,
-    shift: (i32, i32),
-    feel: Option<i32>,
+    /// where each eye is, away from its place
+    shift: [(i32, i32); 2],
+    /// which feeling, and how much of its movement was sent (seconds)
+    feel: Option<(usize, f32)>,
     /// the last frame sent ahead is shown then
     until: i64,
+    made: i64,
 }
 
-/// Are the pictures on the screen? They and the live island are both there for
-/// a moment whenever one takes over from the other.
+/// Are the pictures on the screen? They and the live head are both there for a
+/// moment whenever one takes over from the other.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Pics {
     Off,
     /// waiting for the pad to show the black
     Coming,
     On,
-    /// the live island is above them, they go a moment later
+    /// the live head is above them, they go a moment later
     Going,
 }
 
-/// the live island
+/// the live head
 struct View {
     paper: Paper,
+    head: bool,
     _plane: Plane,
     _java: [java::Held; 2],
+}
+
+/// what stands in the bubble: a picture of its own over it
+struct Words {
+    plane: Plane,
+    _sheet: Sheet,
+    size: (i32, i32),
+    at: (i32, i32),
+    alpha: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hold {
+    Press,
+    Talk,
+    Carry,
+}
+
+struct Finger {
+    down: (f32, f32),
+    at: (f32, f32),
+    t: i64,
+    /// dp per second
+    v: (f32, f32),
+    what: Hold,
+    /// when it last turned round, how often in a row
+    turns: (i64, u32, f32),
 }
 
 #[derive(Default)]
@@ -121,11 +190,12 @@ struct Stat {
 
 struct Face {
     root: Option<Root>,
-    place: Place,
     shown: Option<Shown>,
     pics: Pics,
-    // (the view goes before the context it belongs to)
+    // (the views go before the context they belong to)
     view: Option<View>,
+    going: Vec<(i64, View)>,
+    words: Option<Words>,
     gl: Option<Gl>,
     island: Island,
     life: Life,
@@ -133,12 +203,21 @@ struct Face {
     lit: bool,
     ticking: bool,
     last: i64,
-    // what is due later; i64::MAX: nothing
+    finger: Option<Finger>,
+    /// let go before it could be carried: where, how fast
+    fling: Option<((f32, f32), (f32, f32))>,
+    pad_at: Cell<[i32; 4]>,
+    // what is due later
     hide_book: i64,
-    drop_view: i64,
     drop_gl: i64,
     calm_at: i64,
     feel_end: i64,
+    sway_at: i64,
+    hold_at: i64,
+    grab_at: i64,
+    page_at: i64,
+    /// the words that did not fit
+    more: String,
     /// a show of all states, until the voice is there: which one, when the next
     demo: (u8, i64),
     stat: Stat,
@@ -151,10 +230,11 @@ fn run() {
     let t = now();
     let mut f = Face {
         root: None,
-        place: Place::default(),
         shown: None,
         pics: Pics::Off,
         view: None,
+        going: Vec::new(),
+        words: None,
         gl: None,
         island: Island::new(Place::default()),
         life: Life::new(t, (t / 1000) as u32),
@@ -162,41 +242,55 @@ fn run() {
         lit: true,
         ticking: false,
         last: 0,
-        hide_book: i64::MAX,
-        drop_view: i64::MAX,
-        drop_gl: i64::MAX,
-        calm_at: i64::MAX,
-        feel_end: i64::MAX,
-        demo: (0, i64::MAX),
+        finger: None,
+        fling: None,
+        pad_at: Cell::new([0; 4]),
+        hide_book: NEVER,
+        drop_gl: NEVER,
+        calm_at: NEVER,
+        feel_end: NEVER,
+        sway_at: NEVER,
+        hold_at: NEVER,
+        grab_at: NEVER,
+        page_at: NEVER,
+        more: String::new(),
+        demo: (0, NEVER),
         stat: Stat::default(),
     };
+    f.life.lively = conf::num("lively", 1.0) as u8;
     loop {
         let wait = f.due().saturating_sub(now());
         // (up, so that it does not wake a hair early and sleep again)
         let ms = if wait > 3_600_000 * MS { -1 } else { ((wait + MS - 1) / MS).max(0) as i32 };
         unsafe { ALooper_pollOnce(ms, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        // first what the finger did, then the frame that shows it
+        loop {
+            let Some(c) = CMDS.lock().unwrap().pop_front() else { break };
+            f.cmd(c);
+        }
         let t = TICK.replace(0);
         if t != 0 {
             f.ticking = false;
             f.frame(t);
-        }
-        loop {
-            let Some(c) = CMDS.lock().unwrap().pop_front() else { break };
-            f.cmd(c);
         }
         f.timers(now());
     }
 }
 
 impl Face {
+    fn living(&self) -> bool {
+        self.lit && self.root.is_some() && self.way != Way::Off && self.finger.is_none() && !self.island.carried()
+    }
+
     fn due(&self) -> i64 {
-        let life = if self.lit && self.root.is_some() && self.way != Way::Off { self.life.due() } else { i64::MAX };
-        [self.hide_book, self.drop_view, self.drop_gl, self.calm_at, self.feel_end, self.demo.1, life].into_iter().min().unwrap_or(i64::MAX)
+        let life = if self.living() { self.life.due() } else { NEVER };
+        let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
+        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.demo.1, life, going].into_iter().min().unwrap_or(NEVER)
     }
 
     fn cmd(&mut self, c: Cmd) {
         match c {
-            Cmd::Attach(plane, java, w, wide) => self.attach(plane, java, w, wide),
+            Cmd::Attach(plane, java, place) => self.attach(plane, java, place),
             Cmd::Detach => self.detach(),
             Cmd::Line(s) => self.line(&s),
             Cmd::Touch(a, x, y) => self.touch(a, x, y),
@@ -212,63 +306,65 @@ impl Face {
                 self.life.reseed(now(), seed);
             }
             Cmd::Stat(s) => {
-                let _ = s.send(format!(
-                    "way {:?}, mood {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms",
-                    self.way,
-                    self.island.mood,
-                    self.gl.is_some(),
-                    self.view.is_some(),
-                    self.pics,
-                    self.shown.as_ref().map_or("no".into(), |s| format!("{}x{}", s.book.w, s.book.h)),
-                    self.stat.frames,
-                    self.stat.plays,
-                    self.stat.changes,
-                    self.stat.gl_ms,
-                    self.stat.first_ms,
-                    self.stat.book_ms
-                ));
+                let _ = s.send(self.state());
             }
         }
     }
 
-    /// `w`: the screen's width now, `wide`: the panel's own (the hole is given in its pixels)
-    fn attach(&mut self, plane: Plane, java_root: GlobalRef, w: i32, wide: i32) {
+    fn state(&self) -> String {
+        let p = &self.island.place;
+        format!(
+            "way {:?}, mood {:?}, feeling {}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}",
+            self.way,
+            self.island.mood,
+            FEELS[self.island.feel].name,
+            self.gl.is_some(),
+            self.view.is_some(),
+            self.pics,
+            self.shown.as_ref().map_or("no".into(), |s| format!("{}x{}", s.book.w, s.book.h)),
+            self.stat.frames,
+            self.stat.plays,
+            self.stat.changes,
+            self.stat.gl_ms,
+            self.stat.first_ms,
+            self.stat.book_ms,
+            if p.right { "right" } else { "left" },
+            p.y,
+            p.h,
+            self.words.is_some(),
+        )
+    }
+
+    fn attach(&mut self, plane: Plane, java_root: GlobalRef, mut place: Place) {
         self.detach();
-        let px = w as f32 / 360.0;
-        let mut place = Place { px, size: self.place.size, ..Default::default() };
-        if let Some((x0, y0, x1, y1)) = hole(&prop(c"ro.oplus.display.screenhole.positon")) {
-            let k = 360.0 / wide.max(1) as f32;
-            place.hole = (((x0 + x1) / 2.0 * k * px).round() / px, (y0 + y1) / 2.0 * k);
-            place.hole_r = (x1 - x0) / 2.0 * k;
-        }
-        log(&format!("attached: {w} px wide, the lens at {:?}, {:.1} dp", place.hole, place.hole_r));
-        let (sw, sh) = ((STAGE.0 * px) as i32 / 2 * 2, (STAGE.1 * px) as i32 / 2 * 2);
-        let at = ((place.hole.0 * px) as i32 - sw / 2, 0);
-        // one place for all live layers, set once
-        let Some((stage, java_stage)) = java::with(|env, c| {
-            let o = env.call_static_method(c, "layer", "(Landroid/view/SurfaceControl;II)Landroid/view/SurfaceControl;", &[jni::objects::JValue::Object(java_root.as_obj()), 0.into(), 0.into()])?.l()?;
-            let p = Plane(unsafe { ASurfaceControl_fromJava(env.get_raw().cast(), o.as_raw().cast()) });
-            Ok((p, java::Held(env.new_global_ref(o)?)))
-        }) else { return };
-        let c = Change::new();
-        c.place(&stage, at.0, at.1);
-        c.z(&stage, 10);
-        c.go();
-        if self.place != place {
-            self.island = Island::new(place);
-            self.place = place;
-        }
-        self.root = Some(Root { plane, _stage: stage, java_stage, stage_px: (at.0, at.1, sw, sh) });
+        place.size = conf::num("size", 1.0).clamp(0.7, 1.6);
+        place.right = conf::get("side").as_deref() != Some("left");
+        // (kept as a part of the height: another screen size, the same reach)
+        place.y = conf::num("y", 0.58).clamp(0.0, 1.0) * place.h;
+        let px = |v: f32| (v * place.px).round() as i32;
+        let (l, t, w, h) = Island::stage(&place);
+        let (hw, hh) = Island::HEAD;
+        let (Some(stage), Some(head)) = (Spot::new(&java_root, 10, (px(l), px(t)), (px(w), px(h))), Spot::new(&java_root, 12, (0, 0), (px(hw), px(hh)))) else { return };
+        log(&format!("attached: {:.0} x {:.0} dp, {} px each, bars {:.0} and {:.0}", place.w, place.h, place.px, place.top, place.h - place.bottom));
+        let (mood, feel) = (self.island.mood, self.island.feel);
+        self.island = Island::new(place);
+        self.island.set(mood);
+        self.island.feel = feel;
+        self.root = Some(Root { plane, stage, head });
         self.settle();
     }
 
     fn detach(&mut self) {
+        self.finger = None;
+        self.fling = None;
+        self.close_words();
         self.view = None;
+        self.going.clear();
         self.gl = None;
         self.shown = None;
         self.root = None;
         self.pics = Pics::Off;
-        (self.hide_book, self.drop_view, self.drop_gl) = (i64::MAX, i64::MAX, i64::MAX);
+        (self.hide_book, self.drop_gl, self.sway_at, self.hold_at, self.grab_at) = (NEVER, NEVER, NEVER, NEVER, NEVER);
         self.pad();
     }
 
@@ -276,7 +372,9 @@ impl Face {
     fn settle(&mut self) {
         match self.way {
             Way::Off => {
+                self.close_words();
                 self.view = None;
+                self.going.clear();
                 self.gl = None;
                 self.shown = None;
                 self.pics = Pics::Off;
@@ -303,29 +401,33 @@ impl Face {
     }
 
     fn at_rest(&self) -> bool {
-        self.island.mood == Mood::Idle && !self.island.held
+        self.island.mood == Mood::Idle && !self.island.held && !self.island.carried()
     }
 
-    /// the window that is touched: as large as the island is going to be
+    /// the window that is touched: as large as what may be touched soon
     fn pad(&self) {
         if self.root.is_none() || self.way == Way::Off {
+            self.pad_at.set([0; 4]);
             return java::pad([0; 4], [0.0; 5]);
         }
-        // (while they are going, they stay until the live island is surely there)
+        // (while they are going, they stay until the live head is surely there)
         if self.pics == Pics::Going {
             return;
         }
-        let (x, y, w, h) = self.island.target();
-        let s = self.place.px;
-        let at = [((x - 3.0) * s).floor() as i32, 0, ((x + w + 3.0) * s).ceil() as i32, ((y + h + 3.0) * s).ceil() as i32];
-        let black = match &self.shown {
-            Some(b) if self.pics != Pics::Off => b.book.body,
-            _ => [0.0; 5],
-        };
-        java::pad(at, black);
+        // (under a finger the window stays where the finger found it)
+        if self.finger.is_none() || self.pad_at.get() == [0; 4] {
+            let p = &self.island.place;
+            let (l, t, r, b) = self.island.target();
+            // a little more than what is seen: a thumb is not that exact
+            let more = if self.at_rest() { 7.0 } else { 4.0 };
+            let q = [(l - more).max(0.0), (t - more).max(0.0), (r + more).min(p.w), (b + more).min(p.h)].map(|v| v * p.px);
+            self.pad_at.set([q[0].floor() as i32, q[1].floor() as i32, q[2].ceil() as i32, q[3].ceil() as i32]);
+        }
+        let black = if self.shown.is_some() && self.pics != Pics::Off { book::head(&self.island.place) } else { [0.0; 5] };
+        java::pad(self.pad_at.get(), black);
     }
 
-    // ---- the resting island -------------------------------------------------
+    // ---- the resting head -----------------------------------------------------
 
     fn make_book(&mut self) {
         let Some(root) = &self.root else { return };
@@ -335,7 +437,7 @@ impl Face {
             Ok(g) => g,
             Err(e) => return log(&format!("gpu: {e}")),
         };
-        let book = Book::new(self.place);
+        let book = Book::new(self.island.place, &book::picks((t / 1000) as u32));
         let sheet = java::sheet(book.w, book.h, |win| match gl.paper(win, book.w, book.h) {
             Ok(p) => {
                 let ok = gl.book(&p, &book);
@@ -356,48 +458,55 @@ impl Face {
         for (p, e) in eyes.iter().zip(book.rest) {
             c.show(p, false);
             c.z(p, 2);
-            c.sheet(p, &sheet, true);
+            c.sheet(p, &sheet, false);
             c.part(p, (e.x, e.y), (e.w, e.h), e.to);
         }
         c.go();
         self.stat.book_ms = (now() - t) as f32 / MS as f32;
-        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, eyes, shift: (0, 0), feel: None, until: 0 });
+        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, eyes, shift: [(0, 0); 2], feel: None, until: 0, made: t });
     }
 
     /// The pictures take over from the GPU: first the black on the pad, then
-    /// (`inked`) the eyes, then the live island goes
+    /// (`inked`) the eyes, then the live head goes
     fn rest(&mut self) {
+        self.close_words();
+        // (nothing moves now: the time to choose other feelings)
+        if self.gl.is_some() && self.shown.as_ref().is_some_and(|s| now() - s.made > STALE) {
+            self.make_book();
+        }
         if self.shown.is_none() {
             return;
         }
-        self.hide_book = i64::MAX;
+        self.hide_book = NEVER;
         self.pics = Pics::Coming;
         self.pad();
-        self.drop_gl = if self.gl.is_some() { now() + LINGER } else { i64::MAX };
+        self.drop_gl = if self.gl.is_some() { now() + LINGER } else { NEVER };
     }
 
     fn inked(&mut self) {
         if self.pics != Pics::Coming {
             return;
         }
+        let home = book::home(&self.island.place);
         let Some(s) = &mut self.shown else { return };
         let c = Change::new();
         for (p, e) in s.eyes.iter().zip(s.book.rest) {
-            c.part(p, (e.x, e.y), (e.w, e.h), e.to);
+            c.part(p, (e.x, e.y), (e.w, e.h), (home.0 + e.to.0, home.1 + e.to.1));
             c.show(p, true);
         }
         c.go();
         let t = now();
-        (s.now, s.shift, s.until) = (s.book.rest, (0, 0), t);
+        (s.now, s.shift, s.until, s.feel) = (s.book.rest, [(0, 0); 2], t, None);
+        self.sway_at = NEVER;
         self.pics = Pics::On;
-        if self.view.is_some() {
-            self.drop_view = t + 50 * MS;
+        if let Some(v) = self.view.take() {
+            self.going.push((t + 50 * MS, v));
         }
     }
 
-    /// the live island is there: away with the pictures
+    /// the live head is there: away with the pictures
     fn unrest(&mut self) {
-        self.hide_book = i64::MAX;
+        self.hide_book = NEVER;
         if let Some(s) = &self.shown {
             let c = Change::new();
             for p in &s.eyes {
@@ -410,95 +519,128 @@ impl Face {
     }
 
     /// Frames of the resting eyes, all at once, each with its time
-    fn send_frames(&mut self, frames: impl Iterator<Item = (Eyes, (i32, i32))>) {
+    fn send_frames(&mut self, frames: impl Iterator<Item = (Eyes, [(i32, i32); 2])>) {
+        let home = book::home(&self.island.place);
         let Some(s) = &mut self.shown else { return };
         let mut t = (now() + 10 * MS).max(s.until + FRAME);
         for (eyes, shift) in frames {
             if eyes != s.now || shift != s.shift {
                 let c = Change::new().at(t);
-                for (p, e) in s.eyes.iter().zip(eyes) {
-                    c.part(p, (e.x, e.y), (e.w, e.h), (e.to.0 + shift.0, e.to.1 + shift.1));
+                for (n, p) in s.eyes.iter().enumerate() {
+                    let (e, d) = (eyes[n], shift[n]);
+                    c.part(p, (e.x, e.y), (e.w, e.h), (home.0 + e.to.0 + d.0, home.1 + e.to.1 + d.1));
                 }
                 c.go();
                 self.stat.changes += 1;
-                (s.now, s.shift, s.until) = (eyes, shift, t);
+                (s.now, s.shift) = (eyes, shift);
             }
+            s.until = t;
             t += FRAME;
         }
         self.stat.plays += 1;
     }
 
     fn event(&mut self, e: Event) {
-        let live = self.view.is_some() || self.shown.is_none();
-        let ew = self.place.size * 10.0;
+        let pictures = self.pics == Pics::On && self.shown.is_some();
+        if !pictures {
+            return self.live_event(e);
+        }
+        let place = self.island.place;
+        let s = self.shown.as_mut().unwrap();
         match e {
-            Event::Blink if live => {
-                if self.island.mood != Mood::Think {
-                    self.island.blink();
-                    self.tick();
-                }
-            }
-            Event::Look(x, y) if live => {
-                self.island.look = (x * 13.0, y * 7.0);
-                self.tick();
-            }
-            Event::Feel(n) if live => {
-                if self.at_rest() {
-                    self.island.expr = emotion(book::IDLE[n as usize % book::IDLE.len()]);
-                    self.feel_end = now() + 2400 * MS;
-                    self.tick();
-                }
-            }
             Event::Blink => {
-                let s = self.shown.as_ref().unwrap();
                 if s.feel.is_none() {
                     let (shift, f) = (s.shift, s.book.blink.clone());
                     self.send_frames(f.into_iter().map(|e| (e, shift)));
                 }
             }
             Event::Look(x, y) => {
-                let s = self.shown.as_ref().unwrap();
-                // as far as the engine's own look goes at this size
-                let k = ew * self.place.px * 0.17;
-                let (a, b, eyes) = (s.shift, ((x * k).round() as i32, (y * k * 0.8).round() as i32), s.now);
-                self.send_frames((1..=18).map(|n| (eyes, book::glide(a, b, n as f32 / 18.0))));
+                if s.feel.is_none() {
+                    // as far as there is room
+                    let k = place.size * place.px;
+                    let (a, b, eyes) = (s.shift, ((x * k * 2.0).round() as i32, (y * k * 2.2).round() as i32), s.now);
+                    self.send_frames((1..=18).map(|n| (eyes, a.map(|a| book::glide(a, b, n as f32 / 18.0)))));
+                }
             }
             Event::Feel(n) => {
-                let s = self.shown.as_mut().unwrap();
-                let e = emotion(book::IDLE[n as usize % book::IDLE.len()]);
-                if let Some(f) = s.book.change(e).cloned() {
-                    s.feel = Some(e);
-                    let a = s.shift;
-                    // and home from wherever they looked
-                    self.send_frames(f.into_iter().enumerate().map(|(n, e)| (e, book::glide(a, (0, 0), (n + 1) as f32 / 12.0))));
-                    self.feel_end = now() + 2400 * MS;
+                if s.book.change.is_empty() || s.feel.is_some() {
+                    return;
                 }
+                let (n, f) = s.book.change[n as usize % s.book.change.len()].clone();
+                s.feel = Some((n, 0.0));
+                let a = s.shift;
+                let k = f.len() as f32;
+                // and home from wherever they looked
+                self.send_frames(f.into_iter().enumerate().map(|(n, e)| (e, a.map(|a| book::glide(a, (0, 0), (n + 1) as f32 / k)))));
+                let t = now();
+                self.feel_end = t + WHILE;
+                self.sway_at = t + 100 * MS;
+            }
+        }
+    }
+
+    /// the feeling's movement goes on: the next quarter of a second of it
+    fn sway(&mut self) {
+        self.sway_at = NEVER;
+        let place = self.island.place;
+        let Some(s) = &mut self.shown else { return };
+        let Some((n, from)) = s.feel else { return };
+        if self.pics != Pics::On || !FEELS[n].go.runs(from) {
+            return;
+        }
+        let eyes = s.now;
+        s.feel = Some((n, from + 15.0 / 60.0));
+        self.send_frames((1..=15).map(|k| (eyes, book::sway(n, from + k as f32 / 60.0, &place))));
+        self.sway_at = self.shown.as_ref().map_or(NEVER, |s| s.until - 70 * MS);
+    }
+
+    fn live_event(&mut self, e: Event) {
+        match e {
+            Event::Blink => {
+                if self.island.mood != Mood::Think {
+                    self.island.blink();
+                    self.tick();
+                }
+            }
+            // (soon the pictures are there again, or it is busy)
+            _ if self.way != Way::Gpu || !self.at_rest() => {}
+            Event::Look(x, y) => {
+                self.island.look = (x * 13.0, y * 7.0);
+                self.tick();
+            }
+            Event::Feel(n) => {
+                let p = book::picks(7);
+                self.island.feel = p[n as usize % p.len()];
+                self.feel_end = now() + WHILE;
+                self.tick();
             }
         }
     }
 
     fn feel_over(&mut self) {
-        self.feel_end = i64::MAX;
-        self.island.expr = 0;
+        self.feel_end = NEVER;
+        self.sway_at = NEVER;
+        self.island.feel = 0;
+        self.island.look = (0.0, 0.0);
         if self.view.is_some() {
             return self.tick();
         }
         let Some(s) = &mut self.shown else { return };
-        if let Some(f) = s.feel.take().and_then(|e| s.book.change(e).cloned()) {
+        if let Some(f) = s.feel.take().and_then(|e| s.book.change(e.0).cloned()) {
             // the same way back
-            let rest = s.book.rest;
-            self.send_frames(f.into_iter().rev().skip(1).chain([rest]).map(|e| (e, (0, 0))));
+            let (rest, a, k) = (s.book.rest, s.shift, f.len() as f32);
+            self.send_frames(f.into_iter().rev().skip(1).chain([rest]).enumerate().map(|(n, e)| (e, a.map(|a| book::glide(a, (0, 0), (n + 1) as f32 / k)))));
         }
     }
 
-    // ---- the live island ------------------------------------------------------
+    // ---- the live head ----------------------------------------------------------
 
     /// the GPU shows it from now on
     fn awake(&mut self) {
-        let (Some(root), true, false) = (&self.root, self.lit, self.way == Way::Off) else { return };
-        self.drop_view = i64::MAX;
-        self.drop_gl = i64::MAX;
-        if self.view.is_some() {
+        let (Some(root), true, false) = (&mut self.root, self.lit, self.way == Way::Off) else { return };
+        self.drop_gl = NEVER;
+        let head = self.island.carried();
+        if self.view.as_ref().is_some_and(|v| v.head == head || v.head && self.island.mood == Mood::Idle) {
             self.leave();
             return self.tick();
         }
@@ -511,11 +653,21 @@ impl Face {
             self.stat.gl_ms = (now() - t) as f32 / MS as f32;
         }
         let gl = self.gl.as_ref().unwrap();
-        let (_, _, w, h) = root.stage_px;
-        let Some((plane, win, java)) = java::canvas(&root.java_stage.0, w, h) else { return };
-        match gl.paper(win, w, h) {
-            Ok(paper) => self.view = Some(View { paper, _plane: plane, _java: java }),
+        let spot = if head {
+            root.head.go(head_at(&self.island));
+            &root.head
+        } else {
+            &root.stage
+        };
+        let (w, h) = spot.size;
+        let Some((plane, win, java)) = java::canvas(&spot.java.0, w, h) else { return };
+        let paper = match gl.paper(win, w, h) {
+            Ok(p) => p,
             Err(e) => return log(&format!("view: {e}")),
+        };
+        // the other one stays until this one is surely there
+        if let Some(v) = self.view.replace(View { paper, head, _plane: plane, _java: java }) {
+            self.going.push((t + 32 * MS, v));
         }
         self.last = 0;
         self.draw();
@@ -526,9 +678,10 @@ impl Face {
 
     /// the same picture is there twice now: the pictures may go
     fn leave(&mut self) {
-        if self.pics != Pics::Off {
+        if matches!(self.pics, Pics::On | Pics::Coming) {
             self.pics = Pics::Going;
             self.hide_book = now() + 50 * MS;
+            self.sway_at = NEVER;
         }
     }
 
@@ -540,33 +693,109 @@ impl Face {
     }
 
     fn draw(&mut self) {
-        let (Some(gl), Some(v), Some(root)) = (&self.gl, &self.view, &self.root) else { return };
-        let s = self.place.px;
-        let at = (root.stage_px.0 as f32 / s, root.stage_px.1 as f32 / s);
+        let (Some(gl), Some(v), Some(root)) = (&self.gl, &self.view, &mut self.root) else { return };
+        let s = self.island.place.px;
+        let at = if v.head {
+            root.head.go(head_at(&self.island));
+            let (m, h) = (self.island.middle(), Island::HEAD);
+            (m.0 - h.0 / 2.0, m.1 - h.1 / 2.0)
+        } else {
+            (root.stage.at.0 as f32 / s, root.stage.at.1 as f32 / s)
+        };
         gl.island(&v.paper, &mut self.island.layers(), at, s);
         self.stat.frames += 1;
+        self.place_words();
     }
 
     fn frame(&mut self, t: i64) {
         if self.view.is_none() || !self.lit {
             return;
         }
+        // only the voice and small movements: every second frame of 120 will do
+        if self.last != 0 && t - self.last < 12 * MS && self.island.calm() {
+            return self.tick();
+        }
         let dt = if self.last == 0 { 1.0 / 120.0 } else { (t - self.last) as f32 / 1e9 };
         self.last = t;
-        if self.demo.0 != 0 && self.demo.1 != i64::MAX && matches!(self.island.mood, Mood::Listen | Mood::Speak) {
+        if self.demo.0 != 0 && matches!(self.island.mood, Mood::Listen | Mood::Speak) {
             let s = t as f32 / 1e9;
             self.island.voice((0.35 + 0.35 * (s * 9.0).sin() * (s * 2.3).sin()).max(0.0));
         }
+        let carried = self.island.carried();
         let moving = self.island.step(dt);
-        self.draw();
+        if carried && !self.island.carried() && self.island.mood != Mood::Idle {
+            // at the edge again: the face opens there
+            self.awake();
+            self.pad();
+        } else {
+            self.draw();
+        }
         if moving {
             self.tick();
         } else {
             self.last = 0;
-            if self.way == Way::Auto && self.at_rest() && self.feel_end == i64::MAX && self.island.look == (0.0, 0.0) {
+            if self.way == Way::Auto && self.at_rest() && self.feel_end == NEVER && self.island.look == (0.0, 0.0) {
                 self.rest();
             }
         }
+    }
+
+    // ---- the words in the bubble --------------------------------------------------
+
+    fn say(&mut self, text: &str) {
+        self.page_at = NEVER;
+        self.more.clear();
+        let text = text.trim();
+        if text.is_empty() {
+            return self.close_words();
+        }
+        let Some(root) = &self.root else { return };
+        let s = self.island.place.px;
+        let room = (Island::room(&self.island.place) * s) as i32;
+        let Some((sheet, w, h, used)) = java::words(text, room, LETTERS * s, LINES) else { return };
+        let plane = Plane::under(&root.plane, c"words");
+        let c = Change::new();
+        c.show(&plane, false);
+        c.z(&plane, 20);
+        c.sheet(&plane, &sheet, false);
+        c.go();
+        self.words = Some(Words { plane, _sheet: sheet, size: (w, h), at: (0, 0), alpha: 0.0 });
+        self.island.words = Some((w as f32 / s, h as f32 / s));
+        let (first, rest) = cut(text, used);
+        if !rest.trim().is_empty() {
+            // as long as it takes to say what is there
+            self.page_at = now() + (first.chars().count() as i64 * 62).max(1200) * MS;
+            self.more = rest.trim().to_string();
+        }
+        if self.finger.is_none() {
+            self.pad();
+        }
+        self.tick();
+    }
+
+    fn close_words(&mut self) {
+        self.page_at = NEVER;
+        self.words = None;
+        self.island.words = None;
+    }
+
+    /// they are where the bubble is
+    fn place_words(&mut self) {
+        let Some(w) = &mut self.words else { return };
+        let s = self.island.place.px;
+        let (x, y, a) = self.island.text().unwrap_or_default();
+        let (at, a) = (((x * s).round() as i32 - w.size.0 / 2, (y * s).round() as i32 - w.size.1 / 2), (a * 24.0).round() / 24.0);
+        if a == w.alpha && (a == 0.0 || at == w.at) {
+            return;
+        }
+        let c = Change::new();
+        if a > 0.0 {
+            c.part(&w.plane, (0, 0), w.size, at);
+            c.alpha(&w.plane, a);
+        }
+        c.show(&w.plane, a > 0.0);
+        c.go();
+        (w.at, w.alpha) = (at, a);
     }
 
     // ---- what happens ----------------------------------------------------------
@@ -575,29 +804,50 @@ impl Face {
         if t >= self.hide_book {
             self.unrest();
         }
-        if t >= self.drop_view {
-            self.drop_view = i64::MAX;
-            if let Some(gl) = &self.gl {
-                gl.off();
+        if self.going.iter().any(|g| t >= g.0) {
+            if self.view.is_none() {
+                if let Some(gl) = &self.gl {
+                    gl.off();
+                }
             }
-            self.view = None;
+            self.going.retain(|g| t < g.0);
         }
         if t >= self.drop_gl {
-            self.drop_gl = i64::MAX;
+            self.drop_gl = NEVER;
             self.view = None;
+            self.going.clear();
             self.gl = None;
         }
         if t >= self.calm_at {
-            self.calm_at = i64::MAX;
+            self.calm_at = NEVER;
             self.mood(Mood::Idle);
         }
         if t >= self.feel_end {
             self.feel_over();
         }
+        if t >= self.sway_at {
+            self.sway();
+        }
+        if t >= self.hold_at {
+            self.hold_at = NEVER;
+            if let Some(f) = self.finger.as_mut().filter(|f| f.what == Hold::Press) {
+                f.what = Hold::Talk;
+                java::buzz();
+                self.asked(Ask::Hold);
+            }
+        }
+        if t >= self.grab_at {
+            self.grab_at = NEVER;
+            self.grab();
+        }
+        if t >= self.page_at {
+            let more = std::mem::take(&mut self.more);
+            self.say(&more);
+        }
         if t >= self.demo.1 {
             self.demo_next(t);
         }
-        if self.lit && self.root.is_some() && self.way != Way::Off {
+        if self.living() {
             if let Some(e) = self.life.next(t) {
                 self.event(e);
             }
@@ -610,10 +860,17 @@ impl Face {
         }
         self.island.set(m);
         self.island.look = (0.0, 0.0);
-        self.feel_end = i64::MAX;
+        (self.feel_end, self.sway_at) = (NEVER, NEVER);
+        if matches!(m, Mood::Idle | Mood::Listen) {
+            self.island.feel = 0;
+        }
         if m == Mood::Idle {
-            self.island.expr = 0;
+            // (the words go at once, the bubble flows back)
+            self.close_words();
             self.life.restart(now());
+        }
+        if m == Mood::Listen {
+            self.close_words();
         }
         if let Some(s) = &mut self.shown {
             s.feel = None;
@@ -629,10 +886,15 @@ impl Face {
             self.island.voice(l.parse::<f32>().unwrap_or(0.0) / 100.0);
             self.tick();
         } else if let Some(n) = arg("@EMO ") {
-            self.island.expr = emotion(n);
+            self.island.feel = feel::find(n).unwrap_or(0);
             self.tick();
+        } else if let Some(t) = arg("@TXT") {
+            self.say(t);
+        } else if s == "@CALL" {
+            self.asked(Ask::Tap);
         } else if !s.starts_with('@') {
-            self.calm_at = i64::MAX;
+            self.calm_at = NEVER;
+            self.demo = (0, NEVER);
             self.mood(match s {
                 "LISTENING" => Mood::Listen,
                 "SPEAKING" => Mood::Speak,
@@ -648,44 +910,166 @@ impl Face {
         }
     }
 
-    fn demo_next(&mut self, t: i64) {
-        const S: i64 = 1000 * MS;
-        let (n, _) = self.demo;
-        self.demo = match n {
-            1 => (2, t + 2 * S),
-            2 => (3, t + 4 * S),
-            _ => (0, i64::MAX),
-        };
-        match n {
-            1 => self.mood(Mood::Think),
-            2 => {
-                const E: [&str; 8] = ["happy", "loving", "starstruck", "laughing", "cool", "surprised", "cat", "singing"];
-                self.island.expr = emotion(E[(t / MS) as usize % E.len()]);
-                self.mood(Mood::Speak);
+    // ---- the finger ----------------------------------------------------------------
+
+    fn touch(&mut self, what: i32, x: f32, y: f32) {
+        let s = self.island.place.px;
+        let (p, t) = ((x / s, y / s), now());
+        if what == 0 {
+            self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0) });
+            self.hold_at = t + HOLD;
+            self.fling = None;
+            self.island.held = true;
+            return self.awake();
+        }
+        let Some(f) = &mut self.finger else { return };
+        let far = (p.0 - f.down.0).hypot(p.1 - f.down.1);
+        if what == 1 {
+            let dt = ((t - f.t) as f32 / 1e9).max(0.001);
+            let k = (dt / 0.035).min(1.0);
+            let v = ((p.0 - f.at.0) / dt, (p.1 - f.at.1) / dt);
+            f.v = (f.v.0 + (v.0 - f.v.0) * k, f.v.1 + (v.1 - f.v.1) * k);
+            (f.at, f.t) = (p, t);
+            match f.what {
+                Hold::Carry => self.carry(t),
+                // (a thumb that talks is not that still)
+                Hold::Press if far > FAR => self.grab(),
+                Hold::Talk if far > FAR * 3.0 => self.grab(),
+                _ => {}
             }
-            _ => self.mood(Mood::Idle),
+            return;
+        }
+        // up, or taken away
+        let f = self.finger.take().unwrap();
+        (self.hold_at, self.grab_at) = (NEVER, NEVER);
+        self.island.held = false;
+        // (one that rested before it let go does not throw)
+        let v = if t - f.t > 70 * MS || what == 3 { (0.0, 0.0) } else { f.v };
+        match f.what {
+            Hold::Carry => {
+                self.island.drop(v);
+                self.moved();
+            }
+            Hold::Talk => self.asked(if what == 2 { Ask::Release } else { Ask::Cancel }),
+            Hold::Press if far > FAR => {
+                self.fling = Some((p, v));
+                self.grab();
+            }
+            Hold::Press if what == 2 => self.asked(Ask::Tap),
+            Hold::Press => {}
+        }
+        self.pad();
+        self.tick();
+    }
+
+    /// The finger went away with it. (Frames that were sent ahead are shown
+    /// first; a layer cannot be moved before that.)
+    fn grab(&mut self) {
+        let t = now();
+        let until = self.shown.as_ref().map_or(0, |s| s.until) + FRAME;
+        if until > t {
+            self.grab_at = until;
+            return;
+        }
+        if let Some((p, v)) = self.fling.take() {
+            self.island.carry(p.0, p.1);
+            self.island.drop(v);
+            self.moved();
+            return self.awake();
+        }
+        let Some(f) = &mut self.finger else { return };
+        let was = std::mem::replace(&mut f.what, Hold::Carry);
+        let at = f.at;
+        self.hold_at = NEVER;
+        if was == Hold::Talk {
+            self.asked(Ask::Cancel);
+        }
+        self.island.carry(at.0, at.1);
+        self.awake();
+    }
+
+    fn carry(&mut self, t: i64) {
+        let Some(f) = &mut self.finger else { return };
+        self.island.carry(f.at.0, f.at.1);
+        // it looks where it goes
+        self.island.look = ((f.v.0 / 34.0).clamp(-24.0, 24.0), (f.v.1 / 50.0).clamp(-15.0, 15.0));
+        // to and fro, to and fro
+        if f.v.0.abs() > 420.0 && f.v.0.signum() != f.turns.2 {
+            let row = if t - f.turns.0 < 420 * MS { f.turns.1 + 1 } else { 0 };
+            f.turns = (t, row, f.v.0.signum());
+            if row == 5 {
+                self.island.feel = feel::find("dizzy").unwrap_or(0);
+                self.feel_end = t + 2600 * MS;
+            }
+        }
+        self.tick();
+    }
+
+    /// it has a new place
+    fn moved(&mut self) {
+        let p = self.island.place;
+        self.island.look = (0.0, 0.0);
+        conf::set(&[("side", Some(if p.right { "right" } else { "left" }.into())), ("y", Some(format!("{:.4}", p.y / p.h)))]);
+        if let Some(root) = &mut self.root {
+            let (l, t, ..) = Island::stage(&p);
+            root.stage.go(((l * p.px).round() as i32, (t * p.px).round() as i32));
         }
     }
 
-    fn touch(&mut self, what: i32, _x: f32, _y: f32) {
-        let held = what == 0 || (what == 1 && self.island.held);
-        if held != self.island.held {
-            self.island.held = held;
-            self.awake();
-            self.pad();
-            if what == 2 {
-                if self.island.mood == Mood::Idle {
-                    self.demo = (1, now() + 3000 * MS);
-                    self.mood(Mood::Listen);
-                } else {
-                    self.demo = (0, i64::MAX);
-                    self.mood(Mood::Idle);
-                }
+    // ---- what it is asked, until the voice is there ----------------------------------
+
+    fn asked(&mut self, a: Ask) {
+        let t = now();
+        match a {
+            Ask::Tap if self.island.mood != Mood::Idle => {
+                self.demo = (0, NEVER);
+                self.mood(Mood::Idle);
+            }
+            Ask::Tap => {
+                self.demo = (1, t + 2600 * MS);
+                self.mood(Mood::Listen);
+            }
+            Ask::Hold => {
+                self.demo = (1, NEVER);
+                self.mood(Mood::Listen);
+            }
+            Ask::Release => self.demo.1 = t,
+            Ask::Cancel => {
+                self.demo = (0, NEVER);
+                self.mood(Mood::Idle);
+            }
+        }
+    }
+
+    fn demo_next(&mut self, t: i64) {
+        const SHOW: [(&str, &str); 3] = [
+            ("cheerful", "Chỗ này vừa tay hơn chưa? Giữ t rồi kéo đi đâu cũng được, thả ra t tự bám vào mép."),
+            ("sorry", "Phần nghe và nói t chưa nối xong, giờ mới có cái mặt thôi."),
+            ("winking", "Chạm vào t lần nữa là t im liền."),
+        ];
+        let n = self.demo.0;
+        if n == 1 {
+            self.demo = (2, t + 1600 * MS);
+            return self.mood(Mood::Think);
+        }
+        match SHOW.get(n as usize - 2) {
+            Some((f, text)) => {
+                self.demo = (n + 1, t + (text.chars().count() as i64 * 55 + 700) * MS);
+                self.mood(Mood::Speak);
+                self.island.feel = feel::find(f).unwrap_or(0);
+                self.say(text);
+            }
+            None => {
+                self.demo = (0, NEVER);
+                self.mood(Mood::Idle);
             }
         }
     }
 
     fn screen(&mut self, on: bool) {
+        if on == self.lit {
+            return;
+        }
         self.lit = on;
         if on {
             self.life.restart(now());
@@ -698,17 +1082,35 @@ impl Face {
                 self.unrest();
             }
             self.view = None;
+            self.going.clear();
             self.gl = None;
-            (self.drop_view, self.drop_gl) = (i64::MAX, i64::MAX);
+            self.drop_gl = NEVER;
         }
     }
 }
 
-/// "599,45:673,119" - left, top, right, bottom
-fn hole(s: &str) -> Option<(f32, f32, f32, f32)> {
-    let v: Vec<f32> = s.split([',', ':']).filter_map(|v| v.trim().parse().ok()).collect();
-    match v[..] {
-        [a, b, c, d] if c > a && d > b => Some((a, b, c, d)),
-        _ => None,
+/// what a touch asks for
+enum Ask {
+    Tap,
+    Hold,
+    Release,
+    Cancel,
+}
+
+/// where the carried head's layer is, so that the head is in its middle
+fn head_at(i: &Island) -> (i32, i32) {
+    let (m, h, s) = (i.middle(), Island::HEAD, i.place.px);
+    (((m.0 - h.0 / 2.0) * s).round() as i32, ((m.1 - h.1 / 2.0) * s).round() as i32)
+}
+
+/// `n`: how many of Java's characters (UTF-16)
+fn cut(s: &str, n: usize) -> (&str, &str) {
+    let mut left = n;
+    for (at, c) in s.char_indices() {
+        if left < c.len_utf16() {
+            return s.split_at(at);
+        }
+        left -= c.len_utf16();
     }
+    (s, "")
 }

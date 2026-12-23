@@ -3,14 +3,16 @@ use crate::morph_engine::{Gpu, Layer};
 use crate::sys::*;
 use std::ffi::{c_void, CStr};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Everything after the body stays inside it: the engine's `draw` sets its
-/// blending with this in place of glBlendFunc
-static INSIDE: AtomicBool = AtomicBool::new(false);
+/// How a layer goes on what is there: over it, only where something is, or it
+/// cuts. The engine's `draw` sets its blending with this in place of glBlendFunc
+static INK: AtomicU32 = AtomicU32::new(OVER);
+const OVER: u32 = 1; // ONE
+const INSIDE: u32 = 0x0304; // DST_ALPHA
+const CUT: u32 = 0; // ZERO
 extern "C" fn blend(_: u32, _: u32) {
-    // ONE or DST_ALPHA, ONE_MINUS_SRC_ALPHA
-    unsafe { glBlendFunc(if INSIDE.load(Ordering::Relaxed) { 0x0304 } else { 1 }, 0x0303) };
+    unsafe { glBlendFunc(INK.load(Ordering::Relaxed), 0x0303) }; // ONE_MINUS_SRC_ALPHA
 }
 
 pub struct Gl {
@@ -96,7 +98,7 @@ impl Gl {
         unsafe { eglMakeCurrent(self.dpy, p.surf, p.surf, self.ctx) != 0 }
     }
 
-    /// The island: its first layer is the body, the others stay inside of it.
+    /// The live head: its first layer is the body, the others stay inside of it.
     /// `at`: the paper's corner on the screen, dp; `s`: pixels per dp
     pub fn island(&self, p: &Paper, layers: &mut [Layer], at: (f32, f32), s: f32) -> bool {
         if layers.is_empty() || !self.on(p) {
@@ -109,16 +111,16 @@ impl Gl {
         unsafe {
             glClearColor(0.0, 0.0, 0.0, 0.0);
             glClear(0x4000);
-            INSIDE.store(false, Ordering::Relaxed);
+            INK.store(OVER, Ordering::Relaxed);
             self.pen.draw(&layers[..1], s, size, 0);
-            INSIDE.store(true, Ordering::Relaxed);
+            INK.store(INSIDE, Ordering::Relaxed);
             self.pen.draw(&layers[1..], s, size, 0);
-            INSIDE.store(false, Ordering::Relaxed);
             eglSwapBuffers(self.dpy, p.surf) != 0
         }
     }
 
-    /// The resting island's pictures, once, all on one sheet
+    /// The resting eyes' pictures, once, all on one sheet. What is black in them
+    /// is cut out: the head under them is black
     pub fn book(&self, p: &Paper, b: &crate::book::Book) -> bool {
         if !self.on(p) {
             return false;
@@ -130,7 +132,10 @@ impl Gl {
             for (c, layers) in &b.ink {
                 // (GL counts from below)
                 glScissor(c.x, p.h - c.y - c.h, c.w, c.h);
-                self.pen.draw(layers, 1.0, (p.w as f32, p.h as f32), 0);
+                for l in layers.chunks(1) {
+                    INK.store(if l[0].col[..3] == [0.0; 3] { CUT } else { OVER }, Ordering::Relaxed);
+                    self.pen.draw(l, 1.0, (p.w as f32, p.h as f32), 0);
+                }
             }
             glDisable(0x0C11);
             eglSwapBuffers(self.dpy, p.surf) != 0

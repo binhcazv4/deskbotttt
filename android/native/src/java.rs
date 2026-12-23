@@ -46,6 +46,44 @@ impl Drop for Held {
     }
 }
 
+/// a layer without a picture, for others to be under
+pub fn spot(root: &GlobalRef) -> Option<(Plane, Held)> {
+    with(|env, c| {
+        let o = env.call_static_method(c, "layer", "(Landroid/view/SurfaceControl;II)Landroid/view/SurfaceControl;", &[JValue::Object(root.as_obj()), 0.into(), 0.into()])?.l()?;
+        let p = Plane(unsafe { ASurfaceControl_fromJava(env.get_raw().cast(), o.as_raw().cast()) });
+        Ok((p, Held(env.new_global_ref(o)?)))
+    })
+}
+
+/// The words as a picture, white on nothing: as many as go on `lines` lines of
+/// `room` pixels, letters of `size`. The picture, its size, how many of Java's
+/// characters are on it
+pub fn words(text: &str, room: i32, size: f32, lines: i32) -> Option<(Sheet, i32, i32, usize)> {
+    with(|env, c| {
+        let s = env.new_string(text)?;
+        let got = env.new_int_array(3)?;
+        let b = env.call_static_method(c, "words", "(Ljava/lang/String;IFI[I)Landroid/hardware/HardwareBuffer;", &[JValue::Object(&s), room.into(), size.into(), lines.into(), JValue::Object(&got)])?.l()?;
+        if b.is_null() {
+            return Ok(None);
+        }
+        let mut n = [0i32; 3];
+        env.get_int_array_region(&got, 0, &mut n)?;
+        Ok(Some((keep_buffer(env, &b)?, n[0], n[1], n[2].max(0) as usize)))
+    })?
+}
+
+fn keep_buffer(env: &mut JNIEnv, b: &JObject) -> jni::errors::Result<Sheet> {
+    let p = unsafe { AHardwareBuffer_fromHardwareBuffer(env.get_raw().cast(), b.as_raw().cast()) };
+    unsafe { AHardwareBuffer_acquire(p) };
+    env.call_method(b, "close", "()V", &[])?;
+    Ok(Sheet(p))
+}
+
+/// a little shake under the finger
+pub fn buzz() {
+    with(|env, c| env.call_static_method(c, "buzz", "()V", &[])?.v());
+}
+
 /// a layer that takes GPU frames: the layer, its window, what to give back later
 pub fn canvas(root: &GlobalRef, w: i32, h: i32) -> Option<(Plane, *mut ANativeWindow, [Held; 2])> {
     with(|env, c| {
@@ -76,10 +114,7 @@ pub fn sheet(w: i32, h: i32, draw: impl FnOnce(*mut ANativeWindow) -> bool) -> O
         if b.is_null() {
             return Ok(None);
         }
-        let p = unsafe { AHardwareBuffer_fromHardwareBuffer(env.get_raw().cast(), b.as_raw().cast()) };
-        unsafe { AHardwareBuffer_acquire(p) };
-        env.call_method(&b, "close", "()V", &[])?;
-        Ok(Some(Sheet(p)))
+        Ok(Some(keep_buffer(env, &b)?))
     })?
 }
 
