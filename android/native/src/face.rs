@@ -124,6 +124,8 @@ struct Face {
     drop_gl: i64,
     calm_at: i64,
     feel_end: i64,
+    /// a show of all states, until the voice is there: which one, when the next
+    demo: (u8, i64),
     stat: Stat,
 }
 
@@ -149,6 +151,7 @@ fn run() {
         drop_gl: i64::MAX,
         calm_at: i64::MAX,
         feel_end: i64::MAX,
+        demo: (0, i64::MAX),
         stat: Stat::default(),
     };
     loop {
@@ -172,7 +175,7 @@ fn run() {
 impl Face {
     fn due(&self) -> i64 {
         let life = if self.lit && self.root.is_some() && self.way != Way::Off { self.life.due() } else { i64::MAX };
-        [self.hide_book, self.drop_view, self.drop_gl, self.calm_at, self.feel_end, life].into_iter().min().unwrap_or(i64::MAX)
+        [self.hide_book, self.drop_view, self.drop_gl, self.calm_at, self.feel_end, self.demo.1, life].into_iter().min().unwrap_or(i64::MAX)
     }
 
     fn cmd(&mut self, c: Cmd) {
@@ -491,6 +494,10 @@ impl Face {
         }
         let dt = if self.last == 0 { 1.0 / 120.0 } else { (t - self.last) as f32 / 1e9 };
         self.last = t;
+        if self.demo.0 != 0 && self.demo.1 != i64::MAX && matches!(self.island.mood, Mood::Listen | Mood::Speak) {
+            let s = t as f32 / 1e9;
+            self.island.voice((0.35 + 0.35 * (s * 9.0).sin() * (s * 2.3).sin()).max(0.0));
+        }
         let moving = self.island.step(dt);
         self.draw();
         if moving {
@@ -535,6 +542,9 @@ impl Face {
         }
         if t >= self.feel_end {
             self.feel_over();
+        }
+        if t >= self.demo.1 {
+            self.demo_next(t);
         }
         if self.lit && self.root.is_some() && self.way != Way::Off {
             if let Some(e) = self.life.next(t) {
@@ -587,12 +597,40 @@ impl Face {
         }
     }
 
+    fn demo_next(&mut self, t: i64) {
+        const S: i64 = 1000 * MS;
+        let (n, _) = self.demo;
+        self.demo = match n {
+            1 => (2, t + 2 * S),
+            2 => (3, t + 4 * S),
+            _ => (0, i64::MAX),
+        };
+        match n {
+            1 => self.mood(Mood::Think),
+            2 => {
+                const E: [&str; 8] = ["happy", "loving", "starstruck", "laughing", "cool", "surprised", "cat", "singing"];
+                self.island.expr = emotion(E[(t / MS) as usize % E.len()]);
+                self.mood(Mood::Speak);
+            }
+            _ => self.mood(Mood::Idle),
+        }
+    }
+
     fn touch(&mut self, what: i32, _x: f32, _y: f32) {
         let held = what == 0 || (what == 1 && self.island.held);
         if held != self.island.held {
             self.island.held = held;
             self.awake();
             self.region();
+            if what == 2 {
+                if self.island.mood == Mood::Idle {
+                    self.demo = (1, now() + 3000 * MS);
+                    self.mood(Mood::Listen);
+                } else {
+                    self.demo = (0, i64::MAX);
+                    self.mood(Mood::Idle);
+                }
+            }
         }
     }
 

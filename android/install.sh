@@ -21,7 +21,9 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 gh run download "$RUN" -R "$REPO" -n DeskBot-Android -D "$T"
 java -jar "$T/apksigner.jar" sign --ks "$K/key.p12" --ks-type PKCS12 --ks-pass "file:$K/password" --ks-key-alias deskbot \
-	--out "$T/DeskBot.apk" "$T/DeskBot-unsigned.apk"
-java -jar "$T/apksigner.jar" verify "$T/DeskBot.apk"
-ls -l "$T/DeskBot.apk" | awk '{print $5 " bytes"}'
-adb install -r "$T/DeskBot.apk"
+	--out "$T/DeskBot.apk" "$T/DeskBot-unsigned.apk" 2>/dev/null
+java -jar "$T/apksigner.jar" verify "$T/DeskBot.apk" 2>/dev/null
+mkdir -p out && mv "$T/DeskBot.apk" out/DeskBot.apk
+ls -l out/DeskBot.apk | awk '{print $5 " bytes"}'
+# the phone may ask on its screen: do not wait for ever
+timeout 40 adb install --no-incremental -r out/DeskBot.apk || { echo "not installed: look at the phone's screen" >&2; exit 1; }

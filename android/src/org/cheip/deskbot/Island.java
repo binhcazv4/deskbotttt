@@ -29,6 +29,14 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
     private View pad;
     private SurfaceControl root;
     private int width;
+    /** what happened, for `dumpsys activity service` */
+    private static String note = "";
+    private final Runnable late = () -> {
+        if (root == null) {
+            note += " late";
+            attach();
+        }
+    };
 
     Island(Context c) {
         super(c, Brain.MAIN);
@@ -37,7 +45,15 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
     @Override public void onCreate() {
         super.onCreate();
         me = this;
+        // getWindow() has already put the window on the screen, hidden. Its
+        // surface can only be taken before that: off again, and back at the end
         Window w = getWindow().getWindow();
+        WindowManager wm = c().getSystemService(WindowManager.class);
+        View decor = w.getDecorView();
+        if (decor.isAttachedToWindow() || decor.getParent() != null) {
+            wm.removeViewImmediate(decor);
+            note += " again";
+        }
         w.takeSurface(this);
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -56,6 +72,7 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
         p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         p.setFitInsetsTypes(0);
         w.setAttributes(p);
+        if (decor.getParent() == null) wm.addView(decor, w.getAttributes());
         setKeepAwake(false);
     }
 
@@ -70,7 +87,7 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
                 if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE
                         || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                     Native.touch(a == MotionEvent.ACTION_DOWN ? 0 : a == MotionEvent.ACTION_MOVE ? 1
-                            : a == MotionEvent.ACTION_UP ? 2 : 3, e.getX(), e.getY());
+                            : a == MotionEvent.ACTION_UP ? 2 : 3, e.getRawX(), e.getRawY());
                 }
                 return true;
             }
@@ -81,6 +98,7 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
     // ---- the window's surface is only a hook for the layers ----
 
     @Override public void surfaceCreated(SurfaceHolder h) {
+        note += " created";
         attach();
     }
 
@@ -89,29 +107,38 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder h) {
+        note += " destroyed";
         Native.detach();
+        root = null;
         width = 0;
     }
 
     @Override public void surfaceRedrawNeeded(SurfaceHolder h) {}
 
     private void attach() {
-        AttachedSurfaceControl a = pad.getRootSurfaceControl();
-        Display d = c().getDisplay();
+        AttachedSurfaceControl a = pad == null ? null : pad.getRootSurfaceControl();
+        Display d = pad == null ? null : pad.getDisplay();
         if (a == null || d == null) {
+            note += " no-root";
             Log.w("DeskBot", "no root surface yet");
             return;
         }
         int panel = 0;
         for (Display.Mode m : d.getSupportedModes()) panel = Math.max(panel, m.getPhysicalWidth());
         width = c().getResources().getDisplayMetrics().widthPixels;
-        root = new SurfaceControl.Builder().setName("DeskBot").build();
-        SurfaceControl.Transaction t = a.buildReparentTransaction(root);
+        SurfaceControl sc = new SurfaceControl.Builder().setName("DeskBot").build();
+        SurfaceControl.Transaction t = a.buildReparentTransaction(sc);
         if (t == null) {
+            note += " no-surface";
             Log.w("DeskBot", "the window has no surface");
             return;
         }
+        root = sc;
         t.setVisibility(root, true).setLayer(root, 1).apply();
+        note += " attached";
+        synchronized (touch) {
+            a.setTouchableRegion(new Region(touch));
+        }
         Native.attach(root, width, panel);
     }
 
@@ -137,7 +164,11 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
             touch.set(l, t, r, b);
         }
         Brain.MAIN.post(() -> {
-            if (me != null && me.pad != null) me.pad.requestLayout();
+            AttachedSurfaceControl a = me == null || me.pad == null ? null : me.pad.getRootSurfaceControl();
+            if (a == null) return;
+            synchronized (touch) {
+                a.setTouchableRegion(new Region(touch));
+            }
         });
     }
 
@@ -145,6 +176,8 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
 
     @Override public void onShow(Bundle args, int flags) {
         super.onShow(args, flags);
+        note += " show";
+        Brain.MAIN.postDelayed(late, 700);
     }
 
     @Override public void onHide() {
@@ -169,7 +202,7 @@ final class Island extends VoiceInteractionSession implements SurfaceHolder.Call
         Island i = me;
         if (i == null) return "no island";
         synchronized (touch) {
-            return "island: width " + i.width + ", touch " + touch.toShortString();
+            return "island: width " + i.width + ", touch " + touch.toShortString() + "," + note;
         }
     }
 }
