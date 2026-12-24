@@ -117,6 +117,9 @@ fn find(l: &[Value], name: &str) -> Result<Value, String> {
     if l.is_empty() {
         return Err("chưa có phiên Claude nào, cả trong terminal trên máy tính cũng không".into());
     }
+    // "Claude" as the server hears it is not the name of one of them
+    const HEARD: [&str; 14] = ["claude", "cloud", "club", "plot", "clot", "clao", "clau", "code", "con", "cot", "co", "lot", "phien", "terminal"];
+    let name = if plain(name).iter().all(|w| HEARD.contains(&w.as_str())) { "" } else { name };
     let q = name.trim().to_lowercase();
     let named = |s: &Value| s["name"].as_str().unwrap_or("").to_lowercase();
     // (a spoken name is seldom the whole one: most of its words are enough)

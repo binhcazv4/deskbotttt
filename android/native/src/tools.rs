@@ -219,7 +219,12 @@ fn pc(name: &str, a: &Value) -> Result<Value, String> {
             if what.is_empty() {
                 return Err("action?".into());
             }
-            let target = if what == "workspace" { a["workspace"].as_i64().map(|n| n.to_string()).unwrap_or_default() } else { word(&s("window"), " ", 60) };
+            let (number, window) = (a["workspace"].as_i64().map(|n| n.to_string()).unwrap_or_default(), word(&s("window"), " ", 60));
+            let target = match what.as_str() {
+                "workspace" => number,
+                "to-workspace" => format!("{number} {window}"),
+                _ => window,
+            };
             if matches!(what.as_str(), "close" | "kill") {
                 act::confirm(n, "Đóng cửa sổ", if target.is_empty() { "cửa sổ đang chọn" } else { &target }, "", what == "kill")?;
             }
@@ -466,8 +471,8 @@ fn list() -> Vec<Value> {
         t("self.pc.windows", "Danh sách cửa sổ trên máy tính: id, ứng dụng, tiêu đề, màn hình, focused.", json!({}), &[]),
         t(
             "self.pc.window",
-            "Điều khiển cửa sổ trên máy tính. window: id, tên ứng dụng hoặc một từ trong tiêu đề (bỏ trống = cửa sổ đang chọn). workspace: số, với action=workspace. lock: khoá máy; screen-off/screen-on: tắt/bật màn hình.",
-            json!({"action": one(&["focus", "close", "kill", "minimize", "restore", "fullscreen", "maximize", "float", "center", "next", "prev", "workspace", "lock", "screen-off", "screen-on"]), "window": st("cửa sổ nào"), "workspace": {"type": "integer"}}),
+            "Điều khiển cửa sổ trên máy tính. window: id, tên ứng dụng hoặc một từ trong tiêu đề (bỏ trống = cửa sổ đang chọn). monitor-left/-right/-up/-down/-next: chuyển cửa sổ sang MÀN HÌNH bên đó (\"chuyển sang màn hình bên phải\" = monitor-right; \"bên phải\" không nói rõ thì cũng vậy); move-left/-right: đổi chỗ trong cùng màn hình; workspace: tới workspace số đó; to-workspace: chuyển cửa sổ tới workspace số đó. Cửa sổ terminal chạy Claude có tiêu đề là tên phiên (xem self.claude.status). lock: khoá máy; screen-off/screen-on: tắt/bật màn hình.",
+            json!({"action": one(&["focus", "close", "kill", "minimize", "restore", "fullscreen", "maximize", "float", "center", "next", "prev", "monitor-left", "monitor-right", "monitor-up", "monitor-down", "monitor-next", "move-left", "move-right", "workspace", "to-workspace", "lock", "screen-off", "screen-on"]), "window": st("cửa sổ nào"), "workspace": {"type": "integer"}}),
             &["action"],
         ),
         t("self.pc.type_text", "Gõ đoạn chữ vào cửa sổ đang chọn trên máy tính (như gõ bàn phím).", json!({"text": st("chữ")}), &["text"]),
@@ -481,11 +486,11 @@ fn list() -> Vec<Value> {
             &["action"],
         ),
         t("self.pc.notify_when_done", "Theo dõi một tiến trình trên máy tính (tên hoặc một phần dòng lệnh, ví dụ cargo, make, wget); khi nó chạy xong thì báo trên máy tính.", json!({"process": st("tên")}), &["process"]),
-        t("self.claude.start", "Mở một phiên Claude Code (trợ lý lập trình) trên máy tính và giao việc. Tên Claude hay bị nghe nhầm thành \"con\", \"cờ lốt\", \"cốt\", \"cloud\", \"clao\": \"mở con ở dự án X\", \"con trả lời gì rồi\" đều là nói Claude. text: yêu cầu của người dùng, viết lại đầy đủ, rõ ràng, không thêm ý. continue=true: nói tiếp cuộc trò chuyện gần nhất của dự án đó.", json!({"text": st("yêu cầu cho Claude"), "project": st("tên dự án hoặc thư mục; trống: mặc định"), "name": st("tên phiên ngắn"), "continue": {"type": "boolean"}}), &["text"]),
+        t("self.claude.start", "Mở một phiên Claude Code (trợ lý lập trình) trên máy tính và giao việc. Tên Claude hay bị nghe nhầm thành \"con\", \"cờ lốt\", \"cốt\", \"club\", \"plot\", \"cloud\", \"clao\": \"mở con ở dự án X\", \"con trả lời gì rồi\" đều là nói Claude. text: yêu cầu của người dùng, viết lại đầy đủ, rõ ràng, không thêm ý. continue=true: nói tiếp cuộc trò chuyện gần nhất của dự án đó.", json!({"text": st("yêu cầu cho Claude"), "project": st("tên dự án hoặc thư mục; trống: mặc định"), "name": st("tên phiên ngắn"), "continue": {"type": "boolean"}}), &["text"]),
         t("self.claude.send", "Nói tiếp với một phiên Claude Code đang mở.", json!({"text": st("nội dung"), "session": st("tên phiên; trống: phiên đang chờ hoặc vừa nói tới")}), &["text"]),
         t("self.claude.status", "Mọi phiên Claude Code trên máy tính, kể cả phiên người dùng tự mở trong terminal: đang làm gì, đang chờ, đã xong. Dùng khi bảo xem, kiểm tra terminal hay cửa sổ đang chạy Claude; KHÔNG dùng self.pc.look cho việc đó.", json!({}), &[]),
         t("self.claude.read", "Dùng khi hỏi Claude (hay bị nghe thành \"con\", \"cờ lốt\", \"cloud\") trả lời gì, làm xong chưa. Câu trả lời mới nhất của Claude (chỉ lời văn, không có code), cả của phiên trong terminal trên máy tính. aloud=true: điện thoại tự đọc to toàn bộ, dùng khi người dùng muốn nghe chi tiết.", json!({"session": st("tên phiên"), "aloud": {"type": "boolean"}}), &[]),
-        t("self.claude.control", "stop: dừng việc đang làm; close: đóng phiên; open_on_computer: mở phiên đó trong cửa sổ terminal trên máy tính; show_question: hiện lại câu hỏi đang chờ; projects: các dự án.", json!({"action": one(&["stop", "close", "open_on_computer", "show_question", "projects"]), "session": st("tên phiên")}), &["action"]),
+        t("self.claude.control", "stop: dừng việc đang làm; close: đóng phiên; open_on_computer: mở phiên đó trong cửa sổ terminal mới trên máy tính (KHÔNG phải để di chuyển cửa sổ, việc đó là self.pc.window); show_question: hiện lại câu hỏi đang chờ; projects: các dự án.", json!({"action": one(&["stop", "close", "open_on_computer", "show_question", "projects"]), "session": st("tên phiên")}), &["action"]),
     ]);
     let row = |l: &[(String, String, bool)]| l.iter().map(|(n, d, c)| format!("{n}: {d}{}", if *c { " (chạm xác nhận)" } else { "" })).collect::<Vec<_>>().join("\n");
     let names = |l: &[(String, String, bool)]| json!({"type": "string", "enum": l.iter().map(|x| x.0.clone()).collect::<Vec<_>>()});
@@ -702,6 +707,8 @@ done
         assert!(r.contains("v50s") && r.contains("Umbriel") && r.contains("terminal") && r.contains("đang làm"), "{r}");
         let r = tool("self.claude.read", json!({"session": "keo cua so"}), none).0;
         assert!(r.contains("test xanh") && r.contains("BIOS"), "{r}");
+        // its own name as it is heard means none of them in particular
+        assert!(!tool("self.claude.read", json!({"session": "phiên plot"}), none).1);
         assert!(tool("self.claude.read", json!({"session": "bios"}), none).0.contains("Đã sao lưu"));
         assert!(tool("self.claude.read", json!({"session": "chuyện khác hẳn"}), none).1);
         let r = tool("self.claude.send", json!({"session": "umbriel", "text": "x"}), none);
