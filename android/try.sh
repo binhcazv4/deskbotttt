@@ -55,8 +55,6 @@ top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*"
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
-# (one network: when Wi-Fi takes over from mobile, all lines are cut)
-adb shell svc data disable; sleep 1
 # (they fetch their settings in the middle of it, and for ten seconds nothing else runs)
 for p in com.google.android.gms com.google.android.googlequicksearchbox com.google.android.adservices.api com.android.vending; do
 	adb shell pm disable-user --user 0 $p 2>&1 | sed 's/^/        /'
@@ -119,6 +117,8 @@ adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java He
 
 elif [ $PART = talk ]; then
 adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
+# (just started, its network may not be there yet: it says so, and is asked again)
+grep -aq "DeskBot.*talk: không tới được" $O/log.txt && { echo "        (no network at first)"; wait_for "mood Idle"; adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40; }
 check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
@@ -148,6 +148,8 @@ grep -q "speaker: open" $O/log.txt && is "a loudspeaker" 1 || is "a loudspeaker"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = cards ]; then
+# (one network: when Wi-Fi takes over from mobile, all lines are cut)
+adb shell svc data disable; sleep 3
 # the machines: a computer behind its agent (2222), a root shell (2223)
 D=$(mktemp -d) C=$D/home/.local/share/deskbot-claude
 mkdir -p $D/bin $D/home/.config/j2-pc $C/venv/bin $C/voice; touch $C/voice/x.onnx
