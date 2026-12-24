@@ -56,6 +56,7 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
             if let Some(r) = quick(&name, &a) {
                 return ok(wrap(r));
             }
+            let asked = redact(&format!("{name} {}", a.to_string().chars().take(120).collect::<String>()));
             let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
                 let (tx, rx) = channel();
                 let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
@@ -65,7 +66,9 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
                 let r = rx.recv_timeout(Duration::from_secs(SOON)).unwrap_or_else(|_| {
                     Ok(json!({"pending": true, "note": "Chưa xong: đang chờ người dùng chạm trên màn hình, hoặc lệnh còn chạy. Kết quả sẽ hiện trên màn hình. Nói ngắn điều đó, đừng gọi lại; hỏi kết quả thì dùng self.phone.last_result."}))
                 });
-                later(json!({"jsonrpc": "2.0", "id": id, "result": wrap(r)}));
+                let r = wrap(r);
+                crate::voice::note(format!("làm: {asked} -> {}", r["content"][0]["text"].as_str().unwrap_or("").chars().take(140).collect::<String>()));
+                later(json!({"jsonrpc": "2.0", "id": id, "result": r}));
             });
             None
         }
@@ -480,8 +483,8 @@ fn list() -> Vec<Value> {
         t("self.pc.notify_when_done", "Theo dõi một tiến trình trên máy tính (tên hoặc một phần dòng lệnh, ví dụ cargo, make, wget); khi nó chạy xong thì báo trên máy tính.", json!({"process": st("tên")}), &["process"]),
         t("self.claude.start", "Mở một phiên Claude Code (trợ lý lập trình) trên máy tính và giao việc. Tên Claude hay bị nghe nhầm thành \"con\", \"cờ lốt\", \"cốt\", \"cloud\", \"clao\": \"mở con ở dự án X\", \"con trả lời gì rồi\" đều là nói Claude. text: yêu cầu của người dùng, viết lại đầy đủ, rõ ràng, không thêm ý. continue=true: nói tiếp cuộc trò chuyện gần nhất của dự án đó.", json!({"text": st("yêu cầu cho Claude"), "project": st("tên dự án hoặc thư mục; trống: mặc định"), "name": st("tên phiên ngắn"), "continue": {"type": "boolean"}}), &["text"]),
         t("self.claude.send", "Nói tiếp với một phiên Claude Code đang mở.", json!({"text": st("nội dung"), "session": st("tên phiên; trống: phiên đang chờ hoặc vừa nói tới")}), &["text"]),
-        t("self.claude.status", "Các phiên Claude Code: phiên nào đang làm, đang chờ người dùng, đã xong.", json!({}), &[]),
-        t("self.claude.read", "Dùng khi hỏi Claude (hay bị nghe thành \"con\", \"cờ lốt\", \"cloud\") trả lời gì, làm xong chưa. Câu trả lời mới nhất của Claude (chỉ lời văn, không có code). aloud=true: điện thoại tự đọc to toàn bộ, dùng khi người dùng muốn nghe chi tiết.", json!({"session": st("tên phiên"), "aloud": {"type": "boolean"}}), &[]),
+        t("self.claude.status", "Mọi phiên Claude Code trên máy tính, kể cả phiên người dùng tự mở trong terminal: đang làm gì, đang chờ, đã xong. Dùng khi bảo xem, kiểm tra terminal hay cửa sổ đang chạy Claude; KHÔNG dùng self.pc.look cho việc đó.", json!({}), &[]),
+        t("self.claude.read", "Dùng khi hỏi Claude (hay bị nghe thành \"con\", \"cờ lốt\", \"cloud\") trả lời gì, làm xong chưa. Câu trả lời mới nhất của Claude (chỉ lời văn, không có code), cả của phiên trong terminal trên máy tính. aloud=true: điện thoại tự đọc to toàn bộ, dùng khi người dùng muốn nghe chi tiết.", json!({"session": st("tên phiên"), "aloud": {"type": "boolean"}}), &[]),
         t("self.claude.control", "stop: dừng việc đang làm; close: đóng phiên; open_on_computer: mở phiên đó trong cửa sổ terminal trên máy tính; show_question: hiện lại câu hỏi đang chờ; projects: các dự án.", json!({"action": one(&["stop", "close", "open_on_computer", "show_question", "projects"]), "session": st("tên phiên")}), &["action"]),
     ]);
     let row = |l: &[(String, String, bool)]| l.iter().map(|(n, d, c)| format!("{n}: {d}{}", if *c { " (chạm xác nhận)" } else { "" })).collect::<Vec<_>>().join("\n");
@@ -663,6 +666,7 @@ while read -r l; do
     *'"op":"answer"'*'"allow":true'* | *'"allow":true'*'"op":"answer"'*)
       echo '{"ev":"sessions","list":[{"sid":"s1","name":"v50s","state":"done","say":"xong","text":"build xong","asks":[]}]}'
       echo '{"ev":"done","name":"v50s","say":"xong"}' ;;
+    *'"op":"terminals"'*) re "$(cat "$(dirname "$0")/terminals" 2>/dev/null)" ;;
     *) re '' ;;
   esac
 done
@@ -675,7 +679,8 @@ done
         static NEWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let _ = claude::TELL.set(claude::Tell { note: |s| NEWS.lock().unwrap().push(s.into()), aloud: |s| NEWS.lock().unwrap().push(s) });
 
-        assert!(tool("self.claude.read", json!({}), none).0.contains("chưa có phiên"));
+        let r = tool("self.claude.read", json!({}), none);
+        assert!(r.0.contains("chưa có phiên"), "{r:?}");
         let r = tool("self.claude.start", json!({"text": "build đi", "project": "v50s"}), none);
         assert!(!r.1 && r.0.contains("opened"), "{r:?}");
         yes(false)();
@@ -689,6 +694,19 @@ done
         let r = tool("self.claude.read", json!({"session": "V50S"}), none);
         assert!(r.0.contains("build xong"), "{r:?}");
         assert!(tool("self.claude.status", json!({}), none).0.contains("đã xong"));
+        // those in terminals on the computer: seen, read, but nothing is sent there
+        let t = json!([{"sid": "t1", "term": true, "name": "Kéo cửa sổ Umbriel", "state": "done", "asked": "sửa đi", "say": "Sửa rồi.", "text": "Sửa rồi, test xanh."},
+            {"sid": "t2", "term": true, "name": "BIOS máy", "state": "work", "detail": "chạy lệnh", "asked": "ghi chip", "text": "", "before": "Đã sao lưu."}]).to_string();
+        std::fs::write(dir.join("terminals"), t.replace('\\', "\\\\").replace('"', "\\\"")).unwrap();
+        let r = tool("self.claude.status", json!({}), none).0;
+        assert!(r.contains("v50s") && r.contains("Umbriel") && r.contains("terminal") && r.contains("đang làm"), "{r}");
+        let r = tool("self.claude.read", json!({"session": "keo cua so"}), none).0;
+        assert!(r.contains("test xanh") && r.contains("BIOS"), "{r}");
+        assert!(tool("self.claude.read", json!({"session": "bios"}), none).0.contains("Đã sao lưu"));
+        assert!(tool("self.claude.read", json!({"session": "chuyện khác hẳn"}), none).1);
+        let r = tool("self.claude.send", json!({"session": "umbriel", "text": "x"}), none);
+        assert!(r.1 && r.0.contains("chỉ xem"), "{r:?}");
+        assert!(crate::voice::heard().contains("self.claude.send"));
         PC.hang_up();
         std::fs::remove_dir_all(dir).unwrap();
     }

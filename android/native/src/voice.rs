@@ -86,15 +86,21 @@ pub struct Times {
 }
 pub const TIMES: Times = Times { quiet: Duration::from_secs(12), linger: Duration::from_secs(25), answer: Duration::from_secs(14), open: Duration::from_secs(45), again: Duration::from_secs(4) };
 
-/// the microphone's sound for the server's ears: no hum, not too quiet
+/// The microphone's sound for the server's ears: no hum, not too quiet. It
+/// learns how loud to make it from speech only: between two sentences the noise
+/// stays as low as it is, or the server does not hear where a sentence ends.
 pub struct Agc {
     x: f32,
     y: f32,
     gain: f32,
+    /// how loud the room is without speech
+    floor: f32,
+    /// this frame is speech, most likely
+    pub speech: bool,
 }
 impl Default for Agc {
     fn default() -> Self {
-        Agc { x: 0.0, y: 0.0, gain: 2.0 }
+        Agc { x: 0.0, y: 0.0, gain: 2.0, floor: 90.0, speech: false }
     }
 }
 impl Agc {
@@ -106,16 +112,43 @@ impl Agc {
             self.x = x;
             v.push(self.y);
         }
+        // (the quietest part of the frame is the room's: speech has gaps)
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt();
+        let low = v.chunks(v.len().div_ceil(6).max(1)).map(rms).fold(f32::MAX, f32::min).max(12.0);
+        self.floor = if low < self.floor { low + (self.floor - low) * 0.6 } else { self.floor + (low - self.floor).min(self.floor * 0.02) };
+        self.speech = rms(&v) > (self.floor * 2.2).max(110.0);
         let peak = v.iter().fold(0f32, |m, x| m.max(x.abs())).max(300.0);
         let want = (14000.0 / peak).clamp(1.0, 6.0);
-        self.gain = if want < self.gain { want } else { self.gain + (want - self.gain) * 0.04 };
-        for (s, x) in f.iter_mut().zip(v) {
-            let y = x * self.gain;
+        let old = self.gain;
+        if want < old {
+            self.gain = want;
+        } else if self.speech {
+            self.gain = old + (want - old) * 0.06;
+        }
+        // louder over the whole frame, quieter within 5 ms: no step in it
+        let ramp = if self.gain < old { 80.0 } else { f.len() as f32 };
+        for (n, (s, x)) in f.iter_mut().zip(v).enumerate() {
+            let y = x * (old + (self.gain - old) * (n as f32 / ramp).min(1.0));
             // bent, not cut, above 24000
             let y = if y.abs() > 24000.0 { y.signum() * (24000.0 + (y.abs() - 24000.0) * 0.2) } else { y };
             *s = y.clamp(-32767.0, 32767.0) as i16;
         }
     }
+}
+
+/// The last things the server understood, and how loud it was: for "it hears
+/// something else" (`test heard`). Only in memory, never sent anywhere.
+static HEARD: std::sync::Mutex<VecDeque<String>> = std::sync::Mutex::new(VecDeque::new());
+pub fn note(s: String) {
+    let mut h = HEARD.lock().unwrap();
+    if h.len() >= 40 {
+        h.pop_front();
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    h.push_back(format!("{} {}", crate::own::clock(t), s.chars().take(300).collect::<String>()));
+}
+pub fn heard() -> String {
+    HEARD.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")
 }
 
 /// how loud it is, 0..100: a syllable is well above what is between two
@@ -222,7 +255,7 @@ fn home(or: &str) -> String {
 /// asks where the server is; the code to type in, when it does not know us yet
 fn ask(ota: &str) -> Result<Result<(String, String), String>, String> {
     let (mac, uid) = identity();
-    let body = json!({"version": 2, "mac_address": mac, "uuid": uid, "chip_model_name": "esp32s3",
+    let body = json!({"version": 2, "language": "vi-VN", "mac_address": mac, "uuid": uid, "chip_model_name": "esp32s3",
         "application": {"name": "deskbot", "version": "1.9.0"}, "board": {"type": "bread-compact-wifi", "mac": mac}});
     let r: Value = ureq::builder()
         .timeout_connect(Duration::from_secs(5))
@@ -232,6 +265,7 @@ fn ask(ota: &str) -> Result<Result<(String, String), String>, String> {
         .set("Device-Id", &mac)
         .set("Client-Id", &uid)
         .set("Protocol-Version", "1")
+        .set("Accept-Language", "vi-VN")
         .set("User-Agent", "bread-compact-wifi/1.9.0")
         .set("Activation-Version", "1")
         .send_json(body)
@@ -491,6 +525,8 @@ impl<B: Body> Voice<B> {
         let mut last = Instant::now();
         let mut since = last;
         let mut done = false;
+        // the loudest of this sentence
+        let mut loud = 0;
         loop {
             match ws.read() {
                 Ok(Message::Binary(b)) => {
@@ -516,6 +552,8 @@ impl<B: Body> Voice<B> {
                             self.body.mic(0);
                             self.body.face("DANG NGHI");
                             self.text(&m);
+                            note(format!("nghe: {} (to {loud}, ồn {:.0}, tăng {:.1})", m["text"].as_str().unwrap_or(""), agc.floor, agc.gain));
+                            loud = 0;
                         }
                         ("llm", _) => {
                             if let Some(e) = m["emotion"].as_str() {
@@ -607,8 +645,9 @@ impl<B: Body> Voice<B> {
                         agc.process(&mut f);
                         let l = level(&f);
                         self.body.face(&format!("@LVL {l}"));
-                        if l > 12 {
+                        if agc.speech {
                             last = Instant::now();
+                            loud = loud.max(l);
                         }
                         ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
                         said += 1;
@@ -855,6 +894,34 @@ mod tests {
             p = f.iter().map(|s| s.abs()).max().unwrap();
         }
         assert!((7000..=15000).contains(&p), "{p}");
+        // noise between two sentences is not made louder, nor taken for speech
+        let mut a = Agc::default();
+        let mut seed = 7u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 16) as f32 / 32768.0 - 1.0
+        };
+        let (mut talk, mut quiet, mut wrong) = (0, 0f32, 0);
+        for k in 0..200 {
+            // (two seconds of speech, four of the room alone)
+            let on = k % 100 < 33;
+            let mut f: Vec<i16> = (0..FRAME)
+                .map(|n| {
+                    let t = (n + k * FRAME) as f32 / 16000.0;
+                    let voice = if on { (t * 900.0).sin() * 9000.0 * (t * 14.0).sin().max(0.0) } else { 0.0 };
+                    (voice + noise() * 400.0) as i16
+                })
+                .collect();
+            let before = f.iter().map(|s| (*s as f32).abs()).sum::<f32>();
+            a.process(&mut f);
+            talk += (on && a.speech) as i32;
+            wrong += (!on && k > 20 && a.speech) as i32;
+            if !on {
+                quiet = quiet.max(f.iter().map(|s| (*s as f32).abs()).sum::<f32>() / before);
+            }
+        }
+        assert!(talk > 30 && wrong < 4, "{talk} of 66 heard (half of them are gaps), {wrong} wrong");
+        assert!(quiet < 2.5, "{quiet} times louder");
         // it waits for a little, plays all of it, and is over
         let mut f = Flow::new(24000);
         let mut o = [0i16; 480];

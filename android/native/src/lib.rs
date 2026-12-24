@@ -144,12 +144,13 @@ mod native {
                 let m = serde_json::json!({"id": 1, "method": "tools/call", "params": {"name": n, "arguments": serde_json::from_str::<serde_json::Value>(&a).unwrap_or_default()}});
                 tools::handle(&m, |r| sys::log(&format!("tool: {}", r["result"]))).map_or("asked; the answer is in the log".into(), |r| r["result"].to_string())
             }
+            (Some("heard"), _) => crate::voice::heard(),
             (Some("stat"), _) => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 send(Cmd::Stat(tx));
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_else(|_| "no answer from the face".into())
             }
-            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, stat".into(),
+            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, heard, stat".into(),
         };
         env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }

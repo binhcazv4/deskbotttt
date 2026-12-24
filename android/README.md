@@ -17,6 +17,16 @@ Không có con ngươi. Có 130 biểu cảm (`native/src/feel.rs`), đổi theo
 
 Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho hệ thống hiển thị, nên không vẽ khung nào. Lúc nghe, nói hoặc bị kéo thì GPU vẽ trực tiếp. Xong 10 giây thì trả lại bộ nhớ GPU.
 
+## Nghe
+
+Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có khử ồn và khử tiếng loa của máy. Đổi bằng cài đặt `mic`: `clean` (mặc định) hoặc `raw`. Micro đóng trong lúc DeskBot nói; muốn ngắt lời thì chạm. Nơi ồn thì giữ ngón tay để nói rồi thả.
+
+`test heard` cho xem những câu cuối máy chủ nghe được, độ to, độ ồn và việc DeskBot đã làm. Chỉ nằm trong bộ nhớ.
+
+## Claude Code
+
+DeskBot thấy mọi phiên Claude Code trên máy tính, kể cả phiên tự mở trong terminal (`pc/claude/terminals.py` đọc bản ghi trong `~/.claude`). Phiên trong terminal chỉ xem được, không gửi lệnh vào.
+
 ## Điều khiển máy khác
 
 PC đi qua `pc/j2-pc-agent` (khoá SSH chỉ chạy được agent này). V50S và J2 là shell root. Điện thoại có khoá SSH riêng và ghim khoá của từng máy.

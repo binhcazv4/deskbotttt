@@ -11,6 +11,7 @@ const KEYS: &[(&str, &str, &str, &str)] = &[
     ("size", "100", "cái đầu to bao nhiêu phần trăm", "70-160"),
     ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 chỉ chớp mắt, 1 vừa, 2 nhiều", "0-2"),
     ("hold", "280", "giữ ngón tay bao nhiêu mili giây thì là giữ để nói", "200-1500"),
+    ("mic", "clean", "micro: clean (lọc tiếng ồn và tiếng loa của điện thoại), raw (không lọc, chỉ khi clean nghe kém)", "clean|raw"),
     ("read_claude", "ask", "khi Claude xong: auto (đọc to tóm tắt), ask (chỉ hiện chữ), off", "auto|ask|off"),
     ("quiet_from", "23", "giờ bắt đầu yên lặng, không tự đọc to", "0-23"),
     ("quiet_to", "6", "giờ hết yên lặng", "0-23"),

@@ -82,14 +82,49 @@ pub fn request(mut v: Value) -> Result<String, String> {
     if r["ok"].as_bool() == Some(true) { Ok(t) } else { Err(t) }
 }
 
+/// Those that were opened from here, then those the user has open in terminals
+/// on the computer (asked for each time: nothing has to follow them)
+fn all() -> Result<Vec<Value>, String> {
+    awake()?;
+    let theirs = request(json!({"op": "terminals"})).ok().and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok()).unwrap_or_default();
+    let mut l = LIST.lock().unwrap().clone();
+    l.extend(theirs);
+    Ok(l)
+}
+
+/// as it sounds: small letters without marks, words
+fn plain(s: &str) -> Vec<String> {
+    let s: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à'..='ã' | 'ă' | 'ạ'..='ặ' => 'a',
+            'è'..='ê' | 'ẹ'..='ệ' => 'e',
+            'ì' | 'í' | 'ĩ' | 'ỉ'..='ị' => 'i',
+            'ò'..='õ' | 'ơ' | 'ọ'..='ợ' => 'o',
+            'ù' | 'ú' | 'ũ' | 'ư' | 'ụ'..='ự' => 'u',
+            'ý' | 'ỳ'..='ỹ' => 'y',
+            'đ' => 'd',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    s.split_whitespace().map(String::from).collect()
+}
+
 /// session by name; none: the one that waits, else the one talked about last
-fn find(name: &str) -> Result<Value, String> {
-    let l = LIST.lock().unwrap();
+fn find(l: &[Value], name: &str) -> Result<Value, String> {
     if l.is_empty() {
-        return Err("chưa có phiên Claude nào".into());
+        return Err("chưa có phiên Claude nào, cả trong terminal trên máy tính cũng không".into());
     }
     let q = name.trim().to_lowercase();
     let named = |s: &Value| s["name"].as_str().unwrap_or("").to_lowercase();
+    // (a spoken name is seldom the whole one: most of its words are enough)
+    let words = plain(name);
+    let like = |s: &Value| {
+        let n = plain(s["name"].as_str().unwrap_or(""));
+        words.iter().filter(|w| n.contains(w)).count()
+    };
     if q.is_empty() {
         let c = CUR.lock().unwrap().clone();
         return Ok(l.iter().find(|s| s["state"] == "wait").or_else(|| l.iter().find(|s| s["sid"] == c.as_str())).unwrap_or(&l[0]).clone());
@@ -97,6 +132,7 @@ fn find(name: &str) -> Result<Value, String> {
     l.iter()
         .find(|s| s["sid"] == q.as_str() || named(s) == q)
         .or_else(|| l.iter().find(|s| named(s).contains(&q)))
+        .or_else(|| l.iter().rev().max_by_key(|s| like(s)).filter(|s| like(s) * 2 > words.len()))
         .cloned()
         .ok_or_else(|| format!("không có phiên {name}; đang có: {}", l.iter().filter_map(|s| s["name"].as_str()).collect::<Vec<_>>().join(", ")))
 }
@@ -107,24 +143,25 @@ fn awake() -> Result<(), String> {
 }
 
 pub fn status() -> Result<Value, String> {
-    awake()?;
-    let l = LIST.lock().unwrap();
+    let l = all()?;
     let w = |s: &str| match s {
         "work" => "đang làm",
-        "wait" => "đang CHỜ người dùng chạm trên màn hình",
+        "wait" => "đang CHỜ người dùng trả lời",
         "done" => "đã xong",
         _ => "lỗi",
     };
-    Ok(json!({"sessions": l.iter().map(|s| json!({"name": s["name"], "state": w(s["state"].as_str().unwrap_or("")), "detail": s["detail"], "summary": s["say"]})).collect::<Vec<_>>()}))
+    let place = |s: &Value| if s["term"] == true { "terminal trên máy tính (chỉ xem được)" } else { "mở từ điện thoại này" };
+    Ok(json!({"sessions": l.iter().map(|s| json!({"name": s["name"], "state": w(s["state"].as_str().unwrap_or("")), "where": place(s), "asked": s["asked"], "detail": s["detail"], "summary": s["say"]})).collect::<Vec<_>>()}))
 }
 
 pub fn read(name: &str, aloud: bool) -> Result<Value, String> {
-    awake()?;
-    let s = find(name)?;
+    let l = all()?;
+    let s = find(&l, name)?;
     let text = s["text"].as_str().unwrap_or("").to_string();
     *CUR.lock().unwrap() = s["sid"].as_str().unwrap_or("").into();
+    let others: Vec<&Value> = l.iter().filter(|x| x["sid"] != s["sid"]).map(|x| &x["name"]).collect();
     if text.is_empty() {
-        return Ok(json!({"state": s["state"], "note": "chưa có câu trả lời"}));
+        return Ok(json!({"session": s["name"], "state": s["state"], "detail": s["detail"], "asked": s["asked"], "previous_answer": s["before"], "other_sessions": others, "note": "chưa trả lời câu mới nhất"}));
     }
     if aloud {
         if let Some(t) = TELL.get() {
@@ -132,12 +169,14 @@ pub fn read(name: &str, aloud: bool) -> Result<Value, String> {
             return Ok(json!({"note": "điện thoại sẽ tự đọc to toàn bộ sau khi bạn nói xong; đừng đọc lại, chỉ nói ngắn 'được'"}));
         }
     }
-    Ok(json!({"summary": s["say"], "text": text.chars().take(2500).collect::<String>()}))
+    Ok(json!({"session": s["name"], "state": s["state"], "detail": s["detail"], "asked": s["asked"], "other_sessions": others, "summary": s["say"], "text": text.chars().take(2500).collect::<String>()}))
 }
 
 pub fn op(op: &str, name: &str, text: &str) -> Result<Value, String> {
-    awake()?;
-    let s = find(name)?;
+    let s = find(&all()?, name)?;
+    if s["term"] == true {
+        return Err(format!("phiên {} mở trong terminal trên máy tính: từ đây chỉ xem được. Muốn giao việc: self.claude.start với continue=true (một bản sao của cuộc trò chuyện) hoặc phiên mới", s["name"]));
+    }
     request(json!({"op": op, "sid": s["sid"], "text": text})).map(|r| json!({"result": r}))
 }
 

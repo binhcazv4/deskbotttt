@@ -11,6 +11,7 @@ One JSON object per line, both ways.
       {"op":"answer","sid":S,"ask":A,"allow":B,"message":M?,"answers":{..}?,"all":B?}
       {"op":"interrupt","sid":S} {"op":"stop"} {"op":"close","sid":S} {"op":"open","sid":S}
       {"op":"projects"} {"op":"ping"}
+      {"op":"terminals"}: those the user has open in terminals, only to look at
  out: {"ev":"sessions","list":[{sid,name,project,state,detail,ask,say,text}]}
       {"ev":"ask",..} {"ev":"done",..} {"ev":"re","n":N,"ok":B,"text":T} {"ev":"pong"}
 """
@@ -27,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prose import redact, split  # noqa: E402
+from terminals import terminals  # noqa: E402
 
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 SOCK = Path(os.environ.get("DESKBOT_CLAUDE_SOCK") or RUN / "deskbot-claude.sock")
@@ -382,6 +384,9 @@ async def do(d):
         await asyncio.create_subprocess_exec(*[x.replace("{dir}", cwd) for x in term], *args, cwd=cwd, env=env, start_new_session=True,
                                              stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         return "đã mở trên máy tính"
+    if op == "terminals":
+        skip = {x.real for x in sessions.values() if x.real}
+        return json.dumps(await asyncio.to_thread(terminals, skip, doing), ensure_ascii=False)
     if op == "projects":
         return "\n".join(f"{k}\t{v}" for k, v in projects().items())
     raise ValueError(f"op {op}?")

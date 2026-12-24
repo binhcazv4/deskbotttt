@@ -8,7 +8,7 @@ D=$HOME/.local/share/deskbot-claude
 mkdir -p "$D/voice"
 [ -x "$D/venv/bin/python" ] || uv venv -q "$D/venv"
 [ "${1:-}" = files ] || uv pip install -q --python "$D/venv/bin/python" claude-agent-sdk piper-tts
-install -m644 "$here"/{prose.py,link.py,deskbot-claude,deskbot-say} "$D/"
+install -m644 "$here"/{prose.py,terminals.py,link.py,deskbot-claude,deskbot-say} "$D/"
 V=vi_VN-vais1000-medium
 B=https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium
 for f in $V.onnx $V.onnx.json; do

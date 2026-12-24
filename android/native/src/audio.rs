@@ -59,8 +59,11 @@ impl Stream {
             AAudioStreamBuilder_setSampleRate(b, rate as i32);
             AAudioStreamBuilder_setChannelCount(b, 1);
             if input {
-                // (as speech recognition wants it: nothing taken away from it)
-                AAudioStreamBuilder_setInputPreset(b, 6);
+                // As for a call: that is where phones take the noise and their own
+                // loudspeaker out of the sound. (For speech recognition, 6, Android
+                // wants it as it is: with a fan or a video nearby the server
+                // understood something else.)
+                AAudioStreamBuilder_setInputPreset(b, if crate::own::text("mic") == "raw" { 6 } else { 7 });
             } else {
                 // an assistant that speaks
                 AAudioStreamBuilder_setUsage(b, 16);
