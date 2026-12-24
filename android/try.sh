@@ -55,6 +55,10 @@ top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*"
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
+# (they fetch their settings in the middle of it, and for ten seconds nothing else runs)
+for p in com.google.android.gms com.google.android.googlequicksearchbox com.google.android.adservices.api com.android.vending; do
+	adb shell pm disable-user --user 0 $p 2>&1 | sed 's/^/        /'
+done
 adb logcat -c; adb logcat -v time > $O/log.txt & LOG=$!
 chmod +x out/mock
 # (how often it wants a code, how often it answers, how long: the emulator is slow)
@@ -192,7 +196,7 @@ adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/      
 
 tool() { adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
 card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
-wait_card() { for _ in $(seq "${2:-30}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
+wait_card() { for _ in $(seq "${2:-60}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
 asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
 press() { # what stands on it, how long
 	local p w; p=$(card | grep -oE "\[$1\] -?[0-9]+ -?[0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
