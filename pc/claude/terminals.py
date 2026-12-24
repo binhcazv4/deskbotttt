@@ -51,7 +51,7 @@ def conversation(entries):
             results |= {b.get("tool_use_id") for b in bs if b.get("type") == "tool_result"}
             text = "\n".join(b.get("text") or "" for b in bs if b.get("type") == "text").strip()
             kind = (d.get("origin") or {}).get("kind", "human")
-            if not text or d.get("isMeta") or kind != "human" or text.startswith(("<local-command", "<command-", "<bash-", "[Request interrupted")):
+            if not text or d.get("isMeta") or d.get("isCompactSummary") or kind != "human" or text.startswith(("<local-command", "<command-", "<bash-", "[Request interrupted")):
                 continue
             text = re.sub(r"</?pasted_content[^>]*>", "", text).strip()
             before = now[-1] if now else before

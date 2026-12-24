@@ -38,7 +38,7 @@ def result(i):
     return user([{"type": "tool_result", "tool_use_id": i}])
 
 
-first = [user("build đi"), claude(text("Để t xem.")), claude(tool("a", "Bash")), result("a"), claude(text("Build xong, password=hunter22.")), user("nhắc", isMeta=True),
+first = [user("build đi"), claude(text("Để t xem.")), claude(tool("a", "Bash")), result("a"), claude(text("Build xong, password=hunter22.")), user("nhắc", isMeta=True), user("tóm tắt", isCompactSummary=True),
          claude(text("lời của agent con"), isSidechain=True)]
 session("finished", first, updatedAt=5)
 session("working1", [*first, user("test nữa"), claude(tool("b", "Bash"))], status="busy", updatedAt=9)
