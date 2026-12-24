@@ -25,7 +25,7 @@ Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có kh
 
 ## Claude Code
 
-DeskBot thấy mọi phiên Claude Code trên máy tính, kể cả phiên tự mở trong terminal (`pc/claude/terminals.py` đọc bản ghi trong `~/.claude`). Phiên trong terminal chỉ xem được, không gửi lệnh vào.
+DeskBot thấy mọi phiên Claude Code trên máy tính, kể cả phiên tự mở trong terminal (`pc/claude/terminals.py` đọc bản ghi trong `~/.claude`). Gửi lời nhắn vào phiên trong terminal thì phải chạm xác nhận, rồi PC dán vào đúng cửa sổ đó và bấm Enter; không gửi được dòng bắt đầu bằng `!`, `/`, `#`. Phiên đang hỏi thì trả lời trên máy tính. "Làm tiếp" (`continue`) mở bản sao của đúng phiên được gọi tên.
 
 ## Điều khiển máy khác
 

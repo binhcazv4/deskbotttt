@@ -178,15 +178,27 @@ pub fn read(name: &str, aloud: bool) -> Result<Value, String> {
 pub fn op(op: &str, name: &str, text: &str) -> Result<Value, String> {
     let s = find(&all()?, name)?;
     if s["term"] == true {
-        return Err(format!("phiên {} mở trong terminal trên máy tính: từ đây chỉ xem được. Muốn giao việc: self.claude.start với continue=true (một bản sao của cuộc trò chuyện) hoặc phiên mới", s["name"]));
+        let name = s["name"].as_str().unwrap_or("");
+        if op != "send" {
+            return Err(format!("phiên {name} người dùng tự mở trong terminal: từ đây xem, đọc và gửi lời nhắn (self.claude.send) được; dừng, đóng thì làm trên máy tính. Chuyển chỗ cửa sổ của nó: self.pc.window với window={name}"));
+        }
+        if s["state"] == "wait" {
+            return Err(format!("phiên {name} đang hỏi người dùng, trả lời trên máy tính: {}", s["detail"].as_str().unwrap_or("")));
+        }
+        act::confirm(&format!("Claude · {name}"), "Gửi vào terminal", text, "", false)?;
+        return request(json!({"op": "terminal_send", "sid": s["sid"], "text": text})).map(|r| json!({"result": r}));
     }
     request(json!({"op": op, "sid": s["sid"], "text": text})).map(|r| json!({"result": r}))
 }
 
-pub fn start(project: &str, name: &str, text: &str, resume: bool) -> Result<Value, String> {
+pub fn start(project: &str, name: &str, text: &str, resume: bool, from: &str) -> Result<Value, String> {
     let p = if project.is_empty() { own::text("claude_project") } else { project.into() };
     let m = own::text("claude_model");
     let mut v = json!({"op": if resume { "resume" } else { "start" }, "project": p, "text": text});
+    // (which one is said by the user, not guessed: the newest was the wrong one)
+    if resume && !from.is_empty() {
+        v["from"] = find(&all()?, from)?["sid"].clone();
+    }
     if !name.is_empty() {
         v["name"] = json!(name);
     }

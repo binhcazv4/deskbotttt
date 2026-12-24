@@ -11,7 +11,8 @@ One JSON object per line, both ways.
       {"op":"answer","sid":S,"ask":A,"allow":B,"message":M?,"answers":{..}?,"all":B?}
       {"op":"interrupt","sid":S} {"op":"stop"} {"op":"close","sid":S} {"op":"open","sid":S}
       {"op":"projects"} {"op":"ping"}
-      {"op":"terminals"}: those the user has open in terminals, only to look at
+      {"op":"terminals"}: those the user has open in terminals
+      {"op":"terminal_send","sid","text"}: a message for one of them
  out: {"ev":"sessions","list":[{sid,name,project,state,detail,ask,say,text}]}
       {"ev":"ask",..} {"ev":"done",..} {"ev":"re","n":N,"ok":B,"text":T} {"ev":"pong"}
 """
@@ -28,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prose import redact, split  # noqa: E402
-from terminals import terminals  # noqa: E402
+from terminals import send, terminals  # noqa: E402
 
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 SOCK = Path(os.environ.get("DESKBOT_CLAUDE_SOCK") or RUN / "deskbot-claude.sock")
@@ -132,7 +133,7 @@ def show(tool, i):
 
 
 class Session:
-    def __init__(self, cwd, name, model=None, resume=False):
+    def __init__(self, cwd, name, model=None, resume=None):
         self.sid = uuid.uuid4().hex[:8]
         self.cwd, self.name, self.model, self.resume = cwd, name or os.path.basename(cwd) or cwd, model, resume
         self.real = None        # Claude Code's own session id
@@ -192,44 +193,60 @@ class Session:
             cwd=self.cwd, cli_path=cli(), permission_mode="default", can_use_tool=self.can,
             setting_sources=["user", "project", "local"], model=self.model,
             system_prompt={"type": "preset", "preset": "claude_code", "append": VOICE},
-            # the newest conversation of this folder, as a copy: it may still be open in a terminal
-            continue_conversation=self.resume, fork_session=self.resume)
+            # another conversation, as a copy: it may still be open in a terminal
+            resume=self.resume or None, fork_session=bool(self.resume))
+        free, last = asyncio.Event(), []
+        free.set()
+
+        async def feed(c):
+            while True:
+                text = await self.queue.get()
+                await free.wait()
+                free.clear()
+                self.set("work", "đang nghĩ")
+                await c.query(text)
+
+        f = None
         try:
             async with ClaudeSDKClient(o) as c:
                 self.client = c
-                while True:
-                    text = await self.queue.get()
-                    if text is None:
-                        break
-                    self.set("work", "đang nghĩ")
-                    last = []
-                    await c.query(text)
-                    async for m in c.receive_response():
-                        if isinstance(m, SystemMessage) and m.subtype == "init":
-                            self.real = m.data.get("session_id") or self.real
-                        elif isinstance(m, AssistantMessage) and not m.parent_tool_use_id:
-                            for b in m.content:
-                                if isinstance(b, ToolUseBlock):
-                                    last = []
-                                    self.set("work", doing(b.name, b.input or {}))
-                                elif isinstance(b, TextBlock) and b.text.strip():
-                                    last.append(b.text)
-                                elif isinstance(b, ThinkingBlock):
-                                    self.set("work", "đang nghĩ")
-                        elif isinstance(m, ResultMessage):
-                            self.real = m.session_id or self.real
-                            self.say, self.text = split(m.result or "\n".join(last) or "")
-                            bad = m.is_error and not self.stopped
-                            if self.stopped:
-                                self.say, self.stopped = "Đã dừng.", False
-                            elif bad and not self.say:
-                                self.say = "Claude dừng vì lỗi " + str(m.subtype)
-                            if self.queue.empty():
-                                self.state, self.detail = ("fail" if bad else "done"), ""
-                                self.at = time.time()
-                                tell_sessions()
-                                tell({"ev": "done", "sid": self.sid, "name": self.name, "ok": not bad, "say": self.say, "text": self.text[:6000]})
-                                alert(self, "đã xong" if not bad else "dừng vì lỗi")
+                f = asyncio.create_task(feed(c))
+                # (everything it says, not one answer for each question: a copied
+                # conversation first has a turn for what was left over in it)
+                async for m in c.receive_messages():
+                    if isinstance(m, SystemMessage) and m.subtype == "init":
+                        self.real = m.data.get("session_id") or self.real
+                    elif isinstance(m, AssistantMessage) and not m.parent_tool_use_id:
+                        for b in m.content:
+                            if isinstance(b, ToolUseBlock):
+                                last = []
+                                self.set("work", doing(b.name, b.input or {}))
+                            elif isinstance(b, TextBlock) and b.text.strip():
+                                last.append(b.text)
+                            elif isinstance(b, ThinkingBlock):
+                                self.set("work", "đang nghĩ")
+                    elif isinstance(m, ResultMessage):
+                        self.real = m.session_id or self.real
+                        text, last = m.result or "\n".join(last) or "", []
+                        bad = m.is_error and not self.stopped
+                        if text or bad or self.stopped:
+                            self.say, self.text = split(text)
+                        if self.stopped:
+                            self.say, self.stopped = "Đã dừng.", False
+                        elif bad and not self.say:
+                            self.say = "Claude dừng vì lỗi " + str(m.subtype)
+                        elif not text:
+                            # nothing was said: not the answer yet
+                            free.set()
+                            continue
+                        if self.queue.empty():
+                            self.state, self.detail = ("fail" if bad else "done"), ""
+                            self.at = time.time()
+                            tell_sessions()
+                            tell({"ev": "done", "sid": self.sid, "name": self.name, "ok": not bad, "say": self.say, "text": self.text[:6000]})
+                            alert(self, "đã xong" if not bad else "dừng vì lỗi")
+                        free.set()
+                raise RuntimeError("Claude Code đã thoát")
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -238,6 +255,8 @@ class Session:
             self.set("fail", self.say[:80])
             tell({"ev": "done", "sid": self.sid, "name": self.name, "ok": False, "say": self.say, "text": self.say})
         finally:
+            if f:
+                f.cancel()
             self.client = None
             for _, f, _ in list(self.asks.values()):
                 if not f.done():
@@ -273,7 +292,7 @@ def alert(s, what):
     asyncio.get_running_loop().run_in_executor(None, knock)
 
 
-def new(cwd, name, model, text, resume=False):
+def new(cwd, name, model, text, resume=None):
     s = Session(cwd, name, model, resume)
     sessions[s.sid] = s
     # forget old finished ones
@@ -318,6 +337,26 @@ def pick(d):
     return s
 
 
+def which(sid, cwd):
+    """the conversation to go on with, and its folder"""
+    from claude_agent_sdk import list_sessions
+    l = terminals()
+    if sid:
+        s = next((x for x in l if x["sid"] == sid), None)
+        if not s:
+            raise ValueError("phiên đó đã đóng")
+        return s["sid"], s["project"] or cwd
+    here = [x for x in l if x["project"] == cwd]
+    if len(here) > 1:
+        raise ValueError("có nhiều phiên đang mở ở đó, hỏi người dùng muốn phiên nào: " + ", ".join(x["name"] for x in here))
+    if here:
+        return here[0]["sid"], cwd
+    old = list_sessions(directory=cwd, limit=1)
+    if not old:
+        raise ValueError(f"chưa có cuộc trò chuyện nào ở {cwd}")
+    return old[0].session_id, cwd
+
+
 async def do(d):
     global phone
     op = d.get("op")
@@ -332,8 +371,10 @@ async def do(d):
             raise ValueError("máy tính chưa cài Claude Code")
         if sum(x.state in ("work", "wait") for x in sessions.values()) >= 5:
             raise ValueError("đang có 5 phiên chạy, dừng bớt đã")
-        cwd = folder(d.get("project"))
-        s = new(cwd, d.get("name"), d.get("model") or conf().get("model"), text, op == "resume")
+        cwd, old = folder(d.get("project")), None
+        if op == "resume":
+            old, cwd = await asyncio.to_thread(which, d.get("from"), cwd)
+        s = new(cwd, d.get("name"), d.get("model") or conf().get("model"), text, old)
         return f"đã mở phiên {s.name} ở {cwd}", s.sid
     if op == "send":
         s = pick(d)
@@ -384,6 +425,8 @@ async def do(d):
         await asyncio.create_subprocess_exec(*[x.replace("{dir}", cwd) for x in term], *args, cwd=cwd, env=env, start_new_session=True,
                                              stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         return "đã mở trên máy tính"
+    if op == "terminal_send":
+        return await asyncio.to_thread(send, str(d.get("sid") or ""), str(d.get("text") or ""))
     if op == "terminals":
         skip = {x.real for x in sessions.values() if x.real}
         return json.dumps(await asyncio.to_thread(terminals, skip, doing), ensure_ascii=False)
