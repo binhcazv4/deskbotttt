@@ -138,6 +138,8 @@ adb shell input swipe $X $Y $X $Y 6000 & SW=$!
 soon "a finger that stays: it listens" "mood Listen" 15; wait $SW
 soon "let go: it thinks" "mood Think"
 say face @STOP; wait_for "mood Idle"
+# (it reads what it was sent only when its own sentence is over)
+for _ in $(seq 50); do grep -qx "listen stop manual" $O/mock.txt && break; sleep 0.4; done
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
 for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do
 	grep -qx "$l" $O/mock.txt && is "the server heard: $l" 1 || is "the server heard: $l" 0
