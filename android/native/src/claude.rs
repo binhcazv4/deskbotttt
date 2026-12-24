@@ -153,7 +153,7 @@ pub fn status() -> Result<Value, String> {
         "done" => "đã xong",
         _ => "lỗi",
     };
-    let place = |s: &Value| if s["term"] == true { "terminal trên máy tính (chỉ xem được)" } else { "mở từ điện thoại này" };
+    let place = |s: &Value| if s["term"] == true { "terminal trên máy tính (xem, đọc, gửi lời nhắn được)" } else { "mở từ điện thoại này" };
     Ok(json!({"sessions": l.iter().map(|s| json!({"name": s["name"], "state": w(s["state"].as_str().unwrap_or("")), "where": place(s), "asked": s["asked"], "detail": s["detail"], "summary": s["say"]})).collect::<Vec<_>>()}))
 }
 
