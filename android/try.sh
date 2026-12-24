@@ -55,6 +55,8 @@ top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*"
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
+# (one network: when Wi-Fi takes over from mobile, all lines are cut)
+adb shell svc data disable; sleep 1
 # (they fetch their settings in the middle of it, and for ten seconds nothing else runs)
 for p in com.google.android.gms com.google.android.googlequicksearchbox com.google.android.adservices.api com.android.vending; do
 	adb shell pm disable-user --user 0 $p 2>&1 | sed 's/^/        /'
@@ -160,17 +162,19 @@ cat > $C/venv/bin/python <<'X'
 #!/bin/bash
 # plays Claude's part, and the voice on the computer
 case "$*" in *deskbot-say*) cat >/dev/null; head -c 320000 /dev/urandom; exit ;; esac
-echo '{"ev":"sessions","list":[]}'
+# (it remembers when the line was cut, like the real one)
+[ -s $HOME/state ] && cat $HOME/state || echo '{"ev":"sessions","list":[]}'
 while read -r l; do
 	n=$(sed -n 's/.*"n":\([0-9]*\).*/\1/p' <<<"$l")
 	re() { echo "{\"ev\":\"re\",\"n\":$n,\"ok\":true,\"sid\":\"s1\",\"text\":\"$1\"}"; }
 	case "$l" in
 	*'"op":"start"'*)
-		echo '{"ev":"sessions","list":[{"sid":"s1","name":"deskbot","state":"wait","asks":["q1"]}]}'; re opened
-		echo '{"ev":"ask","id":"q1","sid":"s1","name":"deskbot","title":"Claude hỏi","questions":[{"q":"Mắt lúc nghe nên là kiểu nào?","options":[{"label":"Nghiêng đầu","note":"một mắt to, một mắt nhỏ"},{"label":"Giọt nước","note":"rung theo giọng"},{"label":"Đổi màu"}]},{"q":"Thử trên máy nào?","many":true,"options":[{"label":"Ace 6"},{"label":"V50S"},{"label":"J2"}]}]}' ;;
+		re opened
+		q='{"ev":"ask","id":"q1","sid":"s1","name":"deskbot","title":"Claude hỏi","questions":[{"q":"Mắt lúc nghe nên là kiểu nào?","options":[{"label":"Nghiêng đầu","note":"một mắt to, một mắt nhỏ"},{"label":"Giọt nước","note":"rung theo giọng"},{"label":"Đổi màu"}]},{"q":"Thử trên máy nào?","many":true,"options":[{"label":"Ace 6"},{"label":"V50S"},{"label":"J2"}]}]}'
+		echo "{\"ev\":\"sessions\",\"list\":[{\"sid\":\"s1\",\"name\":\"deskbot\",\"state\":\"wait\",\"asks\":[\"q1\"],\"ask\":$q}]}" | tee $HOME/state; echo "$q" ;;
 	*'"op":"answer"'*)
 		echo "$l" >> $HOME/answers
-		echo '{"ev":"sessions","list":[{"sid":"s1","name":"deskbot","state":"done","say":"Đã sửa xong ba lỗi, test xanh hết.","text":"Đã sửa xong ba lỗi, test xanh hết.","asks":[]}]}'
+		echo '{"ev":"sessions","list":[{"sid":"s1","name":"deskbot","state":"done","say":"Đã sửa xong ba lỗi, test xanh hết.","text":"Đã sửa xong ba lỗi, test xanh hết.","asks":[]}]}' | tee $HOME/state
 		echo '{"ev":"done","name":"deskbot","say":"Đã sửa xong ba lỗi, test xanh hết."}' ;;
 	*) re '' ;;
 	esac
@@ -256,7 +260,8 @@ if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Ch�
 sleep 3; asks "what runs is seen" "runs.*Dừng"; pic 25-runs; press Dừng; says "and is stopped" "dòng 1"
 tool self.claude.start '{"text":"sửa lỗi đi","project":"deskbot"}'; says "Claude is started" "opened"
 asks "Claude asks" "Nghiêng đầu.*Để sau"; pic 26-options; press "Để sau"; sleep 1; card | grep -q asks && is "put aside" 0 || is "put aside" 1
-tool self.claude.control '{"action":"show_question"}'; says "called back" "waiting_on_screen"; asks "it is there again" "Giọt nước"; press "Giọt nước"
+tool self.claude.control '{"action":"show_question"}'; says "called back" "waiting_on_screen"; asks "it is there again" "Giọt nước"
+pkill -f "$C/venv/bin/python"; sleep 1; asks "the line was cut: it asks again" "Giọt nước"; press "Giọt nước"
 asks "the second question" "Ace 6.*Xong"; press "Ace 6"; press J2; sleep 0.5; pic 26b-many; press Xong
 wait_for "mood Speak.*words true" 40; check "it says when Claude is done" "mood Speak, feeling attentive.*words true"; pic 27-news
 grep -q "Giọt nước.*Ace 6, J2" $D/home/answers && is "Claude has the answers" 1 || { is "Claude has the answers" 0; cat $D/home/answers; }

@@ -348,7 +348,8 @@ pub fn lit() {
 
 /// the thread with the line
 fn follow() {
-    let mut pause = 5;
+    // (cut by a change from Wi-Fi to mobile, mostly: soon again, then rarer)
+    let mut pause = 1;
     loop {
         *KICK.0.lock().unwrap() = false;
         if let Ok((input, mut o)) = PC.exec("claude") {
@@ -367,7 +368,7 @@ fn follow() {
                     // the first line says that the other end is there
                     if let Some(i) = input.take() {
                         *OUT.lock().unwrap() = Some(i);
-                        pause = 5;
+                        pause = 1;
                     }
                     if let Ok(v) = serde_json::from_slice(&l) {
                         event(v);
