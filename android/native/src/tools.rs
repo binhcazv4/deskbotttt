@@ -68,7 +68,8 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
                     let _ = tx.send(call(&name, &a));
                 });
                 // (the server does not wait for ever: a touch may take longer)
-                let r = rx.recv_timeout(Duration::from_secs(SOON)).unwrap_or_else(|_| {
+                let soon = conf::get("soon").and_then(|s| s.parse().ok()).unwrap_or(SOON);
+                let r = rx.recv_timeout(Duration::from_secs(soon)).unwrap_or_else(|_| {
                     Ok(json!({"pending": true, "note": "Chưa xong: đang chờ người dùng chạm trên màn hình, hoặc lệnh còn chạy. Kết quả sẽ hiện trên màn hình. Nói ngắn điều đó, đừng gọi lại; hỏi kết quả thì dùng self.phone.last_result."}))
                 });
                 let r = wrap(r);
