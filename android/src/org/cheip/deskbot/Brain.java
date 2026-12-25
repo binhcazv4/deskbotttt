@@ -7,6 +7,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.BatteryManager;
@@ -27,7 +29,32 @@ public final class Brain extends VoiceInteractionService {
 
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            switch (String.valueOf(i.getAction())) {
+                case Intent.ACTION_POWER_CONNECTED: Native.event("charging"); return;
+                case Intent.ACTION_POWER_DISCONNECTED: Native.event("unplugged"); return;
+                case Intent.ACTION_BATTERY_LOW: Native.event("battery_low"); return;
+                case Intent.ACTION_SCREEN_OFF: if (talks) Stay.set(Brain.this, true); break;
+                default: break;
+            }
             seen();
+        }
+    };
+    /** headphones, with a wire or without */
+    private final AudioDeviceCallback sound = new AudioDeviceCallback() {
+        private boolean first = true;
+
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] l) {
+            boolean was = first;
+            first = false;
+            if (was) return;
+            for (AudioDeviceInfo d : l) {
+                int t = d.getType();
+                if (d.isSink() && (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+                    Native.event("headphones");
+                    return;
+                }
+            }
         }
     };
     /** the user allows or forbids the floating window */
@@ -43,7 +70,13 @@ public final class Brain extends VoiceInteractionService {
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
         f.addAction(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_USER_PRESENT);
+        f.addAction(Intent.ACTION_POWER_CONNECTED);
+        f.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        f.addAction(Intent.ACTION_BATTERY_LOW);
         registerReceiver(power, f);
+        getSystemService(AudioManager.class).registerAudioDeviceCallback(sound, MAIN);
+        Reach.tidy(this);
+        Native.event("start");
         getSystemService(AppOpsManager.class).startWatchingMode(
                 AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, getPackageName(), allowed);
         seen();
@@ -66,6 +99,8 @@ public final class Brain extends VoiceInteractionService {
         if (me != this) return;
         me = null;
         unregisterReceiver(power);
+        getSystemService(AudioManager.class).unregisterAudioDeviceCallback(sound);
+        Stay.set(this, false);
         getSystemService(AppOpsManager.class).stopWatchingMode(allowed);
         if (talks) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
         talks = false;
@@ -125,6 +160,9 @@ public final class Brain extends VoiceInteractionService {
                 Hands.quiet();
             }
             Island.stay(on);
+            // (begun in the dark, or it goes on there)
+            if (!on) Stay.set(b, false);
+            else if (!b.getSystemService(PowerManager.class).isInteractive()) Stay.set(b, true);
         });
     }
 

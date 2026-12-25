@@ -80,13 +80,16 @@ final class Hands {
             case "alarms":
                 start(c, new Intent(AlarmClock.ACTION_SHOW_ALARMS));
                 return "đã mở danh sách báo thức";
-            default:
-                throw new IllegalArgumentException("việc lạ");
+            default: {
+                Object r = More.go(c, j);
+                if (r == null) throw new IllegalArgumentException("việc lạ");
+                return r;
+            }
         }
     }
 
     /** (an app that floats over the others may open one from the background) */
-    private static void start(Context c, Intent i) {
+    static void start(Context c, Intent i) {
         c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeBasic().toBundle());
     }
 
@@ -96,7 +99,7 @@ final class Hands {
     }
 
     /** without accents, small, only letters and digits */
-    private static String flat(String s) {
+    static String flat(String s) {
         return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd').replace('Đ', 'd')
                 .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }

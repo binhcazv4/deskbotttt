@@ -2,18 +2,25 @@
 
 Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
 
-Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi hệ thống Android. Không dùng Gradle, không dùng quyền trợ năng.
+Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi hệ thống Android. Không dùng Gradle, quyền trợ năng chỉ tự bật trong lúc bấm hộ.
 
 ## Mắt
 
-Không có con ngươi. Có 130 biểu cảm (`native/src/feel.rs`), đổi theo cảm xúc của câu trả lời. Lúc nghe và lúc nói mắt chuyển động khác nhau, chọn bằng cài đặt `hears` và `talks`:
+Mắt thường không có con ngươi. Có 192 biểu cảm (`native/src/feel.rs`): 130 kiểu giữ nguyên dáng, 50 kiểu có động tác riêng (`clips.rs`: khinh bỉ, chửi bậy, nổ tung...), 12 kiểu mắt nổi tiếng có màu và chảy được từ dạng này sang dạng khác (`sigil.rs`: Sharingan, Rinnegan, Lục Nhãn...). Cái nào hiện ra do `react.rs` chọn: theo từ trong câu, theo cảm xúc của câu trả lời, theo câu người dùng vừa nói, không lặp lại trong 14 lần gần nhất, câu dài thì đổi mặt giữa câu.
 
-| Số | `hears`: lúc nghe | `talks`: lúc nói |
-|---|---|---|
-| 1 | giọt nước rung theo giọng | vươn và hụp theo tiếng (mặc định) |
-| 2 | đổi sang xanh | |
-| 3 | tròn to, nở theo giọng | tách ba vạch |
-| 4 | nghiêng đầu, một to một nhỏ (mặc định) | khép mở như miệng |
+Cài đặt đổi bằng lời hoặc `test conf`:
+
+| Khoá | Ý nghĩa |
+|---|---|
+| `hears` 1-7 | mắt lúc nghe: 5 chăm chú (mặc định), 6 nhún nhảy, 7 dịu; 1-4 là kiểu cũ |
+| `talks` 1, 3, 4 | mắt lúc nói: vươn và hụp (mặc định), tách ba vạch, khép mở |
+| `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
+| `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: vài phút ra diễn một trò) |
+| `dark_talk` 0-1 | tắt màn hình vẫn nói chuyện tiếp (mặc định 1) |
+| `city` | nơi ở, cho thời tiết |
+| `tell_apps` | app nào có thông báo thì báo ngay |
+
+Nó là thú cưng (`pet.rs`): vuốt chậm thì thích, chạm liên tục 4 lần thì cáu dần tới nổ tung, lắc thì chóng mặt, ném mạnh thì hờn; pin là cái bụng của nó. Tâm trạng là ba con số, chỉ tính lại khi có việc, không có đồng hồ nào chạy.
 
 Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho hệ thống hiển thị, nên không vẽ khung nào. Lúc nghe, nói hoặc bị kéo thì GPU vẽ trực tiếp. Xong 10 giây thì trả lại bộ nhớ GPU.
 
@@ -22,6 +29,15 @@ Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho h�
 Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có khử ồn và khử tiếng loa của máy. Đổi bằng cài đặt `mic`: `clean` (mặc định) hoặc `raw`. Micro đóng trong lúc DeskBot nói; muốn ngắt lời thì chạm. Nơi ồn thì giữ ngón tay để nói rồi thả.
 
 `test heard` cho xem những câu cuối máy chủ nghe được, độ to, độ ồn và việc DeskBot đã làm. Chỉ nằm trong bộ nhớ.
+
+## Việc trên điện thoại
+
+- **Internet** (`web.rs`): tìm qua Bing RSS (dự phòng Wikipedia), đọc trang, thời tiết Open-Meteo, tin Google News. Không cần khoá. Không mở địa chỉ trong mạng nhà.
+- **Ghi chú, nhắc việc, tự động** (`notes.rs`): nằm trên điện thoại. Android đánh thức app đúng lúc cần, không có gì chạy ngầm. Việc tự động được xem và chạm một lần lúc tạo.
+- **Công tắc, danh bạ, gọi, SMS, lịch, thông báo, bấm hộ** (`phone.rs`, `More.java`, `Ring.java`, `Reach.java`). Gọi, nhắn, trả lời và mọi nút kiểu gửi/mua/xoá đều phải chạm xác nhận.
+- **Quyền trợ năng** (`Reach.java`) chỉ bật lúc đang bấm hộ, 25 giây sau tự tắt. Không đọc, không bấm trong app ngân hàng, ví, mật khẩu, hộp thoại xin quyền; không gõ vào ô mật khẩu.
+- **ADB** (`Adb.java`): app nối vào adbd của chính máy (cổng 5555) bằng khoá nằm trong kho khoá của Android. Lần đầu bấm "Nối gỡ lỗi" trong app rồi chọn "Luôn cho phép". Sau khi khởi động lại, app bật gỡ lỗi không dây một lát để mở lại cổng rồi tắt.
+- **Tắt màn hình vẫn nói** (`Stay.java`): dịch vụ nền loại micro, chỉ sống trong lúc nói chuyện. Lúc khoá chỉ làm được: nhạc, đèn, âm lượng, báo thức, internet, thêm ghi chú.
 
 ## Claude Code
 

@@ -44,7 +44,7 @@ final class Card {
 
     private static Card me;
     /** the question on the screen, and whether what a command does may be shown over it */
-    private static boolean asks;
+    private static volatile boolean asks;
     private static final Runnable gone = () -> close(false);
 
     private final Context c;
@@ -76,6 +76,11 @@ final class Card {
         asks = false;
         Brain.MAIN.removeCallbacks(gone);
         Brain.MAIN.postDelayed(gone, 180);
+    }
+
+    /** is there one that waits for a finger, and only for that */
+    static boolean asking() {
+        return asks;
     }
 
     static void away() {

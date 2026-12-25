@@ -26,6 +26,13 @@ fn screen(line: &str) {
     }
 }
 
+/// what the face waits for meanwhile (react.rs)
+pub fn busy(what: &str) {
+    if let Some(h) = crate::tools::HANDS.get() {
+        h.face(&format!("@BUSY {what}"));
+    }
+}
+
 // ---- the question ----------------------------------------------------------------
 
 #[derive(Clone, Default)]
@@ -69,6 +76,17 @@ pub enum Rules {
     Computer,
     V50s,
     J2,
+    /// this phone, with adb's rights
+    Phone,
+}
+
+/// Android's own commands that only look (and at nothing private: no
+/// notifications, messages, accounts)
+fn looks_here(cmd: &str) -> bool {
+    const OK: [&str; 16] = [
+        "getprop", "pm list packages", "pm path", "settings get", "settings list system", "wm size", "wm density", "dumpsys battery", "dumpsys cpuinfo", "dumpsys meminfo", "dumpsys diskstats", "dumpsys thermalservice", "cmd wifi status", "cmd battery get", "dumpsys uptime", "ip route",
+    ];
+    cmd.chars().all(|c| c.is_ascii_alphanumeric() || " ._-/:".contains(c)) && OK.iter().any(|o| cmd.trim() == *o || cmd.trim().starts_with(&format!("{o} ")))
 }
 
 pub fn judge(cmd: &str, r: Rules) -> (Level, &'static str) {
@@ -77,6 +95,17 @@ pub fn judge(cmd: &str, r: Rules) -> (Level, &'static str) {
         // the partitions and DeskBot's own files are the phones', not the computer's
         Rules::Computer if l == Level::Never && !why.contains("ẩn") && !why.contains("dài") => (Level::Danger, why),
         // (starting its Wi-Fi a second time stops that phone's kernel)
+        // (it does not change what it may do, and does not answer its own questions)
+        Rules::Phone if ["org.cheip.deskbot", "accessibility", "enabled_notification", "adb_keys"].iter().any(|w| cmd.to_lowercase().contains(w)) => (Level::Never, "động tới quyền và phần xác nhận của DeskBot"),
+        Rules::Phone if l == Level::Change && looks_here(cmd) => (Level::Read, "chỉ xem"),
+        Rules::Phone
+            if l == Level::Change
+                && ["uninstall", "clear", "disable", "grant", "revoke", "install", "wipe", "reset", "recovery", "content", "input", "sendevent", "monkey", "uinput", "sm", "sms", "tcpip", "appops", "dpm", "device_config", "bmgr", "overlay", "locksettings"]
+                    .iter()
+                    .any(|w| cmd.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|x| x == *w)) =>
+        {
+            (Level::Danger, "đụng tới app, dữ liệu hoặc quyền trên điện thoại")
+        }
         Rules::J2 if cmd.contains("wmt_") && l != Level::Read => (Level::Never, "nạp lại Wi-Fi của J2 làm máy đó treo cứng"),
         Rules::J2 if cmd.contains("mmcblk") && l == Level::Change => (Level::Danger, "có thể ghi thẳng vào bộ nhớ"),
         _ => (l, why),
@@ -117,11 +146,13 @@ pub fn ask(a: Ask, limit: Option<Duration>) -> Answer {
     let mut g = m.lock().unwrap();
     g.push(Open { id: id.clone(), ask: a, hidden: false, got: None });
     show(&g);
+    busy("touch");
     let end = limit.map(|l| Instant::now() + l);
     loop {
         if let Some(i) = g.iter().position(|x| x.id == id && x.got.is_some()) {
             let r = g.remove(i).got.unwrap();
             show(&g);
+            busy("work");
             return r;
         }
         let left = end.map_or(Duration::from_secs(3600), |e| e.saturating_duration_since(Instant::now()));
@@ -391,6 +422,19 @@ pub mod tests {
             for (r, want) in [(Rules::Computer, pc), (Rules::V50s, v50s), (Rules::J2, j2)] {
                 assert_eq!(judge(cmd, r).0, want, "{cmd} {r:?}");
             }
+        }
+    }
+
+    #[test]
+    fn rules_of_this_phone() {
+        use Level::*;
+        for (cmd, want) in [
+            ("getprop ro.product.model", Read), ("pm list packages -3", Read), ("dumpsys battery", Read), ("df -h", Read),
+            ("dumpsys notification", Change), ("settings put system x 1", Change), ("getprop; svc wifi enable", Change), ("pm disable-user com.a", Danger), ("am force-stop com.a", Change),
+            ("pm uninstall com.a", Danger), ("pm clear com.a", Danger), ("sleep 3; input tap 5 5", Danger), ("rm -r /sdcard/x", Danger), ("content query --uri content://sms", Danger), ("reboot", Danger),
+            ("pm grant org.cheip.deskbot android.permission.CAMERA", Never), ("settings put secure enabled_accessibility_services x", Never), ("fastboot x", Never),
+        ] {
+            assert_eq!(judge(cmd, Rules::Phone).0, want, "{cmd}");
         }
     }
 

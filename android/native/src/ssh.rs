@@ -92,6 +92,10 @@ fn blob(public: &[u8]) -> Vec<u8> {
     put(&mut o, public);
     o
 }
+pub fn unb64(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(s).ok().filter(|b| !b.is_empty())
+}
 pub fn b64(b: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(b)

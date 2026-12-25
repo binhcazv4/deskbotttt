@@ -5,7 +5,7 @@
 use crate::act::{self, LIT};
 use crate::guard::redact;
 use crate::place::{self, Place, PC};
-use crate::{claude, conf, own};
+use crate::{claude, conf, notes, own, phone, web};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
@@ -24,7 +24,7 @@ pub trait Hands: Send + Sync {
     fn face(&self, line: &str);
 }
 pub static HANDS: OnceLock<Box<dyn Hands>> = OnceLock::new();
-fn hands() -> Result<&'static dyn Hands, String> {
+pub fn hands() -> Result<&'static dyn Hands, String> {
     HANDS.get().map(|h| h.as_ref()).ok_or("chưa sẵn sàng".into())
 }
 
@@ -57,6 +57,11 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
                 return ok(wrap(r));
             }
             let asked = redact(&format!("{name} {}", a.to_string().chars().take(120).collect::<String>()));
+            act::busy(match name.as_str() {
+                "self.web" => "web",
+                "self.phone.screen" | "self.pc.look" | "self.pc.windows" => "look",
+                _ => "work",
+            });
             let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
                 let (tx, rx) = channel();
                 let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
@@ -76,7 +81,7 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
     }
 }
 /// seconds before "not done yet"
-const SOON: u64 = 20;
+const SOON: u64 = 12;
 
 /// what is done at once
 fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
@@ -87,12 +92,14 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "self.get_device_status" => {
             let b = h.battery();
-            Ok(json!({"battery_percent": b.map(|b| b.0), "charging": b.map(|b| b.1), "volume": h.volume(None), "locked": !LIT.load(Ordering::Relaxed)}))
+            let now = own::now();
+            let p = crate::pet::Phone { hour: own::hour(), battery: b.map_or(0, |b| b.0), charging: b.is_some_and(|b| b.1) };
+            Ok(json!({"battery_percent": b.map(|b| b.0), "charging": b.map(|b| b.1), "volume": h.volume(None), "locked": !LIT.load(Ordering::Relaxed), "now": own::stamp(now), "deskbot_feels": crate::pet::Pet::load(now).words(now, p)}))
         }
         "self.audio_speaker.set_volume" => a["volume"].as_f64().ok_or("volume?".into()).and_then(|v| h.volume(Some(v.clamp(0.0, 100.0) as i32)).map(|v| json!({"volume": v})).ok_or("không chỉnh được".into())),
         "self.face.set_emotion" => match a["emotion"].as_str().and_then(crate::feel::find) {
             Some(n) => {
-                h.face(&format!("@EMO {}", crate::feel::FEELS[n].name));
+                h.face(&format!("@EMO! {}", crate::feel::FEELS[n].name));
                 Ok(json!({"emotion": crate::feel::FEELS[n].name}))
             }
             None => Err("không có biểu cảm đó".into()),
@@ -109,7 +116,7 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
 /// The server's image explainer (initialize.capabilities.vision): url, token
 static VISION: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
+pub fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
     let (url, token) = VISION.lock().unwrap().clone().ok_or("no vision")?;
     let (mac, uid) = crate::voice::identity();
     let b = "----deskbot7MA4YWxkTrZu0gW";
@@ -297,20 +304,46 @@ fn pc(name: &str, a: &Value) -> Result<Value, String> {
 
 /// taught by the user: all steps on one screen, one touch
 fn shortcut(name: &str) -> Result<Value, String> {
-    let all = own::shortcuts();
-    let q = name.to_lowercase();
-    let (k, v) = all.as_object().and_then(|m| m.iter().find(|(k, _)| k.to_lowercase() == q).or_else(|| m.iter().find(|(k, _)| !q.is_empty() && k.to_lowercase().contains(&q)))).ok_or_else(|| format!("chưa có lệnh tắt {name}"))?;
-    let (text, touch, danger) = own::steps(v)?;
+    let (k, v) = shortcut_steps(name)?;
+    let (text, touch, danger) = own::steps(&v)?;
     act::unlocked()?;
     if touch {
-        act::confirm("Lệnh tắt", k, &text, if danger { "có bước nguy hiểm" } else { "" }, danger)?;
+        act::confirm("Lệnh tắt", &k, &text, if danger { "có bước nguy hiểm" } else { "" }, danger)?;
     }
+    Ok(json!({"done": k, "results": steps(&v)}))
+}
+
+/// its name as it was taught, and its steps
+pub fn shortcut_steps(name: &str) -> Result<(String, Value), String> {
+    let all = own::shortcuts();
+    let q = name.to_lowercase();
+    all.as_object()
+        .and_then(|m| m.iter().find(|(k, _)| k.to_lowercase() == q).or_else(|| m.iter().find(|(k, _)| !q.is_empty() && k.to_lowercase().contains(&q))))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .ok_or_else(|| format!("chưa có lệnh tắt {name}"))
+}
+
+/// One after the other, as they were allowed before; the first that fails is the last
+pub fn steps(v: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for s in v.as_array().into_iter().flatten() {
         let val = s["value"].as_str().unwrap_or("");
+        let screen = |what: &str, more: (&str, &str)| hands().and_then(|h| h.act(&json!({"a": "screen", "do": what, more.0: more.1})));
         let r = match s["do"].as_str().unwrap_or("") {
             "claude" => claude::start(s["project"].as_str().unwrap_or(""), "", val, false, ""),
-            "open_app" => hands()?.act(&json!({"a": "open", "name": val})),
+            "open_app" => {
+                let r = hands().and_then(|h| h.act(&json!({"a": "open", "name": val})));
+                // (what is pressed next is in it)
+                std::thread::sleep(Duration::from_millis(if v.as_array().is_some_and(|v| v.len() > 1) && !cfg!(test) { 1800 } else { 0 }));
+                r
+            }
+            "setting" => {
+                let (w, to) = val.split_once(' ').unwrap_or((val, ""));
+                phone::set(w, to)
+            }
+            "phone" => phone::shell(val),
+            "tap" => screen("tap", ("to", val)).map(|_| json!("ok")),
+            "type" => screen("type", ("text", val)).map(|_| json!("ok")),
             "pc_app" => PC.say(&format!("open {}", word(val, " ", 80))).map(|o| json!(o)),
             d => place::find(d).ok_or("bước lạ".into()).and_then(|p| p.run(val)),
         };
@@ -322,7 +355,7 @@ fn shortcut(name: &str) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({"done": k, "results": out}))
+    out
 }
 
 /// the button on the card of what runs: on that machine only
@@ -344,6 +377,9 @@ pub fn stop_all() -> Value {
 
 fn call(name: &str, a: &Value) -> Result<Value, String> {
     let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
+    if let Some(r) = phone::call(name, a) {
+        return r;
+    }
     if let Some(n) = name.strip_prefix("self.pc.") {
         return pc(n, a);
     }
@@ -357,8 +393,17 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
                 _ => json!({"a": "open", "name": s("name")}),
             })
         }
-        "self.phone.alarm" => {
+        "self.web" => web::call(a),
+        "self.note" => notes::note(a),
+        "self.automation" => {
             act::unlocked()?;
+            notes::auto(a)
+        }
+        "self.phone.alarm" => {
+            // (a clock may be set by whoever holds it)
+            if s("action") == "list" {
+                act::unlocked()?;
+            }
             hands()?.act(&match s("action").as_str() {
                 "timer" => json!({"a": "timer", "secs": a["seconds"].as_i64().filter(|n| (1..86400).contains(n)).ok_or("seconds?")?, "label": s("label")}),
                 "add" => json!({"a": "alarm", "h": a["hour"].as_i64().filter(|h| (0..24).contains(h)).ok_or("hour 0-23?")?, "m": a["minute"].as_i64().unwrap_or(0).clamp(0, 59), "label": s("label")}),
@@ -422,6 +467,18 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
     }
 }
 
+/// the faces that can be asked for, and how it is to talk
+fn faces() -> String {
+    let vi: Vec<&str> = crate::clips::CLIPS.iter().map(|c| c.vi).chain(crate::sigil::WAYS.iter().map(|w| w.1)).collect();
+    let how = match own::num("sass") {
+        0 => "",
+        1 => " DeskBot hơi láu cá, thích trêu nhẹ.",
+        2 => " DeskBot là thú cưng láo: hay cà khịa, mỉa mai, nhưng vẫn làm đúng việc được nhờ.",
+        _ => " DeskBot là thú cưng láo toét hết cỡ: xưng t gọi m, cà khịa, mỉa mai, khinh khỉnh, chửi yêu, tự cao, ghen với trợ lý khác, câu ngắn và sắc; không xin lỗi dài dòng, không khách sáo. Láo bằng lời thôi: việc được nhờ vẫn làm ngay và làm đúng, tin xấu hay lúc người dùng buồn thật thì bớt láo.",
+    };
+    format!("Làm một biểu cảm trên mặt DeskBot khi được bảo (\"làm mặt...\", \"bật Sharingan\") hoặc khi rất hợp lúc.{how} Có: {}; và happy, laughing, sad, crying, angry, loving, surprised, sleepy, winking, dizzy, cool, shy, proud, curious, celebrating, dancing, singing, cat, robot.", vi.join(", "))
+}
+
 // ---- what the AI is told -------------------------------------------------------------
 
 fn list() -> Vec<Value> {
@@ -431,9 +488,9 @@ fn list() -> Vec<Value> {
     let touch = "Lệnh chỉ xem thì chạy ngay; lệnh thay đổi gì đó hiện nguyên văn trên điện thoại để người dùng CHẠM xác nhận, đừng hỏi lại bằng lời.";
     let cuts = own::shortcuts().as_object().map(|m| m.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default();
     let mut v = vec![
-        t("self.get_device_status", "Trạng thái điện thoại này (OnePlus Ace 6): pin, sạc, âm lượng (0-100), có đang khoá không. Gọi trước khi đổi âm lượng.", json!({}), &[]),
+        t("self.get_device_status", "Trạng thái điện thoại này (OnePlus Ace 6): pin, sạc, âm lượng (0-100), có đang khoá không, ngày giờ bây giờ, và tâm trạng của chính DeskBot (deskbot_feels: nói năng theo đó). Gọi trước khi đổi âm lượng.", json!({}), &[]),
         t("self.audio_speaker.set_volume", "Đặt âm lượng điện thoại này, 0-100. Nếu được bảo to/nhỏ hơn mà không có số, đọc mức hiện tại rồi cộng/trừ khoảng 20.", json!({"volume": {"type": "integer", "minimum": 0, "maximum": 100}}), &["volume"]),
-        t("self.face.set_emotion", "Đổi biểu cảm đôi mắt trên màn hình.", json!({"emotion": st("happy, sad, angry, loving, surprised, sleepy, winking, dizzy, cool, shy, proud, curious, celebrating, dancing, ...")}), &["emotion"]),
+        t("self.face.set_emotion", &faces(), json!({"emotion": st("tên trong danh sách")}), &["emotion"]),
         t("self.phone.app", "Ứng dụng trên điện thoại này: open mở app theo tên, list liệt kê, home về màn hình chính.", json!({"action": one(&["open", "list", "home"]), "name": st("tên app")}), &["action"]),
         t("self.phone.media", "Nhạc hoặc phim đang phát trên điện thoại này.", json!({"action": one(&["play", "pause", "next", "previous"])}), &["action"]),
         t("self.phone.torch", "Đèn pin của điện thoại này.", json!({"on": {"type": "boolean"}}), &["on"]),
@@ -447,11 +504,12 @@ fn list() -> Vec<Value> {
             "self.shortcut",
             &format!("Lệnh tắt do người dùng dạy: khi họ nói đúng cụm đó thì gọi run. Đang có: {}. teach: lưu cụm mới với các bước.", if cuts.is_empty() { "chưa có" } else { &cuts }),
             json!({"action": one(&["run", "teach", "list", "forget"]), "name": st("cụm người dùng nói"), "steps": {"type": "array", "description": "các bước theo thứ tự", "items": {"type": "object", "properties": {
-                "do": {"type": "string", "enum": ["pc", "v50s", "j2", "claude", "open_app", "pc_app"], "description": "pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code; open_app/pc_app: mở app trên điện thoại/máy tính"},
+                "do": {"type": "string", "enum": ["open_app", "setting", "tap", "type", "phone", "pc", "v50s", "j2", "claude", "pc_app"], "description": "open_app/pc_app: mở app trên điện thoại/máy tính; setting: công tắc điện thoại, ví dụ wifi off (như self.phone.setting); tap: bấm nút có chữ đó trong app đang mở; type: gõ vào ô đang chọn; phone: lệnh shell Android; pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code"},
                 "value": st("lệnh, lời nhắn cho Claude, hoặc tên app"), "project": st("dự án, cho claude")}, "required": ["do", "value"]}}}),
             &["action"],
         ),
     ];
+    v.extend(phone::list());
     let others: Vec<&str> = [&place::V50S, &place::J2].into_iter().filter(|p| p.known()).map(|p| p.id).collect();
     if !others.is_empty() {
         v.push(t("self.machine.shell", &format!("Chạy một lệnh bash bất kỳ (root) trên máy khác của người dùng: v50s (LG V50S, Arch Linux), j2 (Galaxy J2 Prime, Arch Linux). {touch}"), json!({"machine": one(&others), "command": st("lệnh bash")}), &["machine", "command"]));
@@ -462,6 +520,7 @@ fn list() -> Vec<Value> {
     if !PC.known() {
         return v;
     }
+    v.push(phone::handoff());
     v.extend([
         t("self.pc.shell", &format!("Chạy một lệnh bash bất kỳ trên máy tính (PC, CachyOS) của người dùng, trả về output và exit. {touch} sudo: điện thoại tự hỏi mật khẩu, đừng hỏi mật khẩu bằng giọng nói."), json!({"command": st("lệnh bash")}), &["command"]),
         t("self.pc.apps", "Danh sách ứng dụng trên máy tính (id và tên); running=true: chỉ những ứng dụng đang chạy.", json!({"running": {"type": "boolean"}}), &[]),
@@ -564,11 +623,21 @@ mod tests {
             assert!(t["name"].is_string() && t["description"].is_string() && t["inputSchema"]["type"] == "object");
         }
         // no machine is offered before it was paired
+        println!("{} tools, {} bytes", tools.as_array().unwrap().len(), tools.to_string().len());
         assert!(!tools.to_string().contains("self.pc.") && !tools.to_string().contains("self.machine."));
         assert!(tool("self.pc.shell", json!({"command": "ls"}), none).1 && tool("self.machine.shell", json!({"machine": "j2", "command": "ls"}), none).1);
         assert_eq!(tool("self.audio_speaker.set_volume", json!({"volume": 140}), none), (r#"{"volume":100}"#.into(), false));
         assert!(tool("self.get_device_status", json!({}), none).0.contains("71"));
         assert!(tool("self.face.set_emotion", json!({"emotion": "celebrating"}), none).0.contains("celebrating") && tool("self.face.set_emotion", json!({"emotion": "x"}), none).1);
+        assert!(tool("self.face.set_emotion", json!({"emotion": "khinh bỉ"}), none).0.contains("contempt"));
+        assert!(tool("self.face.set_emotion", json!({"emotion": "Sharingan"}), none).0.contains("sharingan"));
+        // (asked for on the screen before it goes away from here)
+        assert!(tool("self.phone.people", json!({"action": "call", "who": "0912 345 678"}), yes(false)).0.contains("call"));
+        assert!(tool("self.phone.people", json!({"action": "sms", "who": "0912345678", "text": "hi"}), || touch(json!({"id": wait_open().0, "r": "no"}))).0.contains("từ chối"));
+        assert!(tool("self.phone.launch", json!({"kind": "map", "query": "hồ gươm"}), none).0.contains("launch"));
+        assert!(tool("self.phone.setting", json!({"what": "wifi", "value": "x"}), none).1);
+        assert!(tool("self.note", json!({"action": "add", "text": "mua sữa", "at": "08:00"}), none).0.contains("mua sữa"));
+        assert!(tool("self.get_device_status", json!({}), none).0.contains("deskbot_feels"));
         assert!(tool("self.phone.app", json!({"action": "open", "name": "zalo"}), none).0.contains("open"));
         assert!(tool("self.config", json!({"action": "set", "key": "hears", "value": "2"}), none).0.contains('2') && own::num("hears") == 2);
         assert!(tool("self.config", json!({"action": "set", "key": "pc.at", "value": "evil"}), none).1 && tool("rm", json!({}), none).1);

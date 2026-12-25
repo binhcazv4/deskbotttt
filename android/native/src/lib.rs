@@ -18,13 +18,16 @@ pub mod mdns;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod opus;
+pub mod notes;
 pub mod own;
 pub mod pet;
+pub mod phone;
 pub mod place;
 pub mod react;
 pub mod ssh;
 pub mod tools;
 pub mod voice;
+pub mod web;
 
 #[cfg(any(target_os = "android", looked_at))]
 mod audio;
@@ -95,6 +98,13 @@ mod native {
         if on != 0 {
             claude::lit();
         }
+    }
+
+    /// something happened on the phone (notes.rs)
+    #[no_mangle]
+    extern "system" fn Java_org_cheip_deskbot_Native_event(mut env: JNIEnv, _: JClass, s: JString) {
+        let s = java::text(&mut env, &s);
+        let _ = std::thread::Builder::new().name("event".into()).spawn(move || crate::notes::event(&s));
     }
 
     /// {"id": .., "r": "yes", ..}: a touch on a card

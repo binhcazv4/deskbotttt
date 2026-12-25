@@ -1048,6 +1048,10 @@ impl Face {
                 self.island.feel = n;
                 self.tick();
             }
+        } else if let Some(n) = arg("@SHOW ") {
+            // (only if it has nothing else to do)
+            let n = feel::find(n).unwrap_or(0);
+            self.show(n, long(n));
         } else if let Some(t) = arg("@SAID ") {
             let d = React::deed(t);
             self.deed(d);

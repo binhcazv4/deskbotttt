@@ -68,7 +68,7 @@ pub fn set(k: &str, v: Value) -> Result<Value, String> {
     Ok(json!({"key": k, "value": now}))
 }
 
-fn local(t: i64) -> libc::tm {
+pub fn local(t: i64) -> libc::tm {
     let t = t as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };
@@ -76,6 +76,17 @@ fn local(t: i64) -> libc::tm {
 }
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+/// back to seconds; days beyond the month's end are the next month's
+pub fn since(t: &libc::tm) -> i64 {
+    let mut t = *t;
+    unsafe { libc::mktime(&mut t) as i64 }
+}
+/// "2026-12-25 18:30, thứ sáu"
+pub fn stamp(t: i64) -> String {
+    let t = local(t);
+    let day = ["chủ nhật", "thứ hai", "thứ ba", "thứ tư", "thứ năm", "thứ sáu", "thứ bảy"][t.tm_wday.clamp(0, 6) as usize];
+    format!("{}-{:02}-{:02} {:02}:{:02}, {day}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min)
 }
 /// day/month hour:minute
 pub fn clock(t: i64) -> String {
@@ -112,7 +123,7 @@ pub fn put_shortcut(name: &str, v: Value) -> Result<(), String> {
     std::fs::write(&new, all.to_string()).and_then(|_| std::fs::rename(new, path)).map_err(|e| e.to_string())
 }
 
-const DOES: [(&str, &str); 6] = [("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
+const DOES: [(&str, &str); 10] = [("phone", "Điện thoại"), ("setting", "Công tắc điện thoại"), ("tap", "Bấm trên điện thoại nút"), ("type", "Gõ trên điện thoại"), ("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
 
 /// the steps as the screen shows them, whether one needs a touch, whether one is dangerous
 pub fn steps(v: &Value) -> Result<(String, bool, bool), String> {
@@ -125,7 +136,13 @@ pub fn steps(v: &Value) -> Result<(String, bool, bool), String> {
         if val.is_empty() {
             return Err("có bước trống".into());
         }
-        if let Some(rules) = crate::place::find(d).map(|p| p.rules) {
+        if d == "setting" {
+            let (w, to) = val.split_once(' ').unwrap_or((val, ""));
+            crate::phone::switch(w, to)?;
+        }
+        touch |= d == "tap" && crate::phone::heavy(val);
+        let rules = if d == "phone" { Some(act::Rules::Phone) } else { crate::place::find(d).map(|p| p.rules) };
+        if let Some(rules) = rules {
             let (l, why) = if rules == act::Rules::Computer { classify(val) } else { act::judge(val, rules) };
             match l {
                 Level::Never => return Err(format!("không nhận bước {val}: {why}")),
@@ -163,7 +180,9 @@ mod tests {
     fn taught() {
         assert_eq!(steps(&json!([{"do": "claude", "value": "xem lỗi", "project": "v50s"}, {"do": "pc", "value": "rm a"}])).unwrap(), ("Claude (v50s): xem lỗi\nMáy tính: rm a".into(), true, true));
         assert_eq!(steps(&json!([{"do": "open_app", "value": "zalo"}, {"do": "j2", "value": "uptime"}])).unwrap().1, false);
-        for bad in [json!([]), json!([{"do": "x", "value": "a"}]), json!([{"do": "pc", "value": " "}]), json!([{"do": "v50s", "value": "sgdisk a"}]), json!("ls")] {
+        assert_eq!(steps(&json!([{"do": "setting", "value": "wifi off"}, {"do": "tap", "value": "Phát"}, {"do": "phone", "value": "getprop ro.product.model"}])).unwrap().1, false);
+        assert_eq!(steps(&json!([{"do": "tap", "value": "Gửi"}])).unwrap().1, true);
+        for bad in [json!([{"do": "setting", "value": "wifi maybe"}]), json!([{"do": "phone", "value": "appops set org.cheip.deskbot X allow"}]), json!([]), json!([{"do": "x", "value": "a"}]), json!([{"do": "pc", "value": " "}]), json!([{"do": "v50s", "value": "sgdisk a"}]), json!("ls")] {
             assert!(steps(&bad).is_err(), "{bad}");
         }
     }

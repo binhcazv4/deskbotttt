@@ -1116,12 +1116,16 @@ impl Island {
                 let (ts, tc) = t.sin_cos();
                 let over = bw * (ts / tc).abs();
                 let y = -bh + 2.0 * bh * up - (1.0 - (up / 0.06).min(1.0)) * over;
-                let hh = bh * up + over + 2.0;
-                p.push(Piece { c: at(hh * ts, y - hh * tc), b: (bw * 1.35 + 2.0, hh), r: 0.5, rot: rot + t, k, ..Default::default() });
+                // (a disc is large: no more black than it needs, or it lies on
+                // the body's edge)
+                let hh = mix(bh * up + over + 2.0, (bh + y * tc).max(0.0) / 2.0 + 0.5, disc);
+                let w = mix(bw * 1.35 + 2.0, bw + (y * ts).abs() + 0.5, disc);
+                p.push(Piece { c: at(hh * ts, y - hh * tc), b: (w, hh), r: 0.5, rot: rot + t, k, ..Default::default() });
             }
             if low > 0.004 {
                 let r = 1.75 * bw;
-                p.push(Piece { c: at(0.0, bh - 2.0 * bh * low + r), b: (r, r), r, k, ..Default::default() });
+                let hh = mix(r, bh * low + 0.5, disc);
+                p.push(Piece { c: at(0.0, bh - 2.0 * bh * low + hh), b: (mix(r, bw + 0.5, disc), hh), r: mix(r, 0.5, disc).min(hh), rot: rot * disc, k, ..Default::default() });
             }
             out.push(Layer { col: BLACK, p });
         }

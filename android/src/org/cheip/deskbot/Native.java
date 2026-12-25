@@ -19,14 +19,18 @@ final class Native {
         System.loadLibrary("deskbot");
     }
 
-    private static boolean begun;
+    private static volatile boolean begun;
 
     private Native() {}
 
     /** once, before anything else: where its settings are */
-    static void begin(String dir) {
+    static synchronized void begin(String dir) {
         if (!begun) start(dir);
         begun = true;
+    }
+
+    static boolean begun() {
+        return begun;
     }
 
     private static native void start(String dir);
@@ -41,6 +45,8 @@ final class Native {
     static native void screen(boolean on);
     /** what was touched on a card (act.rs) */
     static native void answer(String json);
+    /** something happened: "start", "clock", "charging", "notice {..}" (auto.rs) */
+    static native void event(String s);
     static native String test(String s);
 
     static SurfaceControl layer(SurfaceControl parent, int w, int h) {

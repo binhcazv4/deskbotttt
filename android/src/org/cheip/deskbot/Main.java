@@ -3,6 +3,7 @@ package org.cheip.deskbot;
 import android.Manifest;
 import android.app.Activity;
 import android.app.role.RoleManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -17,7 +18,10 @@ import android.widget.TextView;
 /** What DeskBot still needs from the user, and nothing else. */
 public final class Main extends Activity {
     private TextView text;
-    private Button assistant, over, mic;
+    private Button assistant, over, mic, debug, more, notices;
+    /** only for what is asked of it; nothing else needs them */
+    private static final String[] MORE = {Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS,
+            Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR, Manifest.permission.POST_NOTIFICATIONS};
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -43,7 +47,42 @@ public final class Main extends Activity {
         mic.setText("Cho phép dùng micro");
         mic.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1));
         l.addView(mic);
+        more = new Button(this);
+        more.setText("Cho dùng danh bạ, gọi, nhắn tin, lịch, nhắc việc");
+        more.setOnClickListener(v -> requestPermissions(MORE, 2));
+        l.addView(more);
+        notices = new Button(this);
+        notices.setText("Cho đọc thông báo");
+        notices.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, new ComponentName(this, Ring.class).flattenToString())));
+        l.addView(notices);
+        debug = new Button(this);
+        debug.setText("Nối gỡ lỗi (để bấm hộ, đổi Wi-Fi, độ sáng…)");
+        debug.setOnClickListener(v -> join());
+        l.addView(debug);
         setContentView(l);
+    }
+
+    /** the phone's own dialog asks; then it may switch its accessibility service on and off by itself */
+    private void join() {
+        debug.setEnabled(false);
+        debug.setText("Bấm \"Luôn cho phép\" trong hộp thoại vừa hiện…");
+        new Thread(() -> {
+            String r;
+            try {
+                r = new String(Adb.run(this, "shell:pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS 2>&1 | head -c 300", 20, true),
+                        java.nio.charset.StandardCharsets.UTF_8).trim();
+                if (!r.isEmpty()) r = "Nối được rồi, nhưng máy chưa cho đổi cài đặt: " + r;
+            } catch (java.io.IOException e) {
+                r = "Chưa nối được: " + e.getMessage();
+            }
+            String say = r;
+            runOnUiThread(() -> {
+                debug.setEnabled(true);
+                debug.setText(say.isEmpty() ? "Đã nối gỡ lỗi" : say + "\n(bấm để thử lại)");
+                if (say.isEmpty()) debug.setVisibility(View.GONE);
+            });
+        }).start();
     }
 
     @Override protected void onResume() {
@@ -54,8 +93,14 @@ public final class Main extends Activity {
         assistant.setVisibility(on ? View.GONE : View.VISIBLE);
         over.setVisibility(floats ? View.GONE : View.VISIBLE);
         mic.setVisibility(hears ? View.GONE : View.VISIBLE);
+        boolean all = true;
+        for (String p : MORE) all &= checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+        more.setVisibility(all ? View.GONE : View.VISIBLE);
+        notices.setVisibility(getSystemService(android.app.NotificationManager.class)
+                .isNotificationListenerAccessGranted(new ComponentName(this, Ring.class)) ? View.GONE : View.VISIBLE);
+        debug.setVisibility(Adb.mayWrite(this) ? View.GONE : View.VISIBLE);
         text.setText(on && hears && floats
-                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nGiữ yên: nói tới khi thả.\nKéo: dời đi chỗ khác.\n"
+                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nGiữ yên: nói tới khi thả.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
                 : "DeskBot còn cần:");
     }
 

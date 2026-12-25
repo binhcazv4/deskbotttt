@@ -243,7 +243,12 @@ final class Island implements SurfaceHolder.Callback2 {
 
     static void buzz() {
         Brain.MAIN.post(() -> {
-            if (me != null) me.pad.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            Context b = Brain.service();
+            if (me != null && Brain.lit()) me.pad.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            // (in the dark a window does not shake)
+            else if (b != null) b.getSystemService(android.os.Vibrator.class).vibrate(
+                    android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK),
+                    android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_COMMUNICATION_REQUEST));
         });
     }
 

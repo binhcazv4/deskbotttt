@@ -2,7 +2,8 @@
 <!-- DeskBot for the OnePlus Ace 6: a head that looks in over the edge of the
      screen. It is the phone's assistant (VoiceInteractionService): the system
      keeps it alive and lets it use the microphone and open apps from the
-     background. It is seen in floating windows. No accessibility service. -->
+     background. It is seen in floating windows. Its accessibility service is
+     switched on only while it does something in another app (Reach.java). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.cheip.deskbot">
 
@@ -13,6 +14,22 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- a talk that goes on when the screen is off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- reminders -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- people, messages, the calendar: each asked for in the app -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- given over adb only: to switch Reach on and off -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- to open an app by its name -->
     <queries>
@@ -52,6 +69,35 @@
              filter so that no app picks it -->
         <service
             android:name=".Ears"
+            android:exported="false" />
+
+        <service
+            android:name=".Reach"
+            android:exported="false"
+            android:label="DeskBot"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/reach" />
+        </service>
+        <service
+            android:name=".Ring"
+            android:exported="false"
+            android:label="DeskBot"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".Stay"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <receiver
+            android:name=".Clock"
             android:exported="false" />
 
         <!-- in its own process: what it needs is gone when it closes -->
