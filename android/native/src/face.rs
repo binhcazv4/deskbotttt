@@ -12,7 +12,7 @@ use crate::gpu::{Gl, Paper};
 use crate::island::{clip, style, Hears, Island, Mood, Place, Talks};
 use crate::life::{Event, Life};
 use crate::pet::{self, Deed, Pet};
-use crate::react::React;
+use crate::react::{self, React};
 use crate::voice::Ev;
 use crate::{conf, device, java, own, sys::*, tools};
 use jni::objects::GlobalRef;
@@ -1038,16 +1038,7 @@ impl Face {
             }
         } else if let Some(n) = arg("@EMO! ") {
             // asked for: it is seen, whatever else goes on
-            let n = feel::find(n).unwrap_or(0);
-            self.pinned = now() + (long(n) * 1e9) as i64 + 2500 * MS;
-            if self.wait.is_some() {
-                self.face_waits(n, 6000);
-            } else if self.island.mood == Mood::Idle {
-                self.show(n, long(n));
-            } else {
-                self.island.feel = n;
-                self.tick();
-            }
+            self.asked(feel::find(n).unwrap_or(0));
         } else if let Some(n) = arg("@SHOW ") {
             // (only if it has nothing else to do)
             let n = feel::find(n).unwrap_or(0);
@@ -1055,7 +1046,10 @@ impl Face {
         } else if let Some(t) = arg("@SAID ") {
             let d = React::deed(t);
             self.deed(d);
-            if let (Some(n), true) = (self.react.heard(t), self.wait.is_some()) {
+            let dice = self.rand() as usize;
+            if let Some(n) = react::wanted(t, dice) {
+                self.asked(n);
+            } else if let (Some(n), true) = (self.react.heard(t), self.wait.is_some()) {
                 self.face_waits(n, 1900);
             }
         } else if let Some(w) = s.strip_prefix("@BUSY") {
@@ -1116,6 +1110,19 @@ impl Face {
             if self.island.mood == Mood::Idle && left > 0.5 {
                 self.show(was, left.max(3.0));
             }
+        }
+    }
+
+    /// a face that was asked for
+    fn asked(&mut self, n: usize) {
+        self.pinned = now() + (long(n) * 1e9) as i64 + 2500 * MS;
+        if self.wait.is_some() {
+            self.face_waits(n, 6000);
+        } else if self.island.mood == Mood::Idle {
+            self.show(n, long(n));
+        } else {
+            self.island.feel = n;
+            self.tick();
         }
     }
 

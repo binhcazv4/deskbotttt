@@ -328,6 +328,40 @@ fn signs(text: &str) -> Option<&'static [&'static str]> {
     SIGNS.iter().find(|s| s.0.iter().any(|c| text.contains(c))).map(|s| s.1)
 }
 
+/// Eyes that the user asks for by name, as the server writes them down when it
+/// is said in Vietnamese ("Sharingan" became "sau này gà"); the longer first
+const EYES: [Row; 13] = [
+    (&["rinne sharingan", "rin nê sharingan", "mắt kaguya", "mắt thứ ba"], &["rinnesharingan"]),
+    (&["rinnegan sáu phẩy", "luân hồi nhãn sáu phẩy", "rinnegan của sasuke", "rinnegan có phẩy"], &["rinnetomoe"]),
+    (&["mắt vĩnh cửu", "nhãn vĩnh cửu", "sharingan vĩnh cửu", "mangekyou vĩnh cửu", "mangekyo vĩnh cửu", "vạn hoa đồng vĩnh cửu"], &["eternal"]),
+    (&["mangekyou", "mangekyo", "mangekyō", "man ghê ky ô", "man ghê kyo", "man gê kyo", "măng ghê kyo", "măng ghê ky ô", "vạn hoa đồng", "mắt itachi", "mắt của itachi"], &["mangekyou"]),
+    (&["rinnegan", "rinegan", "rin nê gan", "rin ne gan", "ri nê gan", "ri nê găng", "rin nê găng", "luân hồi nhãn", "luân hồi nhẫn", "mắt luân hồi", "mắt tím", "mắt pain", "mắt nagato"], &["rinnegan"]),
+    (
+        &["sharingan", "saringan", "xaringan", "sha rin gan", "sa rin gan", "sa ri gan", "xa rin gan", "xa ri gan", "sa rin găng", "sa ri găng", "xa rin găng", "sha rin găng", "sau này gà", "sau này gan", "mất sơ ghé", "mắt sơ ghé", "tả luân nhãn", "mắt đỏ", "uchiha", "u chi ha", "mắt sasuke", "mắt của sasuke"],
+        &["sharingan"],
+    ),
+    (&["byakugan", "bia cu gan", "bi a ku gan", "bya ku gan", "bạch nhãn", "mắt trắng", "mắt hinata", "mắt neji"], &["byakugan"]),
+    (&["lục nhãn", "lục nhẫn", "sáu mắt", "six eyes", "mắt gojo", "mắt của gojo", "mắt satoru", "mắt xanh"], &["sixeyes"]),
+    (&["geass", "ghi át", "gi át", "mắt lelouch"], &["geass"]),
+    (&["shinigami", "mắt tử thần", "mắt thần chết"], &["shinigami"]),
+    (&["mắt ghoul", "mắt gun", "mắt kaneki", "kaneki"], &["ghoul"]),
+    (&["mắt tiến hoá", "mắt tiến hóa", "tiến hoá mắt", "tiến hóa mắt", "tiến hoá đi", "tiến hóa đi", "biến hình đi", "mắt biến hình"], &["awakening"]),
+    (&["đổi mắt", "đổi con mắt", "mắt khác", "mắt anime"], FAMOUS),
+];
+
+/// A face that is asked for, in what the user said: no need to wait for the AI
+pub fn wanted(text: &str, dice: usize) -> Option<usize> {
+    if let Some(p) = known(&EYES, text) {
+        return feel::find(p[dice % p.len()]);
+    }
+    // "làm mặt khinh bỉ đi"
+    let t = text.to_lowercase();
+    let from = ["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "biểu cảm"].iter().find_map(|w| t.find(w).map(|a| a + w.len()))?;
+    let t = format!(" {} ", t[from..].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let c = crate::clips::CLIPS.iter().filter(|c| t.contains(&format!(" {} ", c.vi.to_lowercase()))).max_by_key(|c| c.vi.len())?;
+    feel::find(c.name)
+}
+
 type Row = (&'static [&'static str], &'static [&'static str]);
 
 fn words(text: &str) -> Option<&'static [&'static str]> {
@@ -380,6 +414,23 @@ mod tests {
         }
         for (w, _) in CUES.iter().chain(&SAYS).chain(&HEARS) {
             assert!(w.iter().all(|w| *w == w.to_lowercase() && !w.contains("  ")), "{w:?}");
+        }
+    }
+
+    #[test]
+    fn asked_for_by_voice() {
+        let name = |s: &str| wanted(s, 3).map(|n| FEELS[n].name);
+        for (s, n) in [
+            ("Sau này gà đâu?", "sharingan"), ("Ừ, mất sơ ghé đâu.", "sharingan"), ("Mắt đỏ đâu rồi?", "sharingan"), ("Cái mắt mà mắt của Uchiha", "sharingan"), ("Lục nhãn đâu?", "sixeyes"),
+            ("bật Rinne Sharingan lên", "rinnesharingan"), ("Mangekyou Sharingan", "mangekyou"), ("rinnegan sáu phẩy", "rinnetomoe"), ("đổi mắt đi", "rinnegan"), ("Làm mặt khinh bỉ đi!", "contempt"),
+        ] {
+            assert_eq!(name(s), Some(n), "{s}");
+        }
+        for s in ["t mất đồ rồi", "sau này tính", "mặt trời", "ok", "", "làm mặt", "mắt t đau quá"] {
+            assert_eq!(name(s), None, "{s}");
+        }
+        for (w, n) in &EYES {
+            assert!(w.iter().all(|w| *w == w.to_lowercase()) && n.iter().all(|n| feel::find(n).is_some()), "{n:?}");
         }
     }
 

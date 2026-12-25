@@ -27,9 +27,14 @@ public final class Clock extends BroadcastReceiver {
     static void at(Context c, long ms) {
         AlarmManager a = c.getSystemService(AlarmManager.class);
         PendingIntent p = PendingIntent.getBroadcast(c, 0, new Intent(c, Clock.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        long hour = 60 * 60_000;
         if (ms <= 0) a.cancel(p);
-        else if (a.canScheduleExactAlarms()) a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, p);
-        else a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, p);
+        // ColorOS lets an exact alarm come late, by up to three quarters of
+        // the time until then (an hour at most), but not one like the clock's own. That one has a sign beside the
+        // time, so only for the last hours: until then it is asked again (notes.rs)
+        else if (ms - System.currentTimeMillis() > 2 * hour) a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms - hour * 3 / 2, p);
+        else a.setAlarmClock(new AlarmManager.AlarmClockInfo(ms,
+                PendingIntent.getActivity(c, 0, new Intent(c, Main.class), PendingIntent.FLAG_IMMUTABLE)), p);
     }
 
     static void ring(Context c, String title, String text) {
