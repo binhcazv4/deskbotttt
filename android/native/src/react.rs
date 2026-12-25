@@ -101,7 +101,7 @@ static HEARS: [(&[&str], &[&str]); 12] = [
     (&["im đi", "im", "câm", "nín", "ồn quá"], &["turnaway", "deaf", "gritting", "judging"]),
     (&["siri", "alexa", "chatgpt", "gemini", "google"], &["jealous", "contempt", "sideeye"]),
     (&["yêu m", "thương m", "thích m", "nhớ m", "người yêu"], &["skipbeat", "flattered", "coveredeyes", "nuzzle"]),
-    (&["giỏi", "thông minh", "dễ thương", "đáng yêu", "đẹp", "xịn", "cute", "đỉnh"], &["flattered", "showoff", "smug", "victorious", "skipbeat"]),
+    (&["giỏi", "thông minh", "dễ thương", "đáng yêu", "đẹp", "xịn", "cute", "đỉnh"], &["flattered", "showoff", "smug", "victorious", "skipbeat", "ticklish"]),
     (&["cảm ơn", "cám ơn", "thank"], &["smug", "showoff", "flattered", "yeahright"]),
     (&["xin lỗi", "sorry"], &["turnaway", "judging", "doubtful", "sulky"]),
     (&["buồn", "khóc", "mệt", "chán", "cô đơn", "thất tình"], &["pitying", "nuzzle", "attentive", "coaxing"]),
@@ -114,14 +114,14 @@ const HMM: &[&str] = &["judging", "sizeup", "sideeye", "doubtful", "nosy", "yeah
 
 /// It waits for something: for an answer, for what a tool does
 const WAITS: [(&str, &[&str]); 5] = [
-    ("", &["thinking", "wondering", "calculating", "counting", "crosseyed", "daydream", "observing", "sizeup"]),
-    ("web", &["searching", "reading", "nosy", "byakugan", "observing"]),
-    ("work", &["working", "focused", "robot", "calculating", "laggy", "magic"]),
+    ("", &["thinking", "wondering", "calculating", "counting", "crosseyed", "daydream", "observing", "sizeup", "chasefly", "hiccup", "peeking", "singing", "slowclap", "holdlaugh"]),
+    ("web", &["searching", "reading", "nosy", "byakugan", "observing", "sizeup", "doubtful"]),
+    ("work", &["working", "focused", "robot", "calculating", "laggy", "magic", "boiling", "gritting", "hyped"]),
     ("look", &["byakugan", "reading", "sizeup", "sixeyes", "observing"]),
     ("touch", &["waiting", "pleading", "coaxing", "sideeye", "judging", "peeking"]),
 ];
 /// and it is taking long
-const LONG: &[&str] = &["bored", "whatever", "soulout", "sleepwalk", "yawning", "judging", "laggy", "counting", "deaf"];
+const LONG: &[&str] = &["bored", "whatever", "soulout", "sleepwalk", "yawning", "judging", "laggy", "counting", "deaf", "nodoff", "playdead", "sneeze", "chasefly", "lurking"];
 
 /// Words of a sentence (whole words, small letters) and the faces they bring;
 /// the first that is found counts, so what is said about a feeling ("đừng
@@ -191,6 +191,8 @@ pub struct React {
     pool: usize,
     /// how sharp its tongue is, 0..3
     pub sass: u8,
+    /// rare eyes may come by themselves
+    pub rare: bool,
 }
 
 /// it is not seen again before so many others
@@ -200,7 +202,7 @@ const SPEED: usize = 16;
 
 impl React {
     pub fn new(seed: u32) -> React {
-        React { seed: seed | 1, last: VecDeque::new(), pool: 0, sass: 3 }
+        React { seed: seed | 1, last: VecDeque::new(), pool: 0, sass: 3, rare: true }
     }
     fn dice(&mut self, of: u32) -> u32 {
         self.seed ^= self.seed << 13;
@@ -225,15 +227,18 @@ impl React {
         }
         n
     }
+    /// rare eyes, unless they were there a moment ago
+    fn gacha(&mut self) -> Option<usize> {
+        let name = crate::luck::rare(self.dice(100));
+        let n = feel::find(name)?;
+        (!self.last.contains(&n)).then(|| self.one_of(&[name]))
+    }
     /// out of ten times, how often the sharp one
     fn sharp(&mut self) -> bool {
         let often = [0, 2, 4, 6][self.sass.min(3) as usize];
         self.dice(10) < often
     }
     fn mood(&mut self) -> usize {
-        if self.sass >= 2 && DARK.contains(&POOLS[self.pool].0) && self.dice(9) == 0 {
-            return self.one_of(FAMOUS);
-        }
         let n = self.pool;
         if self.sharp() { self.one_of(SHARP[n].1) } else { self.one_of(POOLS[n].1) }
     }
@@ -251,6 +256,17 @@ impl React {
 
     /// this sentence is said now
     pub fn sentence(&mut self, text: &str) -> usize {
+        // the eyes change altogether: one sentence of fifteen or so, sooner when it
+        // mocks somebody, never when there is something to be sad about
+        let sad = ["sad", "crying", "sleepy"].contains(&POOLS[self.pool].0) || known(&CUES[..1], text).is_some();
+        if self.rare && self.sass > 0 && !sad {
+            let mocks = DARK.contains(&POOLS[self.pool].0) || known(&SAYS[..9], text).is_some();
+            if self.dice(if mocks { 7 } else { 20 }) == 0 {
+                if let Some(n) = self.gacha() {
+                    return n;
+                }
+            }
+        }
         if let Some(p) = signs(text).or_else(|| words(text)) {
             return self.one_of(p);
         }
@@ -312,6 +328,11 @@ impl React {
 
     /// it waits: for what ("", web, work, look, touch), for how many seconds now
     pub fn waits(&mut self, what: &str, secs: f32) -> usize {
+        if self.rare && self.dice(14) == 0 {
+            if let Some(n) = self.gacha() {
+                return n;
+            }
+        }
         if secs > 7.0 && self.dice(3) > 0 {
             return self.one_of(LONG);
         }
@@ -346,20 +367,25 @@ const EYES: [Row; 13] = [
     (&["shinigami", "mắt tử thần", "mắt thần chết"], &["shinigami"]),
     (&["mắt ghoul", "mắt gun", "mắt kaneki", "kaneki"], &["ghoul"]),
     (&["mắt tiến hoá", "mắt tiến hóa", "tiến hoá mắt", "tiến hóa mắt", "tiến hoá đi", "tiến hóa đi", "biến hình đi", "mắt biến hình"], &["awakening"]),
-    (&["đổi mắt", "đổi con mắt", "mắt khác", "mắt anime"], FAMOUS),
+    (&["đổi mắt", "đổi con mắt", "mắt khác", "mắt anime", "mắt hiếm", "quay mắt", "quay gacha", "gacha"], FAMOUS),
 ];
 
-/// A face that is asked for, in what the user said: no need to wait for the AI
-pub fn wanted(text: &str, dice: usize) -> Option<usize> {
+/// What is asked for, in what the user said: no need to wait for the AI
+pub enum Wish {
+    Face(usize),
+    /// any of the rare eyes: chance decides (luck.rs)
+    Any,
+}
+pub fn wanted(text: &str) -> Option<Wish> {
     if let Some(p) = known(&EYES, text) {
-        return feel::find(p[dice % p.len()]);
+        return if p.len() > 1 { Some(Wish::Any) } else { feel::find(p[0]).map(Wish::Face) };
     }
     // "làm mặt khinh bỉ đi"
     let t = text.to_lowercase();
     let from = ["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "biểu cảm"].iter().find_map(|w| t.find(w).map(|a| a + w.len()))?;
     let t = format!(" {} ", t[from..].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
     let c = crate::clips::CLIPS.iter().filter(|c| t.contains(&format!(" {} ", c.vi.to_lowercase()))).max_by_key(|c| c.vi.len())?;
-    feel::find(c.name)
+    feel::find(c.name).map(Wish::Face)
 }
 
 type Row = (&'static [&'static str], &'static [&'static str]);
@@ -419,10 +445,10 @@ mod tests {
 
     #[test]
     fn asked_for_by_voice() {
-        let name = |s: &str| wanted(s, 3).map(|n| FEELS[n].name);
+        let name = |s: &str| wanted(s).map(|n| match n { Wish::Face(n) => FEELS[n].name, Wish::Any => "any" });
         for (s, n) in [
             ("Sau này gà đâu?", "sharingan"), ("Ừ, mất sơ ghé đâu.", "sharingan"), ("Mắt đỏ đâu rồi?", "sharingan"), ("Cái mắt mà mắt của Uchiha", "sharingan"), ("Lục nhãn đâu?", "sixeyes"),
-            ("bật Rinne Sharingan lên", "rinnesharingan"), ("Mangekyou Sharingan", "mangekyou"), ("rinnegan sáu phẩy", "rinnetomoe"), ("đổi mắt đi", "rinnegan"), ("Làm mặt khinh bỉ đi!", "contempt"),
+            ("bật Rinne Sharingan lên", "rinnesharingan"), ("Mangekyou Sharingan", "mangekyou"), ("rinnegan sáu phẩy", "rinnetomoe"), ("đổi mắt đi", "any"), ("quay gacha đi", "any"), ("Làm mặt khinh bỉ đi!", "contempt"),
         ] {
             assert_eq!(name(s), Some(n), "{s}");
         }
@@ -485,6 +511,7 @@ mod tests {
     #[test]
     fn the_face_changes_in_a_long_sentence() {
         let mut r = React::new(3);
+        r.rare = false;
         let b = r.beats("Haha, câu này hay phết đấy, nhưng mà thôi kệ m chứ, t đi ngủ đây.");
         let n: Vec<_> = b.iter().map(|b| FEELS[b.1].name).collect();
         assert!(b.len() >= 2 && b[0].0 == 0 && b.windows(2).all(|w| w[1].0 >= w[0].0 + 1300), "{b:?}");
@@ -517,6 +544,6 @@ mod tests {
         let not: Vec<_> = FEELS.iter().map(|f| f.name).filter(|n| !used.contains(n)).collect();
         println!("{} used, not: {not:?}", used.len());
         assert!(used.len() >= 175, "{} only; not: {not:?}", used.len());
-        assert!(crate::clips::CLIPS.iter().all(|c| used.contains(c.name)), "{not:?}");
+        assert!(crate::clips::CLIPS.iter().all(|c| used.contains(c.name) || c.name == "lightsout"), "{not:?}");
     }
 }

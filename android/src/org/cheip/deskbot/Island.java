@@ -189,6 +189,13 @@ final class Island implements SurfaceHolder.Callback2 {
         Native.detach();
     }
 
+    /** has an app hidden the bars, as games do? (read by the face's thread: fields only) */
+    static boolean full() {
+        Island i = me;
+        WindowInsets w = i == null ? null : i.inside.getRootWindowInsets();
+        return w != null && !w.isVisible(WindowInsets.Type.statusBars());
+    }
+
     /** the screen as it is now: turned, another size, other bars? */
     private void look() {
         Display d = inside.getDisplay();

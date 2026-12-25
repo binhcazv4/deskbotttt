@@ -7,6 +7,7 @@
 //! the body, what the feelings (feel.rs) do to the eyes, the small things
 //! beside them and the bubble. Units are dp of the screen; nothing in this
 //! file knows Android.
+use crate::luck::{self, Day};
 use crate::feel::{self, Look, Mark, Pose, FEELS};
 use crate::morph_engine::{Engine, Input, Layer, Piece};
 use crate::sigil::Sigil;
@@ -45,6 +46,10 @@ pub enum Hears {
     Bounce,
     /// calm: half shut, slow (Ear)
     Soft,
+    /// it sulks: hears you, but looks somewhere else (Ear)
+    Sulk,
+    /// half asleep (Ear)
+    Drowsy,
 }
 
 /// How a living listener moves: opens, waits, follows your words, nods
@@ -58,13 +63,19 @@ struct Manner {
     swell: f32,
     lids: f32,
     turn: f32,
+    /// where it looks (eye widths, to the edge of the screen and down), how far
+    /// the lids are down always
+    gaze: (f32, f32),
+    rest: f32,
 }
 impl Hears {
     fn manner(self) -> Option<Manner> {
         Some(match self {
-            Hears::Keen => Manner { lean: 8.0, kick: 58.0, swell: 0.17, lids: 0.0, turn: 2.4 },
-            Hears::Bounce => Manner { lean: 5.5, kick: 88.0, swell: 0.24, lids: 0.0, turn: 0.0 },
-            Hears::Soft => Manner { lean: 5.0, kick: 26.0, swell: 0.10, lids: 0.24, turn: 4.0 },
+            Hears::Keen => Manner { lean: 8.0, kick: 58.0, swell: 0.17, lids: 0.0, turn: 2.4, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Bounce => Manner { lean: 5.5, kick: 88.0, swell: 0.24, lids: 0.0, turn: 0.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Soft => Manner { lean: 5.0, kick: 26.0, swell: 0.10, lids: 0.24, turn: 4.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Sulk => Manner { lean: 7.0, kick: 30.0, swell: 0.10, lids: 0.0, turn: 60.0, gaze: (0.25, -0.05), rest: 0.32 },
+            Hears::Drowsy => Manner { lean: 4.5, kick: 20.0, swell: 0.11, lids: 0.1, turn: 5.0, gaze: (0.0, 0.07), rest: 0.4 },
             _ => return None,
         })
     }
@@ -93,6 +104,18 @@ struct Ear {
     at_to: (f32, f32),
     lids: Spring,
     push: [Spring; 2],
+    /// what it does meanwhile (1 nod, 2 a brow, 3 yawn, 4 a glance), since when,
+    /// until the next; how long you talk already
+    act: u8,
+    act_t: f32,
+    act_in: f32,
+    long: f32,
+    brow: Spring,
+    yawn: f32,
+    /// it wakes: a glare for so long, one eye shut until then
+    glares: f32,
+    glare: Spring,
+    peep: [Spring; 2],
 }
 
 impl Ear {
@@ -113,7 +136,7 @@ pub enum Talks {
     Mouths,
 }
 
-/// (the numbers are those the user chose from: hears 1 to 7, talks 1 to 4)
+/// (the numbers are those the user chose from: hears 1 to 9, talks 1 to 4)
 /// How much of the live layer is there for the system, pixels on it. Android
 /// gives other apps no touches under a layer of ours ("untrusted touch"), also
 /// where nothing is drawn on it: so it is no larger than what is drawn. It grows
@@ -141,6 +164,8 @@ pub fn style(hears: f32, talks: f32) -> (Hears, Talks) {
             4 => Hears::Tilt,
             6 => Hears::Bounce,
             7 => Hears::Soft,
+            8 => Hears::Sulk,
+            9 => Hears::Drowsy,
             _ => Hears::Keen,
         },
         match talks as i32 {
@@ -256,6 +281,26 @@ fn bump(t: f32) -> f32 {
     if (0.0..=1.0).contains(&t) { (PI * t).sin() } else { 0.0 }
 }
 
+/// Two drops while it thinks: where the one of `side` is, how large
+fn drops(way: u8, turn: f32, side: f32) -> (f32, f32, f32) {
+    let (s, c) = turn.sin_cos();
+    match way {
+        // an eight, through each other
+        1 => (side * 1.35 * c, 0.75 * (2.0 * turn).sin(), 1.0),
+        // one swings, hits the other, that one swings
+        2 => {
+            let out = (side * s).max(0.0);
+            (side * (0.46 + 0.95 * out), -0.75 * out * out + 0.25, 1.0)
+        }
+        // they hop in turn
+        3 => (side * 0.8, 0.6 - 1.25 * (0.75 * PI * 0.5 + turn + if side > 0.0 { PI * 0.5 } else { 0.0 }).sin().abs(), 1.0),
+        // into one and apart
+        4 => (side * (0.62 + 0.58 * c), 0.0, 1.12 - 0.14 * c),
+        // round each other
+        _ => (side * c, side * s, 1.0),
+    }
+}
+
 /// The body (middle, size, corner) and the face on it: the eyes' width, how
 /// far each is from the face's middle, and that one from the body's
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -341,6 +386,18 @@ pub struct Island {
     orbit: Spring,
     turn: f32,
     pub style: (Hears, Talks),
+    /// how it wakes the next time it listens (luck.rs), how its drops go while it
+    /// thinks, whether it does things while you talk
+    pub wakes: u8,
+    pub spin: u8,
+    pub lively: bool,
+    /// famous eyes for a moment as it wakes: which (sigil::WAYS + 1), how long
+    pub flash: (u8, f32),
+    /// today's eyes, where no feeling says how they are
+    day: Day,
+    lurking: usize,
+    /// how much it does: its far eye goes behind the edge with it
+    hide: Spring,
     /// how much it listens, how much it talks
     hear: Spring,
     ear: Ear,
@@ -397,6 +454,13 @@ impl Island {
             orbit: Spring::default(),
             turn: 0.0,
             style: style(0.0, 0.0),
+            wakes: 0,
+            spin: 0,
+            lively: false,
+            flash: (0, 0.0),
+            day: luck::USUAL,
+            lurking: name("lurking"),
+            hide: Spring::default(),
             hear: Spring::default(),
             ear: Ear { dice: 7, side: -1.0, ..Default::default() },
             talk: Spring::default(),
@@ -426,6 +490,17 @@ impl Island {
         }
     }
 
+    pub fn day(&self) -> Day {
+        self.day
+    }
+    /// today's eyes
+    pub fn dress(&mut self, d: Day) {
+        self.day = d;
+        if self.feeling() == 0 {
+            self.tint = d.tint.map(Spring::at);
+            self.hold = d.look.all().map(Spring::at);
+        }
+    }
     pub fn blink(&mut self) {
         self.e.blink();
     }
@@ -489,7 +564,15 @@ impl Island {
     fn shape(&self) -> Shape {
         match self.finger {
             Some((x, y)) => Shape::carried(x + self.grip[0].x, y + self.grip[1].x, self.place.size),
-            None => Shape::of(self.acting(), self.held && !self.flying, &self.place),
+            None => {
+                let mut s = Shape::of(self.acting(), self.held && !self.flying, &self.place);
+                if self.mood == Mood::Show && self.feeling() == self.lurking && !self.flying {
+                    // half behind the edge of the screen, a little out, back again
+                    let t = self.age % 6.4;
+                    s.x += self.place.out() * s.w * if (3.2..4.4).contains(&t) { 0.18 } else { 0.5 };
+                }
+                s
+            }
         }
     }
 
@@ -624,10 +707,18 @@ impl Island {
         let mut on = self.jolt.to(dt, 0.0, 24.0, 0.28, 0.004);
         on |= self.neck.to(dt, 0.0, 6.5, 1.0, 0.01);
         let f = &FEELS[self.feeling()];
-        for (s, to) in self.tint.iter_mut().zip(feel::TINTS[f.tint as usize]) {
+        for (s, to) in self.tint.iter_mut().zip(if f.tint == 0 { self.day.tint } else { feel::TINTS[f.tint as usize] }) {
             on |= s.to(dt, to, 10.0, 1.0, 0.003);
         }
-        let form = if self.moves && self.acting() != Mood::Idle { f.form } else { 0 };
+        let lurks = self.mood == Mood::Show && self.feeling() == self.lurking && !self.flying;
+        on |= self.hide.to(dt, f32::from(u8::from(lurks)), 9.0, 1.0, 0.003);
+        let mut form = if self.moves && self.acting() != Mood::Idle { f.form } else { 0 };
+        if self.flash.1 > 0.0 {
+            self.flash.1 -= dt;
+            if self.acting() == Mood::Listen {
+                form = self.flash.0;
+            }
+        }
         on |= self.sigil.step(dt, form, self.level[0]);
         for n in 0..2 {
             let to = self.goes(n);
@@ -648,16 +739,35 @@ impl Island {
     fn listens(&mut self, dt: f32) -> bool {
         let way = self.style.0.manner();
         let (on, out, l) = (way.is_some() && self.acting() == Mood::Listen, self.place.out(), self.level[0]);
-        let m = way.unwrap_or(Manner { lean: 0.0, kick: 0.0, swell: 0.0, lids: 0.0, turn: 0.0 });
+        let m = way.unwrap_or(Manner { lean: 0.0, kick: 0.0, swell: 0.0, lids: 0.0, turn: 0.0, gaze: (0.0, 0.0), rest: 0.0 });
+        let (wakes, lively) = (std::mem::take(&mut self.wakes), self.lively);
+        if !on {
+            self.wakes = wakes;
+        }
         let (quiet, mut blink) = (self.quiet, false);
         let a = &mut self.ear;
         if on && !a.on {
             *a = Ear { on, dice: a.dice, side: -out, look_in: 1.5, open: Spring { x: 0.25, v: 6.0 }, bob: Spring { x: a.bob.x, v: -m.kick }, lean: a.lean, lead: a.lead, ..Default::default() };
+            a.act_in = 2.4 + 2.0 * a.rand();
+            match wakes {
+                luck::STARTLED => {
+                    a.open = Spring { x: 0.1, v: 13.0 };
+                    a.bob.v = -120.0;
+                    a.push = [Spring { x: 0.0, v: -7.0 }; 2];
+                }
+                luck::ONE_EYE => a.peep[usize::from(a.rand() > 0.5)] = Spring::at(1.0),
+                luck::GLARE => {
+                    a.glares = 1.1;
+                    a.glare = Spring::at(1.0);
+                }
+                _ => {}
+            }
         }
         a.on = on;
         if !on {
             a.at_to = (0.0, 0.0);
             a.talks = false;
+            (a.act, a.yawn) = (0, 0.0);
         } else {
             a.t += dt;
             a.beat += dt;
@@ -680,6 +790,15 @@ impl Island {
                 a.turned += dt;
                 a.at_to = (0.0, -0.03);
                 a.look_in = 1.3;
+                a.long += dt;
+                a.act_in -= dt;
+                if lively && a.act_in < 0.0 && a.act == 0 {
+                    // the longer you talk, the less it can hide what it thinks of that
+                    let n = (a.rand() * 4.99) as usize;
+                    a.act = if a.long > 9.0 { [3, 3, 2, 4, 1] } else { [1, 1, 2, 2, 4] }[n];
+                    a.act_t = 0.0;
+                    a.act_in = 3.4 + 4.0 * a.rand();
+                }
                 if m.turn > 0.0 && a.turned > m.turn && a.beat == 0.0 {
                     a.turned = 0.0;
                     a.side = -a.side;
@@ -696,6 +815,32 @@ impl Island {
                 }
             }
         }
+        let mut gaze = (m.gaze.0 * out, m.gaze.1);
+        if a.act > 0 {
+            let was = a.act_t;
+            a.act_t += dt;
+            let over = match a.act {
+                1 => {
+                    if was == 0.0 || was < 0.34 && a.act_t >= 0.34 {
+                        a.bob.v += 80.0;
+                    }
+                    0.7
+                }
+                2 => 1.2,
+                3 => {
+                    a.yawn = bump(a.act_t / 1.7);
+                    1.7
+                }
+                _ => {
+                    // to you if it looks away, or else to the ceiling
+                    gaze = if m.gaze.0 > 0.1 { (0.0, 0.0) } else { (-0.22 * out, -0.2) };
+                    0.8
+                }
+            };
+            if a.act_t >= over {
+                (a.act, a.yawn) = (0, 0.0);
+            }
+        }
         let k = if a.talks { 1.0 } else { 0.55 };
         let to = if on { a.side * m.lean * (k + 0.3 * l) } else { 0.0 };
         let mut go = on;
@@ -703,9 +848,16 @@ impl Island {
         go |= a.lean.to(dt, to, 9.0, 0.72, 0.02);
         go |= a.bob.to(dt, 0.0, 15.0, 0.5, 0.02);
         go |= a.lead.to(dt, if on { 3.0 + 3.0 * f32::from(u8::from(a.talks)) } else { 0.0 }, 9.0, 0.7, 0.02);
-        go |= a.lids.to(dt, if on && a.talks { m.lids } else { 0.0 }, 8.0, 1.0, 0.003);
+        let lids = if on { m.rest + if a.talks { m.lids } else { 0.0 } } else { 0.0 };
+        go |= a.lids.to(dt, lids, 8.0, 1.0, 0.003);
+        go |= a.brow.to(dt, if a.act == 2 { 1.0 } else { 0.0 }, 15.0, 0.7, 0.003);
+        go |= a.glare.to(dt, if on && a.t < a.glares { 1.0 } else { 0.0 }, 9.0, 1.0, 0.003);
+        for s in &mut a.peep {
+            let to = if on && a.t < 0.55 && s.x > 0.9 { 1.0 } else { 0.0 };
+            go |= s.to(dt, to, 13.0, 0.9, 0.003);
+        }
         let at = a.at_to;
-        for (s, to) in a.at.iter_mut().zip([at.0, at.1]) {
+        for (s, to) in a.at.iter_mut().zip(if on { [at.0 + gaze.0, at.1 + gaze.1] } else { [0.0; 2] }) {
             go |= s.to(dt, to, 21.0, 0.9, 0.002);
         }
         for s in &mut a.push {
@@ -732,7 +884,8 @@ impl Island {
         }
         self.age = (self.age + dt).min(3600.0);
         let mut on = false;
-        for (s, to) in self.hold.iter_mut().zip(f.look.all()) {
+        let look = if n == 0 { self.day.look } else { f.look };
+        for (s, to) in self.hold.iter_mut().zip(look.all()) {
             on |= s.to(dt, to, 15.0, 0.84, 0.002);
         }
         // (a second and more: the new movement takes over from the old one)
@@ -885,7 +1038,10 @@ impl Island {
         if let (Some(l), Some(r)) = (out[0].first().map(|l| l.p[0]), out[1].first().map(|l| l.p[0])) {
             let gap = (r.c.0 - l.c.0).hypot(r.c.1 - l.c.1) - l.b.0 - r.b.0;
             let near = 0.4 * self.body[5].x;
-            if self.moves && self.orbit.x < 0.05 && self.pose.orbit < 0.05 && self.sigil.on[1].x < 0.05 && gap < near && self.acting() != Mood::Idle {
+            // (or thinking, where one swallows the other for a moment)
+            if self.orbit.x > 0.9 && self.spin > 0 && gap < 5.0 {
+                out[0][0].p.push(Piece { k: (5.0 - gap).min(9.0), ..r });
+            } else if self.moves && self.orbit.x < 0.05 && self.pose.orbit < 0.05 && self.sigil.on[1].x < 0.05 && gap < near && self.acting() != Mood::Idle {
                 out[0][0].p.push(Piece { k: (near - gap).min(near * 1.6) * 1.5, ..r });
             }
         }
@@ -895,7 +1051,12 @@ impl Island {
     fn eye(&self, n: usize, parts: &[Piece], out: &mut Vec<Layer>) {
         let side = if n == 0 { -1.0 } else { 1.0 };
         let ((mx, my), eye, ax) = self.face();
-        let (hold, pose) = (Look::from(self.hold.map(|s| s.x)), &self.pose);
+        let (mut hold, pose) = (Look::from(self.hold.map(|s| s.x)), &self.pose);
+        let cross = self.ear.glare.x * self.hear.x.clamp(0.0, 1.0);
+        if cross > 0.0 {
+            hold.up[n] += 0.42 * cross;
+            hold.slant[n] += 15.0 * cross;
+        }
         let f = eye / EW;
         // the small eyes at rest do not swell as much as the large ones
         let big = ((eye - 9.5) / 6.0).clamp(0.0, 1.0);
@@ -933,7 +1094,7 @@ impl Island {
                 let k = 1.0 + side * self.place.out() * 0.13;
                 (hw, hh) = (k * (1.0 + 0.12 * told), k * (1.0 + 0.12 * told));
             }
-            Hears::Keen | Hears::Bounce | Hears::Soft => {
+            _ => {
                 let (a, m) = (&self.ear, self.style.0.manner().map_or(0.0, |m| m.swell));
                 lean = a.lean.x * hear;
                 // larger on the side that is up
@@ -943,7 +1104,10 @@ impl Island {
                 (hw, hh) = (k * (1.0 + 0.5 * m * told + 0.7 * p - breath), k * (1.0 + m * told - p + breath));
                 hh *= a.open.x.max(0.12);
                 gaze = (a.at[0].x * hear, a.at[1].x * hear);
-                lids = a.lids.x * hear;
+                // one brow up, the other down; a yawn; an eye that is not awake yet
+                let brow = a.brow.x * if (a.side > 0.0) == (n == 0) { 1.0 } else { -1.0 };
+                (hw, hh) = (hw * (1.0 + 0.05 * brow + 0.12 * a.yawn), hh * (1.0 + 0.16 * brow));
+                lids = a.lids.x.max(0.42 * (-brow).max(0.0)).max(0.84 * a.yawn).max(0.94 * a.peep[n].x) * hear;
             }
         }
         let sw = soft(hold.w * odd * pose.s[n].0) * mix(1.0, tw, talk) * mix(1.0, hw, hear);
@@ -957,11 +1121,13 @@ impl Island {
         let sh = soft(hold.h * odd * pose.s[n].1) * mix(1.0, th, talk) * mix(1.0, hh, hear) * (1.0 - 0.9 * shut);
         let (sw, sh) = (sw * (1.0 + 0.2 * j), sh * (1.0 - 0.2 * j));
         // round the face's middle: thinking, or for joy
-        let (o, turn, r, d) = if self.orbit.x >= pose.orbit {
-            (self.orbit.x.clamp(0.0, 1.0), self.turn, 10.6, 4.7)
+        let (o, turn, r, d, spin) = if self.orbit.x >= pose.orbit {
+            (self.orbit.x.clamp(0.0, 1.0), self.turn, 10.6, 4.7, self.spin)
         } else {
-            (pose.orbit.clamp(0.0, 1.0), pose.turn, eye * 0.74, eye * 0.33)
+            (pose.orbit.clamp(0.0, 1.0), pose.turn, eye * 0.74, eye * 0.33, 0)
         };
+        let (px, py, pk) = drops(spin, turn, side);
+        let d = d * pk;
         let q0 = parts[0];
         let a = (hold.tilt + pose.tilt + lean).to_radians() * (1.0 - o);
         let (sn, cs) = a.sin_cos();
@@ -984,6 +1150,8 @@ impl Island {
         let (bx, by, bw, bh) = {
             let b = self.body();
             let (l, r) = ((b.c.0 - b.b.0 + 2.5).max(2.5), (b.c.0 + b.b.0 - 2.5).min(self.place.w - 2.5));
+            let away = self.hide.x.max(0.0) * b.b.0 * 2.0;
+            let (l, r) = ((l - away).max(b.c.0 - b.b.0 + 2.5), (r + away).min(b.c.0 + b.b.0 - 2.5));
             // (carried beyond the edge of the screen: only the body counts)
             let (l, r) = if r - l > 24.0 { (l, r) } else { (b.c.0 - b.b.0 + 2.5, b.c.0 + b.b.0 - 2.5) };
             ((l + r) / 2.0, b.c.1, (r - l) / 2.0, b.b.1 - 2.5)
@@ -994,8 +1162,7 @@ impl Island {
         c.0 = c.0.clamp(bx - (bw - ext.0).max(0.0), bx + (bw - ext.0).max(0.0));
         c.1 = c.1.clamp(by - (bh - ext.1).max(0.0), by + (bh - ext.1).max(0.0));
         if o > 0.0 {
-            let (sn, cs) = turn.sin_cos();
-            c = (mix(c.0, mx + side * r * cs, o), mix(c.1, my + side * r * sn, o));
+            c = (mix(c.0, mx + r * px, o), mix(c.1, my + r * py, o));
         }
         let mut skin = Vec::with_capacity(parts.len() + 2);
         for q in parts {
@@ -1020,7 +1187,7 @@ impl Island {
                 p.wave *= 1.0 - disc;
             }
             if o > 0.0 {
-                let d = d * (1.0 + 0.1 * side * turn.sin());
+                let d = d * if spin == 0 { 1.0 + 0.1 * side * turn.sin() } else { 1.0 };
                 p.b = (mix(p.b.0, d, o), mix(p.b.1, d, o));
                 p.r = mix(p.r, d, o);
                 p.rot *= 1.0 - o;
@@ -1216,6 +1383,19 @@ impl Island {
                     }
                 }
                 [0.78, 0.77, 0.92, 0.9]
+            }
+            Mark::Fly => {
+                // where both eyes look; it is not there after they clapped
+                let k = self.age % 6.4;
+                let live = smooth(k / 0.2) * (1.0 - smooth((k - 4.34) / 0.1));
+                let d = self.pose.d;
+                let (x, y) = ((d[0].0 + d[1].0) / 2.0 / 0.46 * 47.0 + 1.5 * (t * 23.0).sin(), (d[0].1 + d[1].1) / 2.0 / 0.36 * 29.0 + 1.5 * (t * 31.0).cos());
+                let r = (2.1 * on * live).max(0.01);
+                let wing = r * (0.75 + 0.35 * (t * 60.0).sin());
+                p.push(ball(x, y, r, r));
+                p.push(Piece { rot: 0.6, ..ball(x - 1.7 * live, y - 1.9 * live, wing * 1.2, wing * 0.6) });
+                p.push(Piece { rot: -0.6, ..ball(x + 1.7 * live, y - 1.9 * live, wing * 1.2, wing * 0.6) });
+                GREY
             }
             Mark::Tear => {
                 let (n, u) = ((t / 1.35) as i32, t / 1.35 % 1.0);
@@ -1459,15 +1639,53 @@ mod tests {
 
     #[test]
     fn thinking_never_stops_and_comes_home() {
-        let mut i = Island::new(Place::default());
-        i.set(Mood::Think);
-        for _ in 0..480 {
-            assert!(i.step(1.0 / 120.0));
-            clear(&i, "thinking");
+        for spin in 0..luck::SPINS {
+            let mut i = Island::new(Place::default());
+            i.spin = spin;
+            i.set(Mood::Think);
+            for _ in 0..480 {
+                assert!(i.step(1.0 / 120.0));
+                clear(&i, &format!("thinking {spin}"));
+            }
+            i.set(Mood::Idle);
+            rest(&mut i, 1.0 / 120.0);
+            clear(&i, "back");
         }
-        i.set(Mood::Idle);
-        rest(&mut i, 1.0 / 120.0);
-        clear(&i, "back");
+    }
+
+    /// today's eyes: on the face, and still at rest; one that lurks is half away
+    #[test]
+    fn days_and_lurking() {
+        for d in luck::DAYS {
+            for m in [Mood::Idle, Mood::Listen, Mood::Speak, Mood::Show] {
+                let mut i = Island::new(Place::default());
+                i.dress(d);
+                i.set(m);
+                for _ in 0..90 {
+                    i.voice(0.8);
+                    i.step(1.0 / 60.0);
+                    clear(&i, d.vi);
+                }
+                i.set(Mood::Idle);
+                rest(&mut i, 1.0 / 120.0);
+                assert!((0..3).all(|k| (i.eyes()[0][0].col[k] - d.tint[k]).abs() < 0.02), "{}", d.vi);
+            }
+        }
+        for right in [true, false] {
+            let mut i = Island::new(Place { right, ..Default::default() });
+            i.feel = i.lurking;
+            i.set(Mood::Show);
+            for k in 0..400 {
+                i.step(1.0 / 60.0);
+                if (90..150).contains(&k) {
+                    // one eye is seen, whole
+                    let (b, near) = (i.body(), usize::from(!right));
+                    let q = i.eyes()[near][0].p[0];
+                    assert!(q.c.0 - half(&q).0 > 0.0 && q.c.0 + half(&q).0 < i.place.w, "nothing peeks out");
+                    assert!(if right { b.c.0 + b.b.0 > i.place.w + 30.0 } else { b.c.0 - b.b.0 < -30.0 }, "it does not hide");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1550,10 +1768,12 @@ mod tests {
     /// each way to hear: on the face, on the screen, and still when it is over
     #[test]
     fn all_ways_to_hear() {
-        for h in 1..=7 {
+        for h in 1..=9 {
             for (right, y) in [(true, 460.0), (false, 0.0), (true, 900.0)] {
                 let mut i = Island::new(Place { right, y, ..Default::default() });
                 i.style = style(h as f32, 1.0);
+                // (each way to wake, and what it does meanwhile)
+                (i.wakes, i.lively, i.flash) = (h % 5, true, (h, if h % 5 == 4 { 1.2 } else { 0.0 }));
                 i.set(Mood::Listen);
                 let (mut low, mut high) = (f32::MAX, f32::MIN);
                 for k in 0..900 {
@@ -1612,8 +1832,10 @@ mod tests {
             let (s, at) = (3.0, (222.0, 408.0, 138.0, 104.0));
             let (w, h) = ((at.2 * s) as usize, (at.3 * s) as usize);
             let mut i = Island::new(Place::default());
-            i.style = style(hears.max(5) as f32, 1.0);
-            i.set(if hears > 0 { Mood::Listen } else { Mood::Speak });
+            i.style = style((hears % 10).max(5) as f32, 1.0);
+            (i.spin, i.wakes, i.lively) = ((hears / 100) as u8 % 10, (hears / 10 % 10) as u8, hears > 0);
+            i.flash = (1, if hears / 10 == 4 { 1.2 } else { 0.0 });
+            i.set(if hears >= 1000 { Mood::Think } else if hears > 0 { Mood::Listen } else { Mood::Show });
             let mut out = Vec::new();
             for k in 0..(secs * 30.0) as usize {
                 let t = k as f32 / 30.0;
@@ -1655,7 +1877,11 @@ mod tests {
             std::fs::write(format!("{dir}/{name}.{w}x{h}.rgb"), out).unwrap();
         };
         let mut jobs: Vec<(String, usize, usize, f32)> = (130..FEELS.len()).map(|n| (FEELS[n].name.to_string(), n, 0, if FEELS[n].name == "awakening" { 12.0 } else if FEELS[n].form > 0 { 4.5 } else { 5.0 })).collect();
-        jobs.extend([5, 6, 7].map(|h| (format!("hear-{h}"), 0, h, 10.0)));
+        jobs.extend([5, 6, 7, 8, 9, 15, 25, 35, 45].map(|h| (format!("hear-{h}"), 0, h, if h > 9 { 3.0 } else { 10.0 })));
+        jobs.extend([1000, 1100, 1200, 1300, 1400].map(|h| (format!("think-{h}"), 0, h, 3.0)));
+        if let Ok(only) = std::env::var("ONLY") {
+            jobs.retain(|j| only.split(',').any(|o| j.0.starts_with(o)));
+        }
         let jobs = std::sync::Mutex::new(jobs);
         std::thread::scope(|s| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1)) {

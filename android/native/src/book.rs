@@ -6,6 +6,7 @@
 //! DeskBot rests there is no GPU context and nothing is drawn.
 use crate::feel::{self, FEELS};
 use crate::island::{Island, Place, Shape};
+use crate::luck::Day;
 use crate::morph_engine::{Layer, Piece};
 
 /// frames (60 Hz) of a blink, of a change of feeling
@@ -111,7 +112,7 @@ fn same(l: &[Layer], r: &[Layer], over: f32) -> bool {
 }
 
 impl Book {
-    pub fn new(place: Place, picks: &[usize]) -> Book {
+    pub fn new(place: Place, picks: &[usize], day: Day) -> Book {
         let s = place.px;
         let mut i = Island::new(place);
         i.moves = false;
@@ -119,6 +120,10 @@ impl Book {
         let still = i.eyes();
         let (ew, eh) = (still[0][0].p[0].b.0 * 2.0 * s, still[0][0].p[0].b.1 * 2.0 * s);
         let (cw, ch) = (up(ew * 1.6 + 4.0, 8), up(eh * 1.4 + 4.0, 8));
+        // (as large as the plain eyes need it, whatever today's are)
+        i.dress(day);
+        settle(&mut i);
+        let still = i.eyes();
         // the cells' places: whole pixels, the eye in the middle
         let mid = home(&place);
         let at = [0, 1].map(|n| {
@@ -131,7 +136,7 @@ impl Book {
 
         // one picture for both eyes when they are the same (moved over)
         let over = still[1][0].p[0].c.0 - still[0][0].p[0].c.0;
-        let whole = (over * s - (over * s).round()).abs() < 0.02;
+        let whole = (over * s - (over * s).round()).abs() < 0.05;
         let mut both = |eyes: [Vec<Layer>; 2]| -> Eyes {
             let l = pen.cell(&eyes[0], s, at[0]);
             if whole && same(&eyes[0], &eyes[1], over) {
@@ -222,7 +227,7 @@ mod tests {
         let all: Vec<usize> = (0..FEELS.len()).filter(|n| FEELS[*n].small).collect();
         for (s, size) in [(3.0, 1.0), (3.533, 1.0), (3.0, 1.3), (3.0, 0.85)] {
             let place = Place { size, px: s, ..Default::default() };
-            let b = Book::new(place, &all);
+            let b = Book::new(place, &all, crate::luck::DAYS[(s * 7.0 + size * 10.0) as usize % 12]);
             for (c, l) in &b.ink {
                 let (mx, my) = (c.x as f32 + c.w as f32 / 2.0, c.y as f32 + c.h as f32 / 2.0);
                 for q in &l[0].p {
@@ -235,8 +240,8 @@ mod tests {
                 }
             }
             // the same pictures wherever it lives
-            let there = Book::new(Place { right: false, y: 200.0, ..place }, &picks(7));
-            let one = Book::new(place, &picks(7));
+            let there = Book::new(Place { right: false, y: 200.0, ..place }, &picks(7), crate::luck::DAYS[7]);
+            let one = Book::new(place, &picks(7), crate::luck::DAYS[7]);
             for (a, b) in one.ink.iter().zip(&there.ink) {
                 assert!(a.0 == b.0 && (a.1[0].p[0].c.0 - b.1[0].p[0].c.0).abs() < 0.02 && (a.1[0].p[0].c.1 - b.1[0].p[0].c.1).abs() < 0.02, "scale {s}, size {size}: other pictures on the other side");
             }

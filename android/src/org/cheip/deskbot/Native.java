@@ -110,6 +110,11 @@ final class Native {
         Brain.focus(on);
     }
 
+    /** an app has the whole screen */
+    static boolean full() {
+        return Island.full();
+    }
+
     /** the screen is on and unlocked */
     static boolean seen() {
         return Brain.lit();

@@ -1,4 +1,4 @@
-//! The feelings: 192 of them. 130 are held eyes, 50 are movements (clips.rs),
+//! The feelings: 198 of them. 130 are held eyes, 56 are movements (clips.rs),
 //! 12 are the famous eyes (sigil.rs). The first 65 are the MORPH engine's, in its
 //! order; the other 65 are made here from the same eyes with what robots'
 //! eyes can do besides changing their shape: lids that cut into them, a head
@@ -65,6 +65,8 @@ pub enum Mark {
     Soul,
     /// the veins of a Byakugan
     Vein,
+    /// a fly, where the eyes look
+    Fly,
 }
 
 /// how the eyes move
@@ -144,7 +146,7 @@ use Mark::*;
 const P: Look = PLAIN;
 const NE: &str = "neutral";
 
-pub const FEELS: [Feel; 192] = [
+pub const FEELS: [Feel; 198] = [
     // ---- the engine's, in its order
     e("neutral", No, Still, 0.0, 0),
     e("happy", No, Hop, 0.35, 1),
@@ -338,6 +340,12 @@ pub const FEELS: [Feel; 192] = [
     m(47, NE, Look { h: 0.8, w: 1.08, ..P }, No, 0),
     m(48, "robot", P, No, 0),
     m(49, NE, Look { up: [0.1; 2], w: 1.1, ..P }, Zzz, 0),
+    m(50, NE, Look { w: 1.06, ..P }, Fly, 0),
+    m(51, NE, Look { up: [0.14; 2], ..P }, Zzz, 0),
+    m(52, NE, Look { slant: [-6.0; 2], up: [0.06; 2], ..P }, No, 0),
+    m(53, NE, Look { slant: [7.0; 2], up: [0.12; 2], ..P }, No, 0),
+    m(54, NE, Look { up: [0.22; 2], ..P }, No, 0),
+    m(55, "happy", Look { w: 1.06, ..P }, No, 0),
     // ---- famous eyes (sigil.rs, in its order)
     w(0, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Still, 0.0),
     w(1, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Zoom, 0.6),

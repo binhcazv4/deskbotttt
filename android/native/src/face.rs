@@ -7,12 +7,13 @@
 //! the GPU draws it live, a frame only while something moves; a while later the
 //! GPU's context is gone again.
 use crate::book::{self, Book, Eyes};
-use crate::feel::{self, FEELS};
+use crate::feel::{self, Go, FEELS};
 use crate::gpu::{Gl, Paper};
 use crate::island::{clip, style, Hears, Island, Mood, Place, Talks};
 use crate::life::{Event, Life};
+use crate::luck::{self, Luck, Mind};
 use crate::pet::{self, Deed, Pet};
-use crate::react::{self, React};
+use crate::react::{self, React, Wish};
 use crate::voice::Ev;
 use crate::{conf, device, java, own, sys::*, tools};
 use jni::objects::GlobalRef;
@@ -248,6 +249,12 @@ struct Face {
     react: React,
     pet: Pet,
     dice: u32,
+    /// chance: whether it has a say, what it chose last; the day its eyes are of
+    random: bool,
+    luck: Luck,
+    day: i64,
+    /// on its way back to sleep, until then
+    bye: i64,
     wait: Option<Wait>,
     wait_at: i64,
     /// the rest of the sentence's faces
@@ -296,6 +303,10 @@ fn run() {
         react: React::new((t / 777) as u32),
         pet: Pet::load(own::now()),
         dice: (t / 1000) as u32,
+        random: luck::on(),
+        luck: Luck::new((t / 333) as u32),
+        day: -1,
+        bye: 0,
         wait: None,
         wait_at: NEVER,
         beats: VecDeque::new(),
@@ -306,6 +317,7 @@ fn run() {
     };
     f.life.lively = own::num("lively") as u8;
     f.react.sass = own::num("sass") as u8;
+    f.react.rare = f.random;
     loop {
         let wait = f.due().saturating_sub(now());
         // (up, so that it does not wake a hair early and sleep again)
@@ -360,6 +372,9 @@ impl Face {
                 self.life.lively = own::num("lively") as u8;
                 self.react.sass = own::num("sass") as u8;
                 self.island.style = eyes();
+                self.random = luck::on();
+                self.react.rare = self.random;
+                self.dawn(true);
                 self.tick();
             }
             Cmd::Stat(s) => {
@@ -408,6 +423,7 @@ impl Face {
         self.island.style = eyes();
         self.island.set(mood);
         self.island.feel = feel;
+        self.dawn(false);
         self.root = Some(Root { plane, stage, head });
         self.settle();
         self.any_news();
@@ -496,7 +512,7 @@ impl Face {
             Ok(g) => g,
             Err(e) => return log(&format!("gpu: {e}")),
         };
-        let book = Book::new(self.island.place, &book::picks((t / 1000) as u32));
+        let book = Book::new(self.island.place, &book::picks((t / 1000) as u32), self.today());
         let sheet = java::sheet(book.w, book.h, |win| match gl.paper(win, book.w, book.h) {
             Ok(p) => {
                 let ok = gl.book(&p, &book);
@@ -602,8 +618,7 @@ impl Face {
     fn event(&mut self, e: Event) {
         if let Event::Show(n) = e {
             if self.at_rest() && self.way == Way::Auto {
-                let n = pet::face(self.pet.plays(own::now(), phone(), n));
-                self.show(n, long(n));
+                self.play(n);
             }
             return;
         }
@@ -701,9 +716,69 @@ impl Face {
         self.calm_at = now() + (secs * 1e9) as i64;
         self.tick();
     }
+    /// Nobody asks anything: a trick, now and then a rare pair of eyes, or it says
+    /// something to itself
+    fn play(&mut self, n: u32) {
+        let (t, p, m) = (own::now(), phone(), self.mind());
+        let calm = !own::quiet() && !java::full();
+        if calm && own::num("mutter") == 1 && t - conf::get("mutter_at").and_then(|s| s.parse().ok()).unwrap_or(0) > 16_000 {
+            let (words, face) = self.luck.mutters(m, !p.charging && p.battery > 0 && p.battery <= 15, p.hour);
+            self.show(pet::face(face), 6.0);
+            if self.island.mood == Mood::Show {
+                conf::set(&[("mutter_at", Some(t.to_string()))]);
+                self.say(words);
+            }
+            return;
+        }
+        let rare = self.random && self.luck.dice(4) == 0;
+        let name = if rare { luck::rare(self.luck.dice(100)) } else { self.pet.plays(t, p, n) };
+        let n = pet::face(name);
+        self.show(n, long(n));
+        if self.island.mood == Mood::Show {
+            self.met(n);
+        }
+    }
+    /// Rare eyes came by themselves: it remembers which; the first time it says so
+    fn met(&mut self, n: usize) {
+        if FEELS[n].form == 0 {
+            return;
+        }
+        let name = FEELS[n].name;
+        if let (Some(many), Mood::Show) = (luck::met(name), self.island.mood) {
+            let odds = luck::RARE.iter().find(|r| r.0 == name).map_or(0, |r| r.1);
+            if self.wait.is_none() && !own::quiet() && !java::full() {
+                self.say(&format!("Mắt hiếm: {} ({odds}%)\nM gặp {many}/{} con rồi.", luck::called(name), luck::RARE.len()));
+            }
+        }
+    }
+
+    fn mind(&mut self) -> Mind {
+        let h = own::hour();
+        Mind { mood: self.pet.now(own::now()), sleepy: !(6..23).contains(&h) }
+    }
+    fn today(&self) -> luck::Day {
+        if self.random { luck::day(self.day) } else { luck::USUAL }
+    }
+    /// Is it another day? Then the eyes are others too. (`all`: also if it is not)
+    fn dawn(&mut self, all: bool) {
+        let d = luck::today();
+        let new = d != self.day;
+        self.day = d;
+        if !new && !all && self.shown.is_some() {
+            return;
+        }
+        let was = self.island.day();
+        self.island.dress(self.today());
+        if was != self.island.day() && self.shown.is_some() && self.at_rest() && self.lit {
+            self.unrest();
+            self.shown = None;
+            self.settle();
+        }
+    }
+
     /// something was done to it
     fn deed(&mut self, d: Deed) -> usize {
-        let n = self.rand();
+        let n = if d == Deed::Poke && !self.random { 0 } else { self.rand() };
         let f = self.pet.did(d, own::now(), n);
         self.pet.keep();
         pet::face(f)
@@ -718,14 +793,16 @@ impl Face {
             return;
         }
         w.turns += 1;
+        // one face after another, or drops between them; for as long as it likes
+        let (again, more) = if self.random { (self.luck.dice(5) < 2, i64::from(self.luck.dice(1400))) } else { (false, 700) };
         // (on a tool's card, or in a tool, there is more to look at than drops)
-        if self.island.mood == Mood::Think || !w.what.is_empty() {
+        if self.island.mood == Mood::Think || again || !w.what.is_empty() {
             let (what, secs) = (w.what.clone(), (t - w.since) as f32 / 1e9);
             let n = self.react.waits(&what, secs);
-            self.face_waits(n, 2600);
+            self.face_waits(n, 1900 + more);
         } else {
             self.mood(Mood::Think);
-            self.wait_at = t + 1500 * MS;
+            self.wait_at = t + (800 + more) * MS;
         }
     }
     fn face_waits(&mut self, n: usize, ms: i64) {
@@ -970,6 +1047,7 @@ impl Face {
             let n = self.beats.pop_front().unwrap().1;
             if self.island.mood == Mood::Speak && t > self.pinned {
                 self.island.feel = n;
+                self.met(n);
                 self.tick();
             }
         }
@@ -992,6 +1070,7 @@ impl Face {
         if m == self.island.mood {
             return;
         }
+        self.chance(m);
         self.island.set(m);
         self.island.look = (0.0, 0.0);
         (self.feel_end, self.sway_at) = (NEVER, NEVER);
@@ -1014,6 +1093,29 @@ impl Face {
         self.pad();
     }
 
+    /// how it does that this time
+    fn chance(&mut self, m: Mood) {
+        self.island.lively = self.random;
+        let mind = self.mind();
+        match m {
+            Mood::Listen => {
+                if own::num("hears") == 0 && self.random {
+                    self.island.style.0 = style(f32::from(self.luck.hears(mind)), 1.0).0;
+                }
+                let slept = self.island.mood == Mood::Idle || self.island.mood == Mood::Show && self.wait.is_none();
+                self.island.wakes = if self.random && slept { self.luck.wakes(mind) } else { luck::PLAINLY };
+                if self.island.wakes == luck::FLASH {
+                    let n = pet::face(luck::rare(self.luck.dice(100)));
+                    self.island.flash = (FEELS[n].form, 1.3);
+                    luck::met(FEELS[n].name);
+                }
+            }
+            Mood::Speak if own::num("talks") == 0 && self.random => self.island.style.1 = style(5.0, f32::from(self.luck.talks())).1,
+            Mood::Think => self.island.spin = if self.random { self.luck.spin() } else { 0 },
+            _ => {}
+        }
+    }
+
     /// a line of DeskBot's face protocol
     fn line(&mut self, s: &str) {
         let arg = |p: &str| s.strip_prefix(p).map(str::trim);
@@ -1030,6 +1132,7 @@ impl Face {
                 }
             } else if now() > self.pinned {
                 self.island.feel = n;
+                self.met(n);
                 self.tick();
             }
         } else if let Some((ms, n)) = arg("@EMO+ ").and_then(|a| a.split_once(' ')) {
@@ -1046,8 +1149,15 @@ impl Face {
         } else if let Some(t) = arg("@SAID ") {
             let d = React::deed(t);
             self.deed(d);
-            let dice = self.rand() as usize;
-            if let Some(n) = react::wanted(t, dice) {
+            if let Some(w) = react::wanted(t) {
+                let n = match w {
+                    Wish::Face(n) => n,
+                    Wish::Any => {
+                        let name = luck::rare(self.luck.dice(100));
+                        luck::met(name);
+                        pet::face(name)
+                    }
+                };
                 self.asked(n);
             } else if let (Some(n), true) = (self.react.heard(t), self.wait.is_some()) {
                 self.face_waits(n, 1900);
@@ -1080,6 +1190,11 @@ impl Face {
             self.island.feel = feel::find("attentive").unwrap_or(0);
             self.say(&format!("Mã của t: {code}\nMở xiaozhi.me, thêm thiết bị rồi gõ mã này vào."));
         } else if !s.starts_with('@') {
+            let sleeps = !["LISTENING", "SPEAKING", "DANG NGHI", "DANG KET NOI", "KHONG NGHE RO"].contains(&s) && !s.starts_with("ERROR");
+            if sleeps && now() < self.bye && self.island.mood == Mood::Show {
+                // (it is on its way already)
+                return;
+            }
             self.calm_at = NEVER;
             (self.later, self.wait, self.wait_at) = (None, None, NEVER);
             self.beats.clear();
@@ -1087,11 +1202,22 @@ impl Face {
             if s == "DANG NGHI" {
                 let t = now();
                 self.wait = Some(Wait { since: t, what: String::new(), turns: 0 });
-                self.wait_at = t + 1700 * MS;
+                self.wait_at = t + if self.random { 900 + i64::from(self.luck.dice(1300)) } else { 1700 } * MS;
             }
             if s == "LISTENING" && !self.lit {
                 // (nobody sees that it listens again)
                 java::buzz();
+            }
+            if sleeps && self.random && self.lit && self.root.is_some() && self.finger.is_none() && self.pinned < now() && self.news.is_empty() && matches!(self.island.mood, Mood::Listen | Mood::Speak) {
+                let m = self.mind();
+                if let Some((name, secs)) = self.luck.bye(m) {
+                    self.close_words();
+                    self.mood(Mood::Show);
+                    self.island.feel = pet::face(name);
+                    self.bye = now() + (secs * 1e9) as i64;
+                    self.calm_at = self.bye;
+                    return self.tick();
+                }
             }
             self.mood(match s {
                 "LISTENING" => Mood::Listen,
@@ -1293,6 +1419,7 @@ impl Face {
         }
         self.lit = on;
         if on {
+            self.dawn(false);
             self.life.restart(now());
             if self.pics != Pics::On {
                 self.settle();
@@ -1328,7 +1455,11 @@ impl Face {
 /// seconds it takes to see all of it
 fn long(n: usize) -> f32 {
     match FEELS[n].form {
-        0 => 4.6,
+        0 => match FEELS[n].go {
+            // (all of it, if it is a story)
+            Go::Clip(k) if (50..54).contains(&k) => crate::clips::CLIPS[k as usize].len(),
+            _ => 4.6,
+        },
         _ if FEELS[n].name == "awakening" => 13.5,
         _ => 6.5,
     }

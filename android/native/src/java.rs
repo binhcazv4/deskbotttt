@@ -119,6 +119,11 @@ pub fn seen() -> bool {
     with(|env, c| env.call_static_method(c, "seen", "()Z", &[])?.z()).unwrap_or(false)
 }
 
+/// does an app have the whole screen (a game, a film)?
+pub fn full() -> bool {
+    with(|env, c| env.call_static_method(c, "full", "()Z", &[])?.z()).unwrap_or(false)
+}
+
 /// a question that waits for a touch, or what a command does
 pub fn card(line: &str) {
     with(|env, c| {

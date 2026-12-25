@@ -6,14 +6,16 @@ Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi
 
 ## Mắt
 
-Mắt thường không có con ngươi. Có 192 biểu cảm (`native/src/feel.rs`): 130 kiểu giữ nguyên dáng, 50 kiểu có động tác riêng (`clips.rs`: khinh bỉ, chửi bậy, nổ tung...), 12 kiểu mắt nổi tiếng có màu và chảy được từ dạng này sang dạng khác (`sigil.rs`: Sharingan, Rinnegan, Lục Nhãn...). Cái nào hiện ra do `react.rs` chọn: theo từ trong câu, theo cảm xúc của câu trả lời, theo câu người dùng vừa nói, không lặp lại trong 14 lần gần nhất, câu dài thì đổi mặt giữa câu.
+Mắt thường không có con ngươi. Có 198 biểu cảm (`native/src/feel.rs`): 130 kiểu giữ nguyên dáng, 56 kiểu có động tác riêng (`clips.rs`: khinh bỉ, chửi bậy, nổ tung, đuổi ruồi, giả chết...), 12 kiểu mắt nổi tiếng có màu và chảy được từ dạng này sang dạng khác (`sigil.rs`: Sharingan, Rinnegan, Lục Nhãn...). Cái nào hiện ra do `react.rs` chọn: theo từ trong câu, theo cảm xúc của câu trả lời, theo câu người dùng vừa nói, không lặp lại trong 14 lần gần nhất, câu dài thì đổi mặt giữa câu.
 
 Cài đặt đổi bằng lời hoặc `test conf`:
 
 | Khoá | Ý nghĩa |
 |---|---|
-| `hears` 1-7 | mắt lúc nghe: 5 chăm chú (mặc định), 6 nhún nhảy, 7 dịu; 1-4 là kiểu cũ |
-| `talks` 1, 3, 4 | mắt lúc nói: vươn và hụp (mặc định), tách ba vạch, khép mở |
+| `random` 0-1 | cho sự ngẫu nhiên có tiếng nói (mặc định 1), xem dưới |
+| `hears` 0-9 | mắt lúc nghe: 0 ngẫu nhiên (mặc định), 5 chăm chú, 6 nhún nhảy, 7 dịu, 8 hờn dỗi, 9 buồn ngủ; 1-4 là kiểu cũ |
+| `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
+| `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
 | `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: vài phút ra diễn một trò) |
 | `dark_talk` 0-1 | tắt màn hình vẫn nói chuyện tiếp (mặc định 1) |
@@ -21,6 +23,8 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | `tell_apps` | app nào có thông báo thì báo ngay |
 
 Nó là thú cưng (`pet.rs`): vuốt chậm thì thích, chạm liên tục 4 lần thì cáu dần tới nổ tung, lắc thì chóng mặt, ném mạnh thì hờn; pin là cái bụng của nó. Tâm trạng là ba con số, chỉ tính lại khi có việc, không có đồng hồ nào chạy.
+
+**Ngẫu nhiên** (`luck.rs`), có tính tâm trạng, giờ giấc, và không trùng lần trước: kiểu nghe, kiểu nói, gật/nhướn mày/ngáp khi nghe lâu, kiểu thức dậy và đi ngủ, kiểu chờ (năm kiểu giọt nước, xen với mặt), phản ứng khi bị chọc. Mỗi ngày mắt có màu hoặc dáng khác, 12 ngày một vòng. Mắt hiếm tự hiện theo tỉ lệ (Sharingan 22% tới Rinne Sharingan 1%), nó nhớ đã gặp con nào (`album`), gặp lần đầu lúc rảnh thì khoe, trừ ban đêm và khi có app chiếm toàn màn hình.
 
 Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho hệ thống hiển thị, nên không vẽ khung nào. Lúc nghe, nói hoặc bị kéo thì GPU vẽ trực tiếp. Xong 10 giây thì trả lại bộ nhớ GPU.
 

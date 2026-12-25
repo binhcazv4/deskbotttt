@@ -18,6 +18,7 @@ pub mod mdns;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod opus;
+pub mod luck;
 pub mod notes;
 pub mod own;
 pub mod pet;

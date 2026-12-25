@@ -71,7 +71,7 @@ wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 [ $PART = look ] && soon "waits for the permission" "no island" 20
 # (it hears nothing at all, and a tap takes its time here)
-conf zeros ok; conf hold 1500; conf sass 0
+conf zeros ok; conf hold 1500; conf sass 0; conf random 0
 # (the answers are what is looked at here, however long the emulator takes)
 conf soon 40
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow

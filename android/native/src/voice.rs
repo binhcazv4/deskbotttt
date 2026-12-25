@@ -559,6 +559,7 @@ impl<B: Body> Voice<B> {
                         ("llm", _) => {
                             if let Some(e) = m["emotion"].as_str() {
                                 self.react.sass = crate::own::num("sass") as u8;
+                                self.react.rare = crate::luck::on();
                                 let n = self.react.answer(e);
                                 self.feel(n);
                             }
@@ -836,6 +837,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("deskbot-voice-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _one = conf::alone(dir.to_str().unwrap());
+        conf::set(&[("random", Some("0".into()))]);
         let (url, log) = server(1);
         let (tx, rx) = channel();
         let d = Doll::default();

@@ -95,7 +95,7 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
             let b = h.battery();
             let now = own::now();
             let p = crate::pet::Phone { hour: own::hour(), battery: b.map_or(0, |b| b.0), charging: b.is_some_and(|b| b.1) };
-            Ok(json!({"battery_percent": b.map(|b| b.0), "charging": b.map(|b| b.1), "volume": h.volume(None), "locked": !LIT.load(Ordering::Relaxed), "now": own::stamp(now), "deskbot_feels": crate::pet::Pet::load(now).words(now, p)}))
+            Ok(json!({"battery_percent": b.map(|b| b.0), "charging": b.map(|b| b.1), "volume": h.volume(None), "locked": !LIT.load(Ordering::Relaxed), "now": own::stamp(now), "deskbot_feels": crate::pet::Pet::load(now).words(now, p), "deskbot_eyes_today": if crate::luck::on() { crate::luck::day(crate::luck::today()).vi } else { "như thường" }, "rare_eyes_met": crate::luck::words()}))
         }
         "self.audio_speaker.set_volume" => a["volume"].as_f64().ok_or("volume?".into()).and_then(|v| h.volume(Some(v.clamp(0.0, 100.0) as i32)).map(|v| json!({"volume": v})).ok_or("không chỉnh được".into())),
         "self.face.set_emotion" => match a["emotion"].as_str().and_then(crate::feel::find) {

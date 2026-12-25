@@ -64,6 +64,12 @@ impl Pet {
         self.t = t;
     }
 
+    /// how it feels now
+    pub fn now(&mut self, t: i64) -> f32 {
+        self.go(t);
+        self.mood
+    }
+
     /// something was done to it: the face it makes about that
     pub fn did(&mut self, d: Deed, t: i64, n: u32) -> &'static str {
         self.go(t);
@@ -87,6 +93,15 @@ impl Pet {
             Deed::Stroke => one(&["nuzzle", "coaxing", "flattered", "content", "relaxed"]),
             Deed::Poke => {
                 self.poked += 1;
+                // (one never knows; but in the end it has enough)
+                if self.poked < 6 {
+                    match n % 20 {
+                        12..=14 => return one(&["deaf", "whatever", "turnaway"]),
+                        15 | 16 => return "playdead",
+                        17..=19 => return one(&["ticklish", "eyepop", "sneeze", "cowering"]),
+                        _ => {}
+                    }
+                }
                 const WORSE: [&str; 6] = ["irritated", "sideeye", "gritting", "boiling", "swearing", "exploding"];
                 WORSE[(self.poked as usize - 1).min(5)]
             }
@@ -125,9 +140,9 @@ impl Pet {
             l.extend(["yawning", "hyped", "sneeze"]);
         }
         l.extend(match self.mood {
-            m if m < 0.3 => ["grudge", "turnaway", "counting", "boiling", "sulky", "contempt", "mangekyou"].iter(),
-            m if m < 0.75 => ["nosy", "sizeup", "sideeye", "hiccup", "sneeze", "crosseyed", "deaf", "showoff", "peeking", "judging", "laggy", "sharingan", "byakugan", "ghoul", "geass", "shinigami"].iter(),
-            _ => ["victorious", "dancing", "singing", "puddle", "highfive", "sneakyjoy", "playful", "coaxing", "holdlaugh", "awakening", "sixeyes", "rinnegan", "eternal", "rinnesharingan"].iter(),
+            m if m < 0.3 => ["grudge", "turnaway", "counting", "boiling", "sulky", "contempt", "lurking"].iter(),
+            m if m < 0.75 => ["nosy", "sizeup", "sideeye", "hiccup", "sneeze", "crosseyed", "deaf", "showoff", "peeking", "judging", "laggy", "chasefly", "nodoff", "lurking", "playdead"].iter(),
+            _ => ["victorious", "dancing", "singing", "puddle", "highfive", "sneakyjoy", "playful", "coaxing", "holdlaugh", "chasefly", "lurking", "ticklish", "showoff"].iter(),
         });
         if self.close > 0.6 {
             l.extend(["nuzzle", "missingyou", "peeking", "skipbeat"]);
