@@ -1,7 +1,11 @@
-//! What the face does with what the AI says. The server sends one of 21
-//! feelings with an answer, and each sentence as it is said: the sentence's own
-//! words decide first, then the answer's feeling, never twice the same in a row.
+//! What the face does with what is said. The server sends one of 21 feelings
+//! with an answer, and each sentence as it is said: the sentence's own words
+//! decide first, then the answer's feeling, and what was seen lately does not
+//! come back soon. In a long sentence the face changes again where another
+//! word asks for it. It has a sharp tongue (`sass`), and an opinion of what it
+//! hears.
 use crate::feel;
+use crate::pet::Deed;
 use std::collections::VecDeque;
 
 /// the server's 21 names, and the faces that go with each
@@ -28,6 +32,96 @@ const POOLS: [(&str, &[&str]); 21] = [
     ("silly", &["silly", "tipsy", "funny", "eyeroll", "glitching"]),
     ("confused", &["confused", "puzzled", "skeptical", "dizzy", "suspicious"]),
 ];
+
+/// The same feelings with a sharp tongue: movements (clips.rs), taken the more
+/// often the higher `sass` is
+const SHARP: [(&str, &[&str]); 21] = [
+    ("neutral", &["judging", "sideeye", "sizeup", "whatever", "yeahright", "deaf", "nosy", "smug"]),
+    ("happy", &["showoff", "sneakyjoy", "hyped", "victorious", "holdlaugh", "highfive"]),
+    ("laughing", &["puddle", "holdlaugh", "sneer", "rofl"]),
+    ("funny", &["holdlaugh", "sneer", "crosseyed", "puddle", "slowclap", "nosy"]),
+    ("sad", &["selfpity", "faketears", "melting", "turnaway", "regret"]),
+    ("angry", &["swearing", "boiling", "gritting", "grudge", "counting", "exploding", "turnaway"]),
+    ("crying", &["faketears", "holdtears", "shattered", "melting"]),
+    ("loving", &["coaxing", "nuzzle", "skipbeat", "flattered", "peeking"]),
+    ("embarrassed", &["coveredeyes", "flattered", "hiding", "peeking"]),
+    ("surprised", &["eyepop", "doubtful", "nosy", "frozen"]),
+    ("shocked", &["eyepop", "soulout", "frozen", "exploding", "shattered"]),
+    ("thinking", &["counting", "judging", "doubtful", "crosseyed", "sizeup"]),
+    ("winking", &["sneer", "peeking", "showoff", "sneakyjoy"]),
+    ("cool", &["contempt", "showoff", "sneer", "victorious", "sixeyes"]),
+    ("relaxed", &["deaf", "whatever", "yeahright", "nuzzle"]),
+    ("delicious", &["melting", "hyped", "flattered"]),
+    ("kissy", &["skipbeat", "coaxing", "coveredeyes"]),
+    ("confident", &["victorious", "showoff", "contempt", "sizeup", "sharingan"]),
+    ("sleepy", &["sleepwalk", "hiccup", "deaf"]),
+    ("silly", &["crosseyed", "laggy", "hiccup", "sneeze", "puddle"]),
+    ("confused", &["doubtful", "laggy", "crosseyed", "frozen", "sideeye"]),
+];
+
+/// once in a while, where it fits, its eyes change altogether
+const FAMOUS: &[&str] = &["sharingan", "mangekyou", "eternal", "rinnegan", "rinnetomoe", "rinnesharingan", "byakugan", "sixeyes", "geass", "shinigami", "ghoul"];
+const DARK: [&str; 5] = ["angry", "confident", "cool", "shocked", "winking"];
+
+/// More words (as CUES, and before them): what a sharp tongue says
+const SAYS: [(&[&str], &[&str]); 27] = [
+    (&["đm", "đmm", "vl", "vcl", "vãi", "đệt", "chết tiệt", "khốn kiếp", "mẹ kiếp", "đéo", "chửi"], &["swearing", "boiling", "gritting", "exploding"]),
+    (&["nổ tung", "điên tiết", "tức chết", "phát điên", "tức á"], &["exploding", "boiling", "swearing"]),
+    (&["khinh", "coi thường", "tầm thường", "ngu", "ngốc", "đần", "óc chó", "gà mờ", "phế", "thảm hại"], &["contempt", "sneer", "sizeup", "judging", "tsk"]),
+    (&["kệ m", "kệ", "mặc kệ", "liên quan gì", "ai hỏi", "ai quan tâm", "không quan tâm", "không rảnh"], &["deaf", "turnaway", "whatever", "eyeroll"]),
+    (&["xạo", "bịa", "nói dối", "ảo quá", "ảo tưởng", "có thật không", "chắc chưa", "điêu"], &["doubtful", "sideeye", "skeptical"]),
+    (&["giỏi ghê", "giỏi quá ha", "ờ giỏi", "vỗ tay", "ghê chưa", "hay ghê", "tưởng gì"], &["slowclap", "yeahright", "sneer"]),
+    (&["t thắng", "vô địch", "dễ ợt", "quá dễ", "trùm", "đẳng cấp", "t mà", "chuyện nhỏ"], &["victorious", "showoff", "confident", "sixeyes"]),
+    (&["siri", "alexa", "chatgpt", "gemini", "trợ lý khác", "ghen"], &["jealous", "contempt", "turnaway"]),
+    (&["thù", "nhớ mặt", "nhớ đấy", "đợi đấy", "coi chừng t"], &["grudge", "glaring", "sharingan"]),
+    (&["dỗi", "hờn", "không chơi với m"], &["turnaway", "sulky", "pouting"]),
+    (&["khen t", "dẻo miệng", "ngại quá", "ngại ghê"], &["flattered", "coveredeyes", "blushing"]),
+    (&["nhớ m", "nhớ bạn"], &["missingyou", "coaxing", "nuzzle"]),
+    (&["drama", "phốt", "hóng", "nghe đồn", "bóc phốt", "kể nghe"], &["nosy", "sneakyjoy", "sideeye"]),
+    (&["bị lag", "treo máy", "đơ máy", "bị treo", "loading"], &["laggy", "frozen", "glitching"]),
+    (&["hắt xì", "cảm cúm", "sổ mũi"], &["sneeze"]),
+    (&["nấc"], &["hiccup"]),
+    (&["đập tay", "quá đã", "quẩy lên", "chiến thôi", "triển"], &["highfive", "hyped", "overjoyed"]),
+    (&["xỉu", "hết cứu", "bất lực", "cạn lời", "mệt với m", "chịu m"], &["soulout", "speechless", "shattered", "tsk"]),
+    (&["lười", "dậy đi", "trễ", "muộn rồi"], &["judging", "tsk", "sizeup"]),
+    (&["sharingan", "uchiha", "sasuke", "itachi"], &["awakening", "sharingan", "mangekyou", "eternal"]),
+    (&["rinnegan", "nagato", "madara"], &["rinnegan", "rinnetomoe", "rinnesharingan"]),
+    (&["byakugan", "hinata", "nhìn thấu", "nhìn xuyên"], &["byakugan"]),
+    (&["gojo", "lục nhãn", "vô hạ hạn"], &["sixeyes"]),
+    (&["geass", "lelouch", "ra lệnh cho m"], &["geass"]),
+    (&["death note", "ryuk", "tử thần"], &["shinigami"]),
+    (&["ghoul", "kaneki"], &["ghoul"]),
+    (&["trốn", "núp", "lén"], &["hiding", "peeking", "sneakyjoy"]),
+];
+
+/// what the user says, and what it thinks of that before it has an answer
+static HEARS: [(&[&str], &[&str]); 12] = [
+    (&["ngu", "dốt", "đồ ngu", "vô dụng", "tệ", "dở", "phế", "óc chó", "ngáo", "điếc"], &["swearing", "boiling", "grudge", "contempt", "gritting", "turnaway", "mangekyou"]),
+    (&["đm", "đmm", "vl", "vcl", "cmm", "đéo", "đệt", "mẹ m", "cút"], &["exploding", "swearing", "glaring", "sharingan", "sneer"]),
+    (&["im đi", "im", "câm", "nín", "ồn quá"], &["turnaway", "deaf", "gritting", "judging"]),
+    (&["siri", "alexa", "chatgpt", "gemini", "google"], &["jealous", "contempt", "sideeye"]),
+    (&["yêu m", "thương m", "thích m", "nhớ m", "người yêu"], &["skipbeat", "flattered", "coveredeyes", "nuzzle"]),
+    (&["giỏi", "thông minh", "dễ thương", "đáng yêu", "đẹp", "xịn", "cute", "đỉnh"], &["flattered", "showoff", "smug", "victorious", "skipbeat"]),
+    (&["cảm ơn", "cám ơn", "thank"], &["smug", "showoff", "flattered", "yeahright"]),
+    (&["xin lỗi", "sorry"], &["turnaway", "judging", "doubtful", "sulky"]),
+    (&["buồn", "khóc", "mệt", "chán", "cô đơn", "thất tình"], &["pitying", "nuzzle", "attentive", "coaxing"]),
+    (&["kể", "nghe nè", "biết gì không", "drama", "phốt"], &["nosy", "curious", "thrilled"]),
+    (&["làm ơn", "giúp t", "giúp với", "nhờ m"], &["sizeup", "smug", "agreeing", "victorious"]),
+    (&["ma", "sợ", "kinh dị"], &["cowering", "hiding", "coldsweat"]),
+];
+/// nothing in it that says more
+const HMM: &[&str] = &["judging", "sizeup", "sideeye", "doubtful", "nosy", "yeahright", "attentive", "curious", "wondering", "observing", "scheming", "calculating"];
+
+/// It waits for something: for an answer, for what a tool does
+const WAITS: [(&str, &[&str]); 5] = [
+    ("", &["thinking", "wondering", "calculating", "counting", "crosseyed", "daydream", "observing", "sizeup"]),
+    ("web", &["searching", "reading", "nosy", "byakugan", "observing"]),
+    ("work", &["working", "focused", "robot", "calculating", "laggy", "magic"]),
+    ("look", &["byakugan", "reading", "sizeup", "sixeyes", "observing"]),
+    ("touch", &["waiting", "pleading", "coaxing", "sideeye", "judging", "peeking"]),
+];
+/// and it is taking long
+const LONG: &[&str] = &["bored", "whatever", "soulout", "sleepwalk", "yawning", "judging", "laggy", "counting", "deaf"];
 
 /// Words of a sentence (whole words, small letters) and the faces they bring;
 /// the first that is found counts, so what is said about a feeling ("đừng
@@ -94,44 +188,65 @@ pub struct React {
     seed: u32,
     last: VecDeque<usize>,
     /// the answer's feeling
-    pool: &'static [&'static str],
+    pool: usize,
+    /// how sharp its tongue is, 0..3
+    pub sass: u8,
 }
+
+/// it is not seen again before so many others
+const AGO: usize = 14;
+/// said in a second: letters
+const SPEED: usize = 16;
 
 impl React {
     pub fn new(seed: u32) -> React {
-        React { seed: seed | 1, last: VecDeque::new(), pool: POOLS[0].1 }
+        React { seed: seed | 1, last: VecDeque::new(), pool: 0, sass: 3 }
     }
-
-    fn one_of(&mut self, names: &[&str]) -> usize {
+    fn dice(&mut self, of: u32) -> u32 {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 17;
         self.seed ^= self.seed << 5;
+        (self.seed >> 4) % of
+    }
+
+    /// one of them: not one that was seen lately, or else the one longest ago
+    fn one_of(&mut self, names: &[&str]) -> usize {
         let all: Vec<usize> = names.iter().filter_map(|n| feel::find(n)).collect();
-        // not one of the last ones, or at least not the last one
-        let without = |k: usize| -> Vec<usize> { all.iter().copied().filter(|n| !self.last.iter().rev().take(k).any(|l| l == n)).collect() };
-        let from = [without(3), without(1), all.clone()].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
-        let n = from.get(self.seed as usize % from.len().max(1)).copied().unwrap_or(0);
+        let new: Vec<usize> = all.iter().copied().filter(|n| !self.last.contains(n)).collect();
+        let n = if new.is_empty() {
+            self.last.iter().copied().find(|n| all.contains(n)).unwrap_or(0)
+        } else {
+            new[self.dice(new.len() as u32) as usize]
+        };
+        self.last.retain(|l| *l != n);
         self.last.push_back(n);
-        if self.last.len() > 3 {
+        if self.last.len() > AGO {
             self.last.pop_front();
         }
         n
+    }
+    /// out of ten times, how often the sharp one
+    fn sharp(&mut self) -> bool {
+        let often = [0, 2, 4, 6][self.sass.min(3) as usize];
+        self.dice(10) < often
+    }
+    fn mood(&mut self) -> usize {
+        if self.sass >= 2 && DARK.contains(&POOLS[self.pool].0) && self.dice(9) == 0 {
+            return self.one_of(FAMOUS);
+        }
+        let n = self.pool;
+        if self.sharp() { self.one_of(SHARP[n].1) } else { self.one_of(POOLS[n].1) }
     }
 
     /// an answer begins, with this feeling (the server's name)
     pub fn answer(&mut self, emotion: &str) -> usize {
         let n = emotion.trim().to_lowercase();
-        match POOLS.iter().find(|p| p.0 == n) {
-            Some(p) => {
-                self.pool = p.1;
-                self.one_of(p.1)
-            }
-            // one of the 130 by its own name
-            None => {
-                self.pool = POOLS[0].1;
-                feel::find(&n).unwrap_or(0)
-            }
+        self.pool = POOLS.iter().position(|p| p.0 == n).unwrap_or(0);
+        // (or one of all by its own name)
+        if POOLS[self.pool].0 != n {
+            return feel::find(&n).unwrap_or(0);
         }
+        self.mood()
     }
 
     /// this sentence is said now
@@ -139,23 +254,88 @@ impl React {
         if let Some(p) = signs(text).or_else(|| words(text)) {
             return self.one_of(p);
         }
-        let plain = self.pool == POOLS[0].1;
         let end = text.trim_end_matches(['"', '”', ' ', ')']);
-        if end.ends_with('?') && (plain || self.seed & 1 == 0) {
+        if end.ends_with('?') && (self.pool == 0 || self.dice(2) == 0) {
             return self.one_of(ASKS);
         }
-        if end.ends_with('!') && plain {
+        if end.ends_with('!') && self.pool == 0 {
             return self.one_of(CALLS);
         }
-        self.one_of(self.pool)
+        self.mood()
     }
+
+    /// The same, and what comes while it is said: (milliseconds from its
+    /// beginning, feeling)
+    pub fn beats(&mut self, text: &str) -> Vec<(u32, usize)> {
+        let mut out = Vec::new();
+        let (mut said, mut last) = (0, 0);
+        for part in parts(text) {
+            let at = (said * 1000 / SPEED) as u32;
+            said += part.chars().count();
+            if out.is_empty() {
+                out.push((0, self.sentence(part)));
+            } else if at >= last + 1300 {
+                // another word that asks for it, or it goes on for long
+                let n = match signs(part).or_else(|| words(part)) {
+                    Some(p) => self.one_of(p),
+                    None if at >= last + 3600 => self.mood(),
+                    None => continue,
+                };
+                out.push((at, n));
+            } else {
+                continue;
+            }
+            last = at;
+        }
+        if out.is_empty() {
+            out.push((0, self.sentence(text)));
+        }
+        out
+    }
+
+    /// the user said this: what it thinks of it
+    pub fn heard(&mut self, text: &str) -> Option<usize> {
+        if self.sass == 0 {
+            return None;
+        }
+        if let Some(p) = known(&HEARS, text) {
+            return Some(self.one_of(p));
+        }
+        self.sharp().then(|| self.one_of(HMM))
+    }
+    /// and what that does to it
+    pub fn deed(text: &str) -> Deed {
+        let p = known(&HEARS, text).map(|p| p.as_ptr());
+        let is = |r: std::ops::Range<usize>| HEARS[r].iter().any(|h| Some(h.1.as_ptr()) == p);
+        if is(0..3) { Deed::Insult } else if is(4..7) { Deed::Praise } else { Deed::Talk }
+    }
+
+    /// it waits: for what ("", web, work, look, touch), for how many seconds now
+    pub fn waits(&mut self, what: &str, secs: f32) -> usize {
+        if secs > 7.0 && self.dice(3) > 0 {
+            return self.one_of(LONG);
+        }
+        self.one_of(WAITS.iter().find(|w| w.0 == what).unwrap_or(&WAITS[0]).1)
+    }
+}
+
+/// where a voice takes a breath
+fn parts(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive([',', ';', ':', '.', '!', '?', '…', '-']).filter(|p| p.chars().any(char::is_alphanumeric) || !p.trim().is_ascii())
 }
 
 fn signs(text: &str) -> Option<&'static [&'static str]> {
     SIGNS.iter().find(|s| s.0.iter().any(|c| text.contains(c))).map(|s| s.1)
 }
 
+type Row = (&'static [&'static str], &'static [&'static str]);
+
 fn words(text: &str) -> Option<&'static [&'static str]> {
+    // (comfort first)
+    known(&CUES[..1], text).or_else(|| known(&SAYS, text)).or_else(|| known(&CUES[1..], text))
+}
+
+fn known(rows: &[Row], text: &str) -> Option<&'static [&'static str]> {
     // only words, one space between them
     let mut t = String::with_capacity(text.len() + 2);
     t.push(' ');
@@ -169,7 +349,7 @@ fn words(text: &str) -> Option<&'static [&'static str]> {
     if !t.ends_with(' ') {
         t.push(' ');
     }
-    CUES.iter()
+    rows.iter()
         .find(|c| {
             c.0.iter().any(|w| {
                 t.match_indices(w).any(|(at, _)| t.as_bytes()[at - 1] == b' ' && t.as_bytes().get(at + w.len()) == Some(&b' '))
@@ -184,15 +364,21 @@ mod tests {
     use crate::feel::FEELS;
     use std::collections::BTreeSet;
 
+    fn all() -> impl Iterator<Item = &'static str> {
+        let rows = CUES.iter().chain(&SAYS).chain(&HEARS).chain(&SIGNS).flat_map(|p| p.1);
+        POOLS.iter().chain(&SHARP).chain(&WAITS).flat_map(|p| p.1).chain(rows).chain(ASKS).chain(CALLS).chain(FAMOUS).chain(HMM).chain(LONG).copied()
+    }
+
     #[test]
     fn all_names_are_known() {
-        for n in POOLS.iter().flat_map(|p| p.1).chain(CUES.iter().flat_map(|p| p.1)).chain(SIGNS.iter().flat_map(|p| p.1)).chain(ASKS).chain(CALLS) {
+        for n in all() {
             assert!(feel::find(n).is_some(), "{n}");
         }
+        assert!(POOLS.iter().zip(&SHARP).all(|(a, b)| a.0 == b.0));
         for (n, p) in POOLS {
             assert!(feel::find(n).is_some() && p.len() >= 3, "{n}");
         }
-        for (w, _) in CUES {
+        for (w, _) in CUES.iter().chain(&SAYS).chain(&HEARS) {
             assert!(w.iter().all(|w| *w == w.to_lowercase() && !w.contains("  ")), "{w:?}");
         }
     }
@@ -201,6 +387,7 @@ mod tests {
     fn sentences() {
         let name = |s: &str, emotion: &str| {
             let mut r = React::new(5);
+            r.sass = 0;
             r.answer(emotion);
             FEELS[r.sentence(s)].name
         };
@@ -212,6 +399,8 @@ mod tests {
             ("Đã tắt màn hình máy tính rồi nhé.", "happy", &["agreeing", "cheerful", "smiling", "winking"]),
             ("Để t xem máy tính đang chạy gì đã.", "neutral", &["working", "focused", "reading", "waiting"]),
             ("Bạn muốn mở bản nào?", "neutral", ASKS),
+            ("Kệ m chứ, liên quan gì tới t.", "neutral", &["deaf", "turnaway", "whatever", "eyeroll"]),
+            ("Coi Sharingan của t đây.", "neutral", &["awakening", "sharingan", "mangekyou", "eternal"]),
             ("Hôm nay là thứ tư.", "loving", POOLS[7].1),
             ("Chúc mừng sinh nhật 🎂", "neutral", &["celebrating", "overjoyed"]),
         ] {
@@ -222,25 +411,61 @@ mod tests {
         assert!(words("Vầng trăng trên màn hình").is_none());
     }
 
+    /// what was seen does not come back soon, and with a sharp tongue there is
+    /// much more to see
     #[test]
     fn never_the_same_twice() {
-        let mut r = React::new(9);
-        for (n, _) in POOLS {
-            let mut was = r.answer(n);
-            for _ in 0..40 {
-                let now = r.sentence("Câu này không có gì đặc biệt.");
-                assert!(now != was, "{n}: {} twice", FEELS[now].name);
-                was = now;
+        for sass in 0..4 {
+            for (n, _) in POOLS {
+                let mut r = React::new(9);
+                r.sass = sass;
+                let mut was = vec![r.answer(n)];
+                for _ in 0..60 {
+                    let now = r.sentence("Câu này không có gì đặc biệt.");
+                    assert!(!was[was.len().saturating_sub(2)..].contains(&now), "{n}: {} again", FEELS[now].name);
+                    was.push(now);
+                }
+                let seen: BTreeSet<_> = was.iter().collect();
+                assert!(sass < 3 || seen.len() >= 6, "{n}: only {}", seen.len());
             }
         }
     }
 
-    /// most of the 130 are seen in talks; the rest is for states and for rest
+    #[test]
+    fn the_face_changes_in_a_long_sentence() {
+        let mut r = React::new(3);
+        let b = r.beats("Haha, câu này hay phết đấy, nhưng mà thôi kệ m chứ, t đi ngủ đây.");
+        let n: Vec<_> = b.iter().map(|b| FEELS[b.1].name).collect();
+        assert!(b.len() >= 2 && b[0].0 == 0 && b.windows(2).all(|w| w[1].0 >= w[0].0 + 1300), "{b:?}");
+        assert!(["laughing", "giggling", "rofl"].contains(&n[0]) && ["deaf", "turnaway", "whatever", "eyeroll"].contains(&n[1]), "{n:?}");
+        assert_eq!(r.beats("Ừ.").len(), 1);
+        assert_eq!(r.beats("").len(), 1);
+        assert_eq!(r.beats("😂").len(), 1);
+    }
+
+    #[test]
+    fn it_has_an_opinion() {
+        let mut r = React::new(4);
+        let n = FEELS[r.heard("Sao m ngu thế").unwrap()].name;
+        assert!(HEARS[0].1.contains(&n), "{n}");
+        r.sass = 0;
+        assert!(r.heard("Sao m ngu thế").is_none());
+        for (t, d) in [("m ngu quá", Deed::Insult), ("giỏi đấy", Deed::Praise), ("mở nhạc đi", Deed::Talk), ("xin lỗi m", Deed::Talk)] {
+            assert_eq!(React::deed(t), d, "{t}");
+        }
+        for (w, _) in WAITS {
+            let seen: BTreeSet<_> = (0..12).map(|n| r.waits(w, n as f32)).collect();
+            assert!(seen.len() >= 6, "{w}: {}", seen.len());
+        }
+    }
+
+    /// most of them are seen in talks; the rest is for states and for rest
     #[test]
     fn most_are_used() {
-        let used: BTreeSet<&str> = POOLS.iter().flat_map(|p| p.1).chain(CUES.iter().flat_map(|p| p.1)).chain(SIGNS.iter().flat_map(|p| p.1)).chain(ASKS).chain(CALLS).copied().collect();
+        let used: BTreeSet<&str> = all().collect();
         let not: Vec<_> = FEELS.iter().map(|f| f.name).filter(|n| !used.contains(n)).collect();
         println!("{} used, not: {not:?}", used.len());
-        assert!(used.len() >= 115, "{} only; not: {not:?}", used.len());
+        assert!(used.len() >= 175, "{} only; not: {not:?}", used.len());
+        assert!(crate::clips::CLIPS.iter().all(|c| used.contains(c.name)), "{not:?}");
     }
 }

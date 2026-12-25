@@ -552,11 +552,13 @@ impl<B: Body> Voice<B> {
                             self.body.mic(0);
                             self.body.face("DANG NGHI");
                             self.text(&m);
+                            self.body.face(&format!("@SAID {}", m["text"].as_str().unwrap_or("").replace(['\n', '\r'], " ")));
                             note(format!("nghe: {} (to {loud}, ồn {:.0}, tăng {:.1})", m["text"].as_str().unwrap_or(""), agc.floor, agc.gain));
                             loud = 0;
                         }
                         ("llm", _) => {
                             if let Some(e) = m["emotion"].as_str() {
+                                self.react.sass = crate::own::num("sass") as u8;
                                 let n = self.react.answer(e);
                                 self.feel(n);
                             }
@@ -571,12 +573,15 @@ impl<B: Body> Voice<B> {
                                 continue;
                             }
                             if let Some(s) = m["text"].as_str() {
-                                let n = self.react.sentence(s);
-                                self.feel(n);
+                                let beats = self.react.beats(s);
+                                self.feel(beats[0].1);
                                 if out.is_none() {
                                     self.body.mic(0);
                                     out = Some(self.body.speaker(rate)?);
                                     self.body.face("SPEAKING");
+                                }
+                                for (ms, n) in &beats[1..] {
+                                    self.body.face(&format!("@EMO+ {ms} {}", crate::feel::FEELS[*n].name));
                                 }
                             }
                             self.text(&m);
@@ -590,6 +595,8 @@ impl<B: Body> Voice<B> {
                             }
                         }
                         ("mcp", _) => {
+                            // (what a tool does takes its time, and so does what it says to that)
+                            waiting = waiting.map(|_| last);
                             if let Some(p) = self.body.mcp(&m["payload"], &sid) {
                                 send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
                             }
@@ -653,7 +660,10 @@ impl<B: Body> Voice<B> {
                         said += 1;
                     }
                     Ev::Deaf(n, e) if n == self.n && open => return Err(e),
-                    Ev::Reply(s, p) if s == sid => send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?,
+                    Ev::Reply(s, p) if s == sid => {
+                        waiting = waiting.map(|_| Instant::now());
+                        send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
+                    }
                     Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() => {
                         // enough of this answer
                         out = None;

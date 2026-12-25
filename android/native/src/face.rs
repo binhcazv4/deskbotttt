@@ -11,8 +11,10 @@ use crate::feel::{self, FEELS};
 use crate::gpu::{Gl, Paper};
 use crate::island::{clip, style, Hears, Island, Mood, Place, Talks};
 use crate::life::{Event, Life};
+use crate::pet::{self, Deed, Pet};
+use crate::react::React;
 use crate::voice::Ev;
-use crate::{conf, device, java, own, sys::*};
+use crate::{conf, device, java, own, sys::*, tools};
 use jni::objects::GlobalRef;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -187,8 +189,17 @@ struct Finger {
     /// dp per second
     v: (f32, f32),
     what: Hold,
-    /// when it last turned round, how often in a row
+    /// when it last turned round, how often in a row: fast across (a shake),
+    /// slowly either way (a stroke)
     turns: (i64, u32, f32),
+    rubs: [(i64, u32, f32); 2],
+}
+
+/// while it waits for an answer: since when, for what, how many faces it made
+struct Wait {
+    since: i64,
+    what: String,
+    turns: u32,
 }
 
 #[derive(Default)]
@@ -233,6 +244,20 @@ struct Face {
     more: String,
     /// news for when somebody looks and nobody talks
     news: VecDeque<String>,
+    // what it thinks and how it is
+    react: React,
+    pet: Pet,
+    dice: u32,
+    wait: Option<Wait>,
+    wait_at: i64,
+    /// the rest of the sentence's faces
+    beats: VecDeque<(i64, usize)>,
+    /// somebody asked for a face: until then no other
+    pinned: i64,
+    /// it comes out with this then, for so many seconds
+    later: Option<(i64, usize, f32)>,
+    /// when it was tapped
+    taps: VecDeque<i64>,
     stat: Stat,
 }
 
@@ -268,9 +293,19 @@ fn run() {
         page_at: NEVER,
         more: String::new(),
         news: VecDeque::new(),
+        react: React::new((t / 777) as u32),
+        pet: Pet::load(own::now()),
+        dice: (t / 1000) as u32,
+        wait: None,
+        wait_at: NEVER,
+        beats: VecDeque::new(),
+        pinned: 0,
+        later: None,
+        taps: VecDeque::new(),
         stat: Stat::default(),
     };
     f.life.lively = own::num("lively") as u8;
+    f.react.sass = own::num("sass") as u8;
     loop {
         let wait = f.due().saturating_sub(now());
         // (up, so that it does not wake a hair early and sleep again)
@@ -298,7 +333,7 @@ impl Face {
     fn due(&self) -> i64 {
         let life = if self.living() { self.life.due() } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
-        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, life, going].into_iter().min().unwrap_or(NEVER)
+        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), life, going].into_iter().min().unwrap_or(NEVER)
     }
 
     fn cmd(&mut self, c: Cmd) {
@@ -323,6 +358,7 @@ impl Face {
             }
             Cmd::Conf => {
                 self.life.lively = own::num("lively") as u8;
+                self.react.sass = own::num("sass") as u8;
                 self.island.style = eyes();
                 self.tick();
             }
@@ -564,6 +600,13 @@ impl Face {
     }
 
     fn event(&mut self, e: Event) {
+        if let Event::Show(n) = e {
+            if self.at_rest() && self.way == Way::Auto {
+                let n = pet::face(self.pet.plays(own::now(), phone(), n));
+                self.show(n, long(n));
+            }
+            return;
+        }
         let pictures = self.pics == Pics::On && self.shown.is_some();
         if !pictures {
             return self.live_event(e);
@@ -599,6 +642,7 @@ impl Face {
                 self.feel_end = t + WHILE;
                 self.sway_at = t + 100 * MS;
             }
+            Event::Show(_) => {}
         }
     }
 
@@ -637,7 +681,58 @@ impl Face {
                 self.feel_end = now() + WHILE;
                 self.tick();
             }
+            Event::Show(_) => {}
         }
+    }
+
+    fn rand(&mut self) -> u32 {
+        self.dice = (self.dice | 1).wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        self.dice >> 8
+    }
+
+    /// It comes out with this face, says nothing and goes back
+    fn show(&mut self, n: usize, secs: f32) {
+        let free = self.island.mood == Mood::Idle || self.island.mood == Mood::Show && self.wait.is_none();
+        if !free || !self.lit || self.root.is_none() || self.way == Way::Off || self.finger.is_some() || self.island.carried() {
+            return;
+        }
+        self.mood(Mood::Show);
+        self.island.feel = n;
+        self.calm_at = now() + (secs * 1e9) as i64;
+        self.tick();
+    }
+    /// something was done to it
+    fn deed(&mut self, d: Deed) -> usize {
+        let n = self.rand();
+        let f = self.pet.did(d, own::now(), n);
+        self.pet.keep();
+        pet::face(f)
+    }
+
+    /// While there is no answer: now two drops that go round, now a face
+    fn waits(&mut self, t: i64) {
+        self.wait_at = NEVER;
+        let Some(w) = &mut self.wait else { return };
+        if !matches!(self.island.mood, Mood::Think | Mood::Show) {
+            self.wait = None;
+            return;
+        }
+        w.turns += 1;
+        // (on a tool's card, or in a tool, there is more to look at than drops)
+        if self.island.mood == Mood::Think || !w.what.is_empty() {
+            let (what, secs) = (w.what.clone(), (t - w.since) as f32 / 1e9);
+            let n = self.react.waits(&what, secs);
+            self.face_waits(n, 2600);
+        } else {
+            self.mood(Mood::Think);
+            self.wait_at = t + 1500 * MS;
+        }
+    }
+    fn face_waits(&mut self, n: usize, ms: i64) {
+        self.mood(Mood::Show);
+        self.island.feel = n;
+        self.wait_at = now() + ms * MS;
+        self.tick();
     }
 
     fn feel_over(&mut self) {
@@ -771,7 +866,8 @@ impl Face {
         if text.is_empty() {
             return self.close_words();
         }
-        let Some(root) = &self.root else { return };
+        // (in the dark nobody reads)
+        let (Some(root), true) = (&self.root, self.lit) else { return self.close_words() };
         let s = self.island.place.px;
         let room = (Island::room(&self.island.place) * s) as i32;
         let Some((sheet, w, h, used)) = java::words(text, room, LETTERS * s, LINES) else { return };
@@ -867,6 +963,20 @@ impl Face {
             self.grab_at = NEVER;
             self.grab();
         }
+        if t >= self.wait_at {
+            self.waits(t);
+        }
+        if self.beats.front().is_some_and(|b| t >= b.0) {
+            let n = self.beats.pop_front().unwrap().1;
+            if self.island.mood == Mood::Speak && t > self.pinned {
+                self.island.feel = n;
+                self.tick();
+            }
+        }
+        if let Some((_, n, secs)) = self.later.filter(|l| t >= l.0) {
+            self.later = None;
+            self.show(n, secs);
+        }
         if t >= self.page_at {
             let more = std::mem::take(&mut self.more);
             self.say(&more);
@@ -911,8 +1021,44 @@ impl Face {
             self.island.voice(l.parse::<f32>().unwrap_or(0.0) / 100.0);
             self.tick();
         } else if let Some(n) = arg("@EMO ") {
-            self.island.feel = feel::find(n).unwrap_or(0);
-            self.tick();
+            let n = feel::find(n).unwrap_or(0);
+            self.beats.clear();
+            if self.wait.is_some() {
+                // (the answer is about to come: this is how it is meant)
+                if now() > self.pinned {
+                    self.face_waits(n, 2600);
+                }
+            } else if now() > self.pinned {
+                self.island.feel = n;
+                self.tick();
+            }
+        } else if let Some((ms, n)) = arg("@EMO+ ").and_then(|a| a.split_once(' ')) {
+            if let (Ok(ms), Some(n)) = (ms.parse::<i64>(), feel::find(n)) {
+                self.beats.push_back((now() + ms * MS, n));
+            }
+        } else if let Some(n) = arg("@EMO! ") {
+            // asked for: it is seen, whatever else goes on
+            let n = feel::find(n).unwrap_or(0);
+            self.pinned = now() + (long(n) * 1e9) as i64 + 2500 * MS;
+            if self.wait.is_some() {
+                self.face_waits(n, 6000);
+            } else if self.island.mood == Mood::Idle {
+                self.show(n, long(n));
+            } else {
+                self.island.feel = n;
+                self.tick();
+            }
+        } else if let Some(t) = arg("@SAID ") {
+            let d = React::deed(t);
+            self.deed(d);
+            if let (Some(n), true) = (self.react.heard(t), self.wait.is_some()) {
+                self.face_waits(n, 1900);
+            }
+        } else if let Some(w) = s.strip_prefix("@BUSY") {
+            if let Some(x) = &mut self.wait {
+                x.what = w.trim().into();
+                self.wait_at = now();
+            }
         } else if let Some(t) = arg("@TXT") {
             self.say(t);
         } else if s == "@CALL" {
@@ -925,7 +1071,7 @@ impl Face {
             if !self.lit || self.root.is_none() {
                 self.news.push_back(t.into());
                 self.news.truncate(6);
-            } else if matches!(self.island.mood, Mood::Idle) || self.calm_at != NEVER {
+            } else if self.island.mood == Mood::Idle || self.calm_at != NEVER {
                 self.news_now(t);
             } else {
                 self.news.push_back(t.into());
@@ -937,6 +1083,18 @@ impl Face {
             self.say(&format!("Mã của t: {code}\nMở xiaozhi.me, thêm thiết bị rồi gõ mã này vào."));
         } else if !s.starts_with('@') {
             self.calm_at = NEVER;
+            (self.later, self.wait, self.wait_at) = (None, None, NEVER);
+            self.beats.clear();
+            let was = self.island.feel;
+            if s == "DANG NGHI" {
+                let t = now();
+                self.wait = Some(Wait { since: t, what: String::new(), turns: 0 });
+                self.wait_at = t + 1700 * MS;
+            }
+            if s == "LISTENING" && !self.lit {
+                // (nobody sees that it listens again)
+                java::buzz();
+            }
             self.mood(match s {
                 "LISTENING" => Mood::Listen,
                 "SPEAKING" => Mood::Speak,
@@ -948,6 +1106,11 @@ impl Face {
             });
             if self.island.mood == Mood::Error {
                 self.calm_at = now() + 2500 * MS;
+            }
+            // the talk is over before the face that was asked for was seen
+            let left = (self.pinned - now()) as f32 / 1e9;
+            if self.island.mood == Mood::Idle && left > 0.5 {
+                self.show(was, left.max(3.0));
             }
         }
     }
@@ -972,7 +1135,8 @@ impl Face {
         let s = self.island.place.px;
         let (p, t) = ((x / s, y / s), now());
         if what == 0 {
-            self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0) });
+            self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0), rubs: [(0, 0, 0.0); 2] });
+            self.island.poke(0.5);
             self.hold_at = t + own::num("hold") as i64 * MS;
             self.fling = None;
             self.island.held = true;
@@ -1009,17 +1173,34 @@ impl Face {
             Hold::Carry => {
                 self.island.drop(v);
                 self.moved();
+                if v.0.hypot(v.1) > 2200.0 {
+                    let n = self.deed(Deed::Throw);
+                    self.later = Some((t + 650 * MS, n, long(n)));
+                }
             }
             Hold::Talk => device::tell(if what == 2 { Ev::Release } else { Ev::Cancel }),
             Hold::Press if far > FAR => {
                 self.fling = Some((p, v));
                 self.grab();
             }
-            Hold::Press if what == 2 => device::tell(Ev::Tap),
+            Hold::Press if what == 2 => self.tap(t),
             Hold::Press => {}
         }
         self.pad();
         self.tick();
+    }
+
+    /// a tap: a talk begins or ends. Tap after tap: it is being poked
+    fn tap(&mut self, t: i64) {
+        self.taps.push_back(t);
+        self.taps.retain(|x| t - x < 1900 * MS);
+        if self.taps.len() < 4 {
+            return device::tell(Ev::Tap);
+        }
+        // (one more makes it worse)
+        device::tell(Ev::Cancel);
+        let n = self.deed(Deed::Poke);
+        self.later = Some((t + 260 * MS, n, long(n)));
     }
 
     /// The finger went away with it. (Frames that were sent ahead are shown
@@ -1058,9 +1239,26 @@ impl Face {
             let row = if t - f.turns.0 < 420 * MS { f.turns.1 + 1 } else { 0 };
             f.turns = (t, row, f.v.0.signum());
             if row == 5 {
-                self.island.feel = feel::find("dizzy").unwrap_or(0);
+                self.island.feel = self.deed(Deed::Shake);
                 self.feel_end = t + 2600 * MS;
+                return self.tick();
             }
+        }
+        // the same slowly, any way: it is stroked
+        let Some(f) = &mut self.finger else { return };
+        let mut stroked = false;
+        for (v, r) in [f.v.0, f.v.1].into_iter().zip(&mut f.rubs) {
+            if (45.0..420.0).contains(&v.abs()) && v.signum() != r.2 {
+                let row = if t - r.0 < 900 * MS { r.1 + 1 } else { 0 };
+                *r = (t, row, v.signum());
+                // (and goes on being stroked)
+                stroked |= row >= 3 && row % 3 == 0;
+            }
+        }
+        if stroked && self.feel_end < t + 900 * MS || stroked && self.feel_end == NEVER {
+            self.island.feel = self.deed(Deed::Stroke);
+            self.feel_end = t + 3000 * MS;
+            java::buzz();
         }
         self.tick();
     }
@@ -1089,11 +1287,22 @@ impl Face {
                 self.settle();
             }
             self.any_news();
+            let n = self.rand();
+            if let Some(f) = self.pet.back(own::now(), n) {
+                self.pet.keep();
+                let n = pet::face(f);
+                self.later = Some((now() + 900 * MS, n, long(n)));
+            }
         } else {
-            // nobody sees it: no talk, no context, no timers
-            if self.island.mood != Mood::Idle {
+            // nobody sees it: no context, no timers. The talk may go on
+            if self.island.mood == Mood::Show && self.wait.is_none() {
+                self.calm_at = NEVER;
+                self.mood(Mood::Idle);
+            } else if self.island.mood != Mood::Idle && own::num("dark_talk") == 0 {
                 device::tell(Ev::Cancel);
             }
+            self.close_words();
+            self.later = None;
             if self.pics == Pics::Going {
                 self.unrest();
             }
@@ -1103,6 +1312,20 @@ impl Face {
             self.drop_gl = NEVER;
         }
     }
+}
+
+/// seconds it takes to see all of it
+fn long(n: usize) -> f32 {
+    match FEELS[n].form {
+        0 => 4.6,
+        _ if FEELS[n].name == "awakening" => 13.5,
+        _ => 6.5,
+    }
+}
+
+fn phone() -> pet::Phone {
+    let b = tools::HANDS.get().and_then(|h| h.battery()).unwrap_or((0, false));
+    pet::Phone { hour: own::hour(), battery: b.0, charging: b.1 }
 }
 
 /// how they hear and talk

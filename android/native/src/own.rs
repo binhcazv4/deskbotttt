@@ -6,10 +6,14 @@ use serde_json::{json, Value};
 
 /// key, default, what it is, what it may be
 const KEYS: &[(&str, &str, &str, &str)] = &[
-    ("hears", "4", "mắt lúc nghe: 1 giọt nước rung, 2 đổi xanh, 3 tròn to nở theo giọng, 4 nghiêng đầu", "1-4"),
+    ("hears", "5", "mắt lúc nghe: 1 giọt nước rung, 2 đổi xanh, 3 tròn to nở theo giọng, 4 nghiêng đầu, 5 chăm chú (nhún theo từng tiếng, đổi bên nghiêng), 6 nhún nhảy, 7 dịu", "1-7"),
     ("talks", "1", "mắt lúc nói: 1 vươn và hụp theo tiếng, 3 tách ba vạch, 4 khép mở như miệng", "1|3|4"),
     ("size", "100", "cái đầu to bao nhiêu phần trăm", "70-160"),
-    ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 chỉ chớp mắt, 1 vừa, 2 nhiều", "0-2"),
+    ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 nằm im, 1 vừa (vài phút chạy ra diễn một trò), 2 nhiều", "0-2"),
+    ("sass", "3", "độ láo của nét mặt: 0 hiền, 1, 2, 3 láo hết cỡ", "0-3"),
+    ("dark_talk", "1", "tắt màn hình thì vẫn nói chuyện tiếp: 1 có, 0 không", "0-1"),
+    ("city", "", "nơi người dùng ở, để xem thời tiết", "text"),
+    ("tell_apps", "", "những app mà có thông báo thì DeskBot báo ngay (tên app, cách nhau dấu phẩy; trống: không báo)", "text"),
     ("hold", "280", "giữ ngón tay bao nhiêu mili giây thì là giữ để nói", "200-1500"),
     ("mic", "clean", "micro: clean (lọc tiếng ồn và tiếng loa của điện thoại), raw (không lọc, chỉ khi clean nghe kém)", "clean|raw"),
     ("read_claude", "ask", "khi Claude xong: auto (đọc to tóm tắt), ask (chỉ hiện chữ), off", "auto|ask|off"),
@@ -70,13 +74,16 @@ fn local(t: i64) -> libc::tm {
     unsafe { libc::localtime_r(&t, &mut tm) };
     tm
 }
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 /// day/month hour:minute
 pub fn clock(t: i64) -> String {
     let t = local(t);
     format!("{:02}/{:02} {:02}:{:02}", t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min)
+}
+pub fn hour() -> u32 {
+    local(now()).tm_hour as u32
 }
 pub fn quiet() -> bool {
     within(local(now()).tm_hour as u64, num("quiet_from"), num("quiet_to"))

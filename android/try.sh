@@ -71,7 +71,7 @@ wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 [ $PART = look ] && soon "waits for the permission" "no island" 20
 # (it hears nothing at all, and a tap takes its time here)
-conf zeros ok; conf hold 1500
+conf zeros ok; conf hold 1500; conf sass 0
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
@@ -86,7 +86,7 @@ say face LISTENING; wait_for "view true"; sleep 1.5; say face @LVL 70; sleep 0.4
 check "the GPU draws when awake" "gpu true, view true, pictures Off"
 check "the pad grew and is clear" "shown clear"
 say face "@TXT Mở nhạc trên máy tính đi"; say face "DANG NGHI"; sleep 1.5; pic 3-think
-check "what was heard is there" "mood Think.*words true"
+check "what was heard is there" "mood (Think|Show).*words true"
 fits "the live layer is no larger than the head"; settled
 say face @EMO beaming; say face SPEAKING
 say face "@TXT Xong rồi nè, nhạc đang chạy trên máy tính. Muốn đổi bài thì cứ nói t nghe, hoặc chạm vào mặt t một cái là t dừng lại ngay."
@@ -122,11 +122,11 @@ grep -aq "DeskBot.*talk: không tới được" $O/log.txt && { echo "        (n
 check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
-adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think|Speak)"
+adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think|Show|Speak)"
 soon "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
-soon "then it listens again" "mood (Listen|Think)" 120
+soon "then it listens again" "mood (Listen|Think|Show)" 120
 wait_for "mood Speak" 60; settled
 adb shell input tap $X $Y; soon "a tap cuts the answer" "mood Listen"
 sleep 1; settled; adb shell input tap $X $Y; soon "and one more ends the talk" "mood Idle"
@@ -136,7 +136,7 @@ adb shell cmd appops get $A RECORD_AUDIO | sed 's/^/        /'
 adb shell cmd appops get $A RECORD_AUDIO | grep -q running && is "the microphone is closed" 0 || is "the microphone is closed" 1
 adb shell input swipe $X $Y $X $Y 6000 & SW=$!
 soon "a finger that stays: it listens" "mood Listen" 15; wait $SW
-soon "let go: it thinks" "mood Think"
+soon "let go: it thinks" "mood (Think|Show)"
 say face @STOP; wait_for "mood Idle"
 # (it reads what it was sent only when its own sentence is over)
 for _ in $(seq 50); do grep -qx "listen stop manual" $O/mock.txt && break; sleep 0.4; done
@@ -288,7 +288,7 @@ else
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
 sleep 1
-adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Speak)"; pic 6-tapped
+adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Show|Speak)"; pic 6-tapped
 soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks; settled
 adb shell input tap $((W - 150)) $Y; soon "a tap on the bubble cuts it" "mood Listen" 20
 fits "the live layer is as small as the head again"; settled
@@ -305,9 +305,9 @@ pic 8-carried; check "under the finger" "view true"
 adb shell input motionevent UP $((12 + 12 * W / 22)) $((Y2 + 240)); sleep 1.5
 check "and back to the right" "at the right"
 adb shell input swipe $((W - 12)) $((Y2 + 240)) $((W - 200)) $((Y2 + 300)) 40; sleep 1.5
-check "thrown" "mood Idle"
+check "thrown" "mood (Idle|Show)"
 wait $REC; adb pull /sdcard/try.mp4 $O/ >/dev/null
-adb shell input keyevent ASSIST; soon "the phone's own way to call it" "mood (Listen|Think|Speak)"
+adb shell input keyevent ASSIST; soon "the phone's own way to call it" "mood (Listen|Think|Show|Speak)"
 say face READY; wait_for "pictures On"
 
 # everything else

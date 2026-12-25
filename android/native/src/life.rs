@@ -9,6 +9,8 @@ pub enum Event {
     Look(f32, f32),
     /// a small expression: a number to choose with
     Feel(u32),
+    /// it comes out and plays something: a number to choose with
+    Show(u32),
 }
 
 pub struct Life {
@@ -16,12 +18,12 @@ pub struct Life {
     /// 0 still, 1 calm, 2 lively
     pub lively: u8,
     pub on: bool,
-    at: [i64; 3],
+    at: [i64; 4],
 }
 
 impl Life {
     pub fn new(now: i64, seed: u32) -> Life {
-        let mut l = Life { seed: seed | 1, lively: 1, on: true, at: [0; 3] };
+        let mut l = Life { seed: seed | 1, lively: 1, on: true, at: [0; 4] };
         l.restart(now);
         l
     }
@@ -38,14 +40,16 @@ impl Life {
             (0, _) => (3.5, 5.0),
             (1, 2..) => (3.0, 4.0),
             (1, _) => (7.0, 9.0),
-            (_, 2..) => (9.0, 8.0),
-            _ => (28.0, 30.0),
+            (2, 2..) => (9.0, 8.0),
+            (2, _) => (28.0, 30.0),
+            (_, 2..) => (45.0, 60.0),
+            _ => (150.0, 180.0),
         };
         now + ((least + more * self.rand()) * S as f32) as i64
     }
     /// everything from now on: after a talk, or when the screen comes on
     pub fn restart(&mut self, now: i64) {
-        for k in 0..3 {
+        for k in 0..4 {
             self.at[k] = self.after(now, k);
         }
     }
@@ -61,10 +65,10 @@ impl Life {
         if now < self.due() || !self.on || self.lively == 0 {
             return None;
         }
-        let k = (0..3).min_by_key(|k| self.at[*k])?;
+        let k = (0..4).min_by_key(|k| self.at[*k])?;
         self.at[k] = self.after(now, k);
         // never two at once
-        for n in 0..3 {
+        for n in 0..4 {
             if n != k {
                 self.at[n] = self.at[n].max(now + S / 2);
             }
@@ -73,6 +77,7 @@ impl Life {
             0 => Event::Blink,
             1 if self.rand() < 0.4 => Event::Look(0.0, 0.0),
             1 => Event::Look(self.rand() * 2.0 - 1.0, self.rand() * 2.0 - 1.0),
+            3 => Event::Show((self.rand() * 10000.0) as u32),
             _ => {
                 self.at[0] = self.at[0].max(now + 4 * S);
                 self.at[1] = self.at[1].max(now + 4 * S);
@@ -100,6 +105,11 @@ mod tests {
             }
             assert!(n <= most, "{n} in a minute");
             assert!(lively == 0 || (n > 8 && feels > 0), "{n}, {feels}");
+            // it comes out now and then, not all the time
+            let mut l = Life::new(0, 9);
+            l.lively = lively;
+            let shows = (0..18_000i64).filter(|t| matches!(l.next(t * 100_000_000), Some(Event::Show(_)))).count();
+            assert!([0..=0, 5..=12, 17..=40][lively as usize].contains(&shows), "{shows} in half an hour");
         }
     }
 }

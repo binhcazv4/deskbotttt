@@ -1,9 +1,12 @@
-//! The feelings: 130 of them. The first 65 are the MORPH engine's, in its
+//! The feelings: 192 of them. 130 are held eyes, 50 are movements (clips.rs),
+//! 12 are the famous eyes (sigil.rs). The first 65 are the MORPH engine's, in its
 //! order; the other 65 are made here from the same eyes with what robots'
 //! eyes can do besides changing their shape: lids that cut into them, a head
 //! that tilts. (The eyes are light and nothing else.) Each has its own way to move and may
 //! drop something (a tear, hearts, a note) into the room beside the eyes.
+use crate::clips::CLIPS;
 use crate::morph_engine::EXPR;
+use crate::sigil::WAYS;
 use std::f32::consts::{PI, TAU};
 
 /// How the eyes are held, on top of the engine's expression
@@ -54,6 +57,14 @@ pub enum Mark {
     Steam,
     Blush,
     Dots,
+    /// what may not be said, in the eyes
+    Swear,
+    /// it boils
+    Boil,
+    /// its soul leaves
+    Soul,
+    /// the veins of a Byakugan
+    Vein,
 }
 
 /// how the eyes move
@@ -89,6 +100,8 @@ pub enum Go {
     Tap,
     Wander,
     Seek,
+    /// clips.rs
+    Clip(u8),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -102,14 +115,28 @@ pub struct Feel {
     pub amp: f32,
     /// good at the small resting size too
     pub small: bool,
+    /// the eyes' colour (TINTS), what is in them (sigil::WAYS + 1)
+    pub tint: u8,
+    pub form: u8,
 }
 
+pub const TINTS: [[f32; 3]; 5] = [[1.0; 3], [1.0, 0.22, 0.2], [1.0, 0.5, 0.16], [0.45, 1.0, 0.5], [1.0, 0.62, 0.74]];
+
 const fn f(name: &'static str, base: &'static str, look: Look, mark: Mark, go: Go, amp: f32, small: u8) -> Feel {
-    Feel { name, base, look, mark, go, amp, small: small == 1 }
+    Feel { name, base, look, mark, go, amp, small: small == 1, tint: 0, form: 0 }
 }
 /// one of the engine's own
 const fn e(name: &'static str, mark: Mark, go: Go, amp: f32, small: u8) -> Feel {
     f(name, name, PLAIN, mark, go, amp, small)
+}
+
+/// a movement of clips.rs, by its place there
+const fn m(n: usize, base: &'static str, look: Look, mark: Mark, tint: u8) -> Feel {
+    Feel { name: CLIPS[n].name, base, look, mark, go: Go::Clip(n as u8), amp: 1.0, small: false, tint, form: 0 }
+}
+/// famous eyes
+const fn w(n: usize, look: Look, mark: Mark, go: Go, amp: f32) -> Feel {
+    Feel { name: WAYS[n].0, base: "neutral", look, mark, go, amp, small: false, tint: 0, form: n as u8 + 1 }
 }
 
 use Go::*;
@@ -117,7 +144,7 @@ use Mark::*;
 const P: Look = PLAIN;
 const NE: &str = "neutral";
 
-pub const FEELS: [Feel; 130] = [
+pub const FEELS: [Feel; 192] = [
     // ---- the engine's, in its order
     e("neutral", No, Still, 0.0, 0),
     e("happy", No, Hop, 0.35, 1),
@@ -260,6 +287,70 @@ pub const FEELS: [Feel; 130] = [
     f("zen", "relaxed", Look { h: 0.9, ..P }, No, Breathe, 1.8, 1),
     f("working", NE, Look { up: [0.36; 2], low: [0.3; 2], w: 1.18, ..P }, No, Scan, 1.5, 0),
     f("glitching", NE, Look { h: 0.8, ..P }, No, Glitch, 1.0, 0),
+    // ---- movements (clips.rs, in its order)
+    m(0, NE, Look { up: [0.56, 0.4], slant: [4.0, 10.0], low: [0.1, 0.16], w: 1.1, ..P }, No, 0),
+    m(1, NE, Look { up: [0.3; 2], w: 1.08, ..P }, No, 0),
+    m(2, NE, Look { up: [0.42; 2], low: [0.06; 2], w: 1.08, ..P }, No, 0),
+    m(3, NE, Look { up: [0.34, 0.26], low: [0.3, 0.12], slant: [8.0, 4.0], w: 1.06, ..P }, No, 0),
+    m(4, NE, Look { up: [0.5; 2], w: 1.02, ..P }, No, 0),
+    m(5, NE, Look { up: [0.2; 2], ..P }, Note, 0),
+    m(6, NE, Look { up: [0.46; 2], low: [0.1; 2], w: 1.04, ..P }, No, 0),
+    m(7, NE, Look { up: [0.06, 0.34], slant: [0.0, 8.0], ..P }, No, 0),
+    m(8, NE, Look { up: [0.34; 2], slant: [8.0; 2], ..P }, No, 0),
+    m(9, NE, Look { up: [0.5; 2], low: [0.02; 2], h: 0.9, w: 1.12, ..P }, Dots, 0),
+    m(10, NE, Look { up: [0.2; 2], slant: [20.0; 2], ..P }, Swear, 1),
+    m(11, NE, Look { up: [0.26; 2], slant: [17.0; 2], ..P }, Boil, 2),
+    m(12, NE, Look { slant: [14.0; 2], up: [0.2; 2], ..P }, Steam, 1),
+    m(13, NE, Look { up: [0.3; 2], slant: [22.0; 2], ..P }, No, 1),
+    m(14, NE, Look { up: [0.34; 2], slant: [9.0; 2], ..P }, Steam, 0),
+    m(15, NE, Look { up: [0.36; 2], slant: [12.0; 2], ..P }, No, 3),
+    m(16, NE, Look { up: [0.4; 2], slant: [16.0; 2], low: [0.1; 2], ..P }, No, 0),
+    m(17, NE, Look { up: [0.24; 2], slant: [12.0; 2], ..P }, Dots, 0),
+    m(18, "happy", Look { w: 1.1, h: 1.1, ..P }, Spark, 0),
+    m(19, NE, Look { low: [0.46; 2], ..P }, No, 0),
+    m(20, NE, Look { up: [0.36; 2], slant: [-13.0; 2], w: 1.06, ..P }, Stream, 0),
+    m(21, NE, Look { w: 1.1, ..P }, No, 0),
+    m(22, "confident", P, Spark, 0),
+    m(23, "paw", P, Bang, 0),
+    m(24, NE, Look { low: [0.36; 2], up: [0.14; 2], ..P }, No, 0),
+    m(25, "starstruck", Look { w: 1.05, h: 1.05, ..P }, Spark, 0),
+    m(26, NE, Look { up: [0.24; 2], slant: [-14.0; 2], ..P }, No, 0),
+    m(27, NE, Look { up: [0.16; 2], slant: [-18.0; 2], ..P }, Tear, 0),
+    m(28, NE, Look { slant: [-12.0; 2], up: [0.08; 2], low: [0.12; 2], w: 1.1, ..P }, No, 0),
+    m(29, NE, Look { up: [0.36; 2], slant: [-16.0; 2], ..P }, No, 0),
+    m(30, NE, Look { up: [0.34; 2], slant: [-18.0; 2], ..P }, Sweat, 0),
+    m(31, NE, Look { up: [0.3; 2], slant: [-9.0; 2], ..P }, Heart, 0),
+    m(32, NE, Look { up: [0.2; 2], slant: [-14.0; 2], ..P }, No, 0),
+    m(33, NE, Look { up: [0.34; 2], slant: [-9.0; 2], w: 1.08, ..P }, Blush, 4),
+    m(34, NE, Look { low: [0.2; 2], ..P }, Blush, 0),
+    m(35, NE, Look { up: [0.1; 2], slant: [-16.0; 2], w: 1.26, ..P }, Blush, 0),
+    m(36, NE, Look { low: [0.2; 2], up: [0.02; 2], ..P }, Blush, 0),
+    m(37, "loving", P, Heart, 4),
+    m(38, "relaxed", Look { w: 1.05, ..P }, Heart, 0),
+    m(39, NE, Look { w: 0.9, ..P }, No, 0),
+    m(40, NE, P, Soul, 0),
+    m(41, NE, Look { up: [0.1; 2], slant: [-8.0; 2], w: 0.9, ..P }, Sweat, 0),
+    m(42, NE, Look { up: [0.12; 2], slant: [-12.0; 2], ..P }, No, 0),
+    m(43, NE, Look { h: 0.76, w: 1.04, ..P }, Bang, 0),
+    m(44, NE, Look { slant: [-14.0; 2], up: [0.14; 2], ..P }, Sweat, 0),
+    m(45, NE, Look { up: [0.1; 2], h: 0.9, ..P }, No, 0),
+    m(46, NE, Look { up: [0.18; 2], h: 0.96, ..P }, No, 0),
+    m(47, NE, Look { h: 0.8, w: 1.08, ..P }, No, 0),
+    m(48, "robot", P, No, 0),
+    m(49, NE, Look { up: [0.1; 2], w: 1.1, ..P }, Zzz, 0),
+    // ---- famous eyes (sigil.rs, in its order)
+    w(0, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Still, 0.0),
+    w(1, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Zoom, 0.6),
+    w(2, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Zoom, 0.5),
+    w(3, P, No, Breathe, 0.6),
+    w(4, P, No, Breathe, 0.8),
+    w(5, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Zoom, 0.7),
+    w(6, Look { slant: [8.0; 2], up: [0.08; 2], ..P }, Vein, Zoom, 0.8),
+    w(7, Look { w: 1.02, ..P }, Spark, Breathe, 0.9),
+    w(8, Look { up: [0.1; 2], slant: [10.0; 2], ..P }, No, Pop, 0.8),
+    w(9, Look { up: [0.18; 2], slant: [6.0; 2], ..P }, No, Seek, 0.5),
+    w(10, Look { up: [0.24, 0.06], slant: [12.0; 2], tilt: -6.0, ..P }, No, Twitch, 0.6),
+    w(11, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Breathe, 0.8),
 ];
 
 /// a feeling by its name (the engine's other names for some of them too)
@@ -273,7 +364,13 @@ pub fn find(name: &str) -> Option<usize> {
         "no" => "refusing",
         n => n,
     };
-    FEELS.iter().position(|x| x.name == n)
+    FEELS.iter().position(|x| x.name == n).or_else(|| {
+        // as the user calls it
+        let n = n.trim_start_matches("mắt ").trim_start_matches("mặt ");
+        let vi = CLIPS.iter().map(|c| (c.name, c.vi)).chain(WAYS.iter().map(|w| (w.0, w.1)));
+        let name = vi.filter(|_| n.chars().count() > 1).find(|v| v.1.to_lowercase().trim_start_matches("mắt ") == n)?.0;
+        FEELS.iter().position(|x| x.name == name)
+    })
 }
 
 /// where the engine has it
@@ -298,9 +395,14 @@ pub struct Pose {
     /// the body: moved down (dp), scaled
     pub by: f32,
     pub bs: f32,
+    /// upper lids further down (0..1 of the eye)
+    pub lid: [f32; 2],
+    /// it runs down, it bursts into drops (0..1)
+    pub melt: f32,
+    pub burst: f32,
 }
 
-pub const REST: Pose = Pose { d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, by: 0.0, bs: 1.0 };
+pub const REST: Pose = Pose { lid: [0.0; 2], melt: 0.0, burst: 0.0, d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, by: 0.0, bs: 1.0 };
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -326,6 +428,9 @@ impl Pose {
             turn: if t < 0.5 { a.turn } else { b.turn },
             by: mix(a.by, b.by, t),
             bs: mix(a.bs, b.bs, t),
+            lid: [mix(a.lid[0], b.lid[0], t), mix(a.lid[1], b.lid[1], t)],
+            melt: mix(a.melt, b.melt, t),
+            burst: mix(a.burst, b.burst, t),
         }
     }
     fn both(mut self, x: f32, y: f32) -> Pose {
@@ -364,6 +469,7 @@ impl Go {
         let r = REST;
         match self {
             Go::Still => r,
+            Go::Clip(n) => CLIPS[n as usize % CLIPS.len()].pose(t),
             Go::Nod => {
                 let k = t % 1.7;
                 let y = 0.36 * a * (TAU * k / 0.52).sin().max(-0.35) * window(k, 0.0, 1.04, 0.1);
@@ -541,7 +647,7 @@ impl Go {
     }
     /// pictures of the eyes can do it: nothing changes but their places
     pub fn only_moves(self) -> bool {
-        !matches!(self, Go::Beat | Go::Drowse | Go::Pop | Go::Wink | Go::Swap | Go::Spin | Go::Peek | Go::Zoom | Go::Twitch | Go::Puff | Go::Yawn | Go::Glitch | Go::Sigh)
+        !matches!(self, Go::Beat | Go::Drowse | Go::Pop | Go::Wink | Go::Swap | Go::Spin | Go::Peek | Go::Zoom | Go::Twitch | Go::Puff | Go::Yawn | Go::Glitch | Go::Sigh | Go::Clip(_))
     }
     /// it goes on by itself; false: at rest after its beginning
     pub fn runs(self, t: f32) -> bool {
@@ -559,9 +665,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn a_hundred_and_thirty_different_ones() {
+    fn all_different() {
         let names: HashSet<_> = FEELS.iter().map(|f| f.name).collect();
-        assert_eq!(names.len(), 130);
+        assert_eq!(names.len(), FEELS.len());
         // the engine's own come first, in its order; but none is drawn as a ring,
         // as it does these two: that would be an eye with a pupil
         const RINGS: [&str; 2] = ["shocked", "hypnotized"];
@@ -576,10 +682,11 @@ mod tests {
         // no two that look and move the same
         for (n, a) in FEELS.iter().enumerate() {
             for b in &FEELS[..n] {
-                assert!(a.base != b.base || a.look != b.look || a.go != b.go, "{} is {}", a.name, b.name);
+                assert!(a.base != b.base || a.look != b.look || a.go != b.go || a.form != b.form, "{} is {}", a.name, b.name);
             }
         }
         assert!(FEELS.iter().filter(|f| f.small).count() >= 40);
+        assert!(find("khinh bỉ") == find("contempt") && find("Lục Nhãn") == find("sixeyes") && find("mắt tử thần") == find("shinigami") && find("m").is_none());
     }
 
     /// they start from rest and never jump
