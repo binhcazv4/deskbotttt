@@ -21,6 +21,10 @@ public final class Ring extends NotificationListenerService {
     private static final Pattern CODE = Pattern.compile(
             "(?iu)\\botp\\b|mã xác|xác thực|xác minh|mã đăng nhập|mật khẩu|verification|passcode|one.time|security code|login code|số dư|\\b(sd|tk)\\s*[:0-9]");
 
+    static boolean secret(String s) {
+        return CODE.matcher(s).find();
+    }
+
     @Override public void onListenerConnected() {
         me = this;
     }
@@ -40,7 +44,7 @@ public final class Ring extends NotificationListenerService {
                 || Reach.closed(n.getPackageName())) return null;
         String title = text(x.extras, Notification.EXTRA_TITLE), big = text(x.extras, Notification.EXTRA_BIG_TEXT);
         String t = big.isEmpty() ? text(x.extras, Notification.EXTRA_TEXT) : big;
-        if (title.isEmpty() && t.isEmpty() || CODE.matcher(title + " " + t).find()) return null;
+        if (title.isEmpty() && t.isEmpty() || secret(title + " " + t)) return null;
         try {
             String app = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(n.getPackageName(), 0)).toString();
             return new JSONObject().put("app", app).put("title", title).put("text", t.length() > 400 ? t.substring(0, 400) + "…" : t)

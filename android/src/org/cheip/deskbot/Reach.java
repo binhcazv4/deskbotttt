@@ -242,7 +242,9 @@ public final class Reach extends AccessibilityService {
         if (n.isPassword()) return "(ô mật khẩu)";
         CharSequence t = n.getText(), d = n.getContentDescription();
         String s = t != null && t.length() > 0 ? t.toString() : d != null ? d.toString() : "";
-        return s.replaceAll("\\s+", " ").trim();
+        s = s.replaceAll("\\s+", " ").trim();
+        // (a message with a code to sign in; not a button that is named so)
+        return Ring.secret(s) && s.matches(".*\\d{4}.*") ? "(ẩn: mã hoặc số dư)" : s;
     }
 
     private static void words(AccessibilityNodeInfo n, StringBuilder s, int deep) {

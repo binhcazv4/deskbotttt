@@ -8,11 +8,18 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.PowerManager;
 
 /** It is woken when a reminder is due (notes.rs). */
 public final class Clock extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
-        Native.begin(c.getFilesDir().getPath());
+        if (Brain.service() == null) {
+            // (just started, by this: what is due rings once it is there, "start")
+            at(c, System.currentTimeMillis() + 60_000);
+            return;
+        }
+        // (longer than this call: the phone sleeps again right after it)
+        c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskbot:clock").acquire(20_000);
         Native.event("clock");
     }
 
