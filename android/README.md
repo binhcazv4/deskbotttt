@@ -13,18 +13,25 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | Khoá | Ý nghĩa |
 |---|---|
 | `random` 0-1 | cho sự ngẫu nhiên có tiếng nói (mặc định 1), xem dưới |
-| `hears` 0-9 | mắt lúc nghe: 0 ngẫu nhiên (mặc định), 5 chăm chú, 6 nhún nhảy, 7 dịu, 8 hờn dỗi, 9 buồn ngủ; 1-4 là kiểu cũ |
+| `hears` 0-20 | lúc nghe: 0 ngẫu nhiên (mặc định), 5 chăm chú, 6 nhún nhảy, 7 dịu, 8 hờn dỗi, 9 buồn ngủ, 10 vểnh tai, 11 hút tiếng, 12 gợn sóng, 13 chống cằm, 14 dí sát, 15 bắp rang, 16 thám tử, 17 ghi chép, 18 tai nghe, 19 phán xét, 20 hai đứa; 1-4 là kiểu cũ |
+| `skin` | hoá thân: `auto` (mặc định, tự biến lúc rảnh vài phút), `none`, hoặc tên một con để giữ mãi |
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
-| `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: vài phút ra diễn một trò) |
+| `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: vài phút một trò, vẫn nhỏ) |
 | `dark_talk` 0-1 | tắt màn hình vẫn nói chuyện tiếp (mặc định 1) |
 | `city` | nơi ở, cho thời tiết |
 | `tell_apps` | app nào có thông báo thì báo ngay |
 
 Nó là thú cưng (`pet.rs`): vuốt chậm thì thích, chạm liên tục 4 lần thì cáu dần tới nổ tung, lắc thì chóng mặt, ném mạnh thì hờn; pin là cái bụng của nó. Tâm trạng là ba con số, chỉ tính lại khi có việc, không có đồng hồ nào chạy.
 
-**Ngẫu nhiên** (`luck.rs`), có tính tâm trạng, giờ giấc, và không trùng lần trước: kiểu nghe, kiểu nói, gật/nhướn mày/ngáp khi nghe lâu, kiểu thức dậy và đi ngủ, kiểu chờ (năm kiểu giọt nước, xen với mặt), phản ứng khi bị chọc. Mỗi ngày mắt có màu hoặc dáng khác, 12 ngày một vòng. Mắt hiếm tự hiện theo tỉ lệ (Sharingan 22% tới Rinne Sharingan 1%), nó nhớ đã gặp con nào (`album`), gặp lần đầu lúc rảnh thì khoe, trừ ban đêm và khi có app chiếm toàn màn hình.
+**Ngẫu nhiên** (`luck.rs`), có tính tâm trạng, giờ giấc, và không trùng lần trước: kiểu nghe, kiểu nói, gật/nhướn mày/ngáp khi nghe lâu, kiểu thức dậy và đi ngủ, kiểu chờ (năm kiểu giọt nước, xen với mặt), phản ứng khi bị chọc. Mỗi ngày mắt có màu hoặc dáng khác, 12 ngày một vòng. Mắt hiếm tự hiện theo tỉ lệ (Sharingan 22% tới Rinne Sharingan 1%), nó nhớ đã gặp con nào (`album`).
+
+**Lúc không làm gì nó luôn nhỏ.** Trò lúc rảnh (`island.rs`, `Trick`) diễn ngay ở cỡ nhỏ: nháy đôi, nháy một mắt, một nét mặt, mắt hiếm, lặn vào mép rồi hé một mắt, bò dọc mép, thả một giọt rồi hút lại, tách một đứa con. Có app toàn màn hình thì thôi. Nó chỉ to ra khi được gọi, bị chạm hoặc có việc cần báo (và khi `mutter` bật).
+
+**Hoá thân** (`skins.rs`): mèo, chó, Venom, Among Us, ma Boo, slime, cáo chín đuôi, thỏ, ếch, cú, bạch tuộc, rồng con, Vô Diện, Kirby. Thân luôn đen, mắt trắng, chỉ thêm tai, đuôi, miệng và vài chấm màu. Nó tan thành vũng rồi mọc lại thành con mới. Tự chọn theo tâm trạng, giữ 3-6 phút; chọc quá thì thành Venom; "biến thành mèo đi" thì giữ tới khi nói "về bình thường đi". Lúc nghĩ vẫn là hai giọt nước như cũ.
+
+**Chất lỏng** (`drips.rs`): đổi dáng, bị ném, bị kéo khỏi mép đều để lại giọt nước, giọt tự chạy về nhập lại; kéo ra khỏi mép thì dính thành sợi rồi đứt, đập vào mép thì bẹp và bắn nước.
 
 Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho hệ thống hiển thị, nên không vẽ khung nào. Lúc nghe, nói hoặc bị kéo thì GPU vẽ trực tiếp. Xong 10 giây thì trả lại bộ nhớ GPU.
 

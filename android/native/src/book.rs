@@ -8,6 +8,7 @@ use crate::feel::{self, FEELS};
 use crate::island::{Island, Place, Shape};
 use crate::luck::Day;
 use crate::morph_engine::{Layer, Piece};
+use crate::skins::Skin;
 
 /// frames (60 Hz) of a blink, of a change of feeling
 pub const BLINK: usize = 12;
@@ -15,6 +16,9 @@ pub const CHANGE: usize = 10;
 /// feelings in one book (it is made anew now and then, with others)
 pub const PICKS: usize = 6;
 const SHEET_W: i32 = 480;
+/// pictures of one round of a tail's wagging, frames it takes
+const WAGS: usize = 14;
+pub const WAG: usize = 72;
 
 /// a part of the sheet, and where it goes, from the middle of the face (pixels)
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -28,12 +32,23 @@ pub struct Cell {
 
 pub type Eyes = [Cell; 2];
 
+/// a cell, what is in it, how many of that are its ground (0: only eyes)
+pub type Ink = (Cell, Vec<Layer>, usize);
+
 #[derive(Default)]
 pub struct Book {
     /// the sheet's size, and what to draw in each part of it (pixels)
     pub w: i32,
     pub h: i32,
-    pub ink: Vec<(Cell, Vec<Layer>)>,
+    pub ink: Vec<Ink>,
+    /// pixels for a unit of `ink`
+    pub scale: f32,
+    /// Dressed as something: then the first "eye" is the whole head, the second
+    /// is empty, and there are looks to both sides (half, all of it) and a round
+    /// of its tail
+    pub skin: Skin,
+    pub looks: [[Eyes; 2]; 2],
+    wag: Vec<Eyes>,
     pub rest: Eyes,
     pub blink: Vec<Eyes>,
     /// feeling, its frames from the plain eyes to it
@@ -61,7 +76,7 @@ struct Pen {
     ch: i32,
     next: (i32, i32),
     mid: (i32, i32),
-    ink: Vec<(Cell, Vec<Layer>)>,
+    ink: Vec<Ink>,
 }
 
 impl Pen {
@@ -74,7 +89,7 @@ impl Pen {
         self.next.0 += self.cw;
         let c = Cell { x, y, w: self.cw, h: self.ch, to: at };
         let (dx, dy) = ((x - at.0 - self.mid.0) as f32, (y - at.1 - self.mid.1) as f32);
-        self.ink.push((c, eye.iter().map(|l| Layer { col: l.col, p: l.p.iter().map(|q| scaled(q, s, dx, dy)).collect() }).collect()));
+        self.ink.push((c, eye.iter().map(|l| Layer { col: l.col, p: l.p.iter().map(|q| scaled(q, s, dx, dy)).collect() }).collect(), 0));
         c
     }
 }
@@ -132,7 +147,7 @@ impl Book {
             (whole(c.0 * s - cw as f32 / 2.0) - mid.0, whole(c.1 * s - ch as f32 / 2.0) - mid.1)
         });
         let mut pen = Pen { cw, ch, next: (0, 0), mid, ink: Vec::new() };
-        let mut b = Book { w: SHEET_W, ..Default::default() };
+        let mut b = Book { w: SHEET_W, scale: 1.0, ..Default::default() };
 
         // one picture for both eyes when they are the same (moved over)
         let over = still[1][0].p[0].c.0 - still[0][0].p[0].c.0;
@@ -171,6 +186,82 @@ impl Book {
         b.h = pen.next.1 + ch;
         b.ink = pen.ink;
         b
+    }
+
+    /// The same for a head with ears and a tail: all of it, not only its eyes
+    pub fn dressed(place: Place, skin: Skin, day: Day) -> Book {
+        let s = place.px;
+        let mut i = Island::new(place);
+        i.moves = false;
+        i.dress(day);
+        i.wear(skin);
+        settle(&mut i);
+        let mut all = vec![i.drawn()];
+        i.blink();
+        for n in 0..BLINK {
+            i.step(1.0 / 60.0);
+            if n % 2 == 0 {
+                all.push(i.drawn());
+            }
+        }
+        settle(&mut i);
+        for side in [-1.0, 1.0] {
+            for far in [0.5, 1.0] {
+                i.look = (side * far * 13.0, 0.0);
+                settle(&mut i);
+                all.push(i.drawn());
+            }
+        }
+        i.look = (0.0, 0.0);
+        settle(&mut i);
+        for n in 1..WAGS {
+            i.beats(n as f32 / WAGS as f32);
+            all.push(i.drawn());
+        }
+        // one size for all, as much as there is of it on the screen
+        let mut r = (f32::MAX, f32::MAX, 0f32, 0f32);
+        for q in all.iter().flat_map(|(g, l)| &l[..*g]).flat_map(|l| &l.p) {
+            let (w, h) = crate::island::reach(q);
+            r = (r.0.min(q.c.0 - w), r.1.min(q.c.1 - h), r.2.max(q.c.0 + w), r.3.max(q.c.1 + h));
+        }
+        let (x, y) = ((r.0.max(0.0) * s).floor() as i32 - 2, (r.1.max(0.0) * s).floor() as i32 - 2);
+        let (w, h) = ((r.2.min(place.w) * s).ceil() as i32 + 2 - x, (r.3.min(place.h) * s).ceil() as i32 + 2 - y);
+        let mid = home(&place);
+        let row = 5;
+        // (and a corner with nothing in it)
+        let none = Cell { x: row * w, y: 0, w: 8, h: 8, to: (0, 0) };
+        let mut ink = Vec::with_capacity(all.len());
+        let cells: Vec<Eyes> = all
+            .into_iter()
+            .enumerate()
+            .map(|(n, (ground, mut layers))| {
+                let c = Cell { x: n as i32 % row * w, y: n as i32 / row * h, w, h, to: (x - mid.0, y - mid.1) };
+                let d = ((c.x - x) as f32 / s, (c.y - y) as f32 / s);
+                for q in layers.iter_mut().flat_map(|l| l.p.iter_mut()) {
+                    q.c = (q.c.0 + d.0, q.c.1 + d.1);
+                }
+                ink.push((c, layers, ground));
+                [c, none]
+            })
+            .collect();
+        let rows = (cells.len() as i32 + row - 1) / row;
+        let l = 1 + BLINK / 2;
+        Book {
+            w: row * w + 8,
+            h: rows * h,
+            ink,
+            scale: s,
+            skin,
+            rest: cells[0],
+            blink: (0..BLINK).map(|n| cells[1 + n / 2]).collect(),
+            looks: [[cells[l], cells[l + 1]], [cells[l + 2], cells[l + 3]]],
+            wag: std::iter::once(cells[0]).chain(cells[l + 4..].iter().copied()).collect(),
+            ..Default::default()
+        }
+    }
+    /// its tail, so many frames after it began
+    pub fn wag(&self, frame: usize) -> Eyes {
+        self.wag.get(frame % WAG * self.wag.len() / WAG).copied().unwrap_or(self.rest)
     }
 
     pub fn change(&self, feel: usize) -> Option<&Vec<Eyes>> {
@@ -228,7 +319,7 @@ mod tests {
         for (s, size) in [(3.0, 1.0), (3.533, 1.0), (3.0, 1.3), (3.0, 0.85)] {
             let place = Place { size, px: s, ..Default::default() };
             let b = Book::new(place, &all, crate::luck::DAYS[(s * 7.0 + size * 10.0) as usize % 12]);
-            for (c, l) in &b.ink {
+            for (c, l, _) in &b.ink {
                 let (mx, my) = (c.x as f32 + c.w as f32 / 2.0, c.y as f32 + c.h as f32 / 2.0);
                 for q in &l[0].p {
                     let m = (q.s[0].1 + q.s[1].1).min(1.0);
@@ -247,6 +338,32 @@ mod tests {
             }
             println!("scale {s}, size {size}: {} x {}, {} KB, {} pictures", one.w, one.h, one.w * one.h * 4 / 1024, one.ink.len());
             assert!(one.h * one.w * 4 < 3 << 20, "the sheet is {} x {}", one.w, one.h);
+        }
+    }
+
+    /// dressed: each picture in its own place, nothing larger than the memory it
+    /// may take, and the wagging ends where it began
+    #[test]
+    fn a_dressed_book() {
+        for sp in crate::skins::ALL {
+            for (px, size, right) in [(3.0, 1.0, true), (3.5, 1.0, false), (3.0, 1.6, true)] {
+                let place = Place { size, px, right, ..Default::default() };
+                let b = Book::dressed(place, sp.skin, crate::luck::DAYS[3]);
+                let kb = b.w * b.h * 4 / 1024;
+                if px == 3.0 {
+                    println!("{} at size {size}: {} x {}, {kb} KB", sp.name, b.w, b.h);
+                }
+                assert!(kb < if size > 1.0 { 9 } else { 4 } << 10 && b.w < 4096 && b.h < 4096, "{}: {kb} KB", sp.name);
+                assert!(b.wag(0) == b.rest && b.wag(WAG) == b.rest && b.wag(WAG / 2) != b.rest, "{}", sp.name);
+                assert!(b.blink.len() == BLINK && b.looks[0][1] != b.looks[1][1]);
+                for (n, (c, ..)) in b.ink.iter().enumerate() {
+                    assert!(c.x + c.w <= b.w - 8 && c.y + c.h <= b.h, "{}", sp.name);
+                    assert!(b.ink[..n].iter().all(|(o, ..)| (o.x, o.y) != (c.x, c.y)));
+                }
+                // the black under it does not look out
+                let (h, m, c) = (head(&place), home(&place), b.rest[0]);
+                assert!((m.1 + c.to.1) as f32 <= h[1] && (m.1 + c.to.1 + c.h) as f32 >= h[3], "{}", sp.name);
+            }
         }
     }
 

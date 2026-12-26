@@ -4,6 +4,7 @@
 use crate::conf;
 use crate::feel::{Look, PLAIN};
 use crate::sigil::WAYS;
+use crate::skins::{self, Skin};
 
 /// what it is like now
 #[derive(Clone, Copy, Debug)]
@@ -15,7 +16,7 @@ pub struct Mind {
 
 pub struct Luck {
     seed: u32,
-    last: [u8; 6],
+    last: [u8; 7],
 }
 
 /// how it wakes (Island::wakes)
@@ -46,7 +47,7 @@ pub fn rare(dice: u32) -> &'static str {
 
 impl Luck {
     pub fn new(seed: u32) -> Luck {
-        Luck { seed: seed | 1, last: [u8::MAX; 6] }
+        Luck { seed: seed | 1, last: [u8::MAX; 7] }
     }
     pub fn dice(&mut self, of: u32) -> u32 {
         self.seed ^= self.seed << 13;
@@ -70,14 +71,51 @@ impl Luck {
         all[0].0
     }
 
-    /// the numbers of `hears`: 5 attentive, 6 bobbing, 7 soft, 8 sulking, 9 half asleep
-    pub fn hears(&mut self, m: Mind) -> u8 {
-        self.one(0, match m {
-            m if m.mood < 0.35 => &[(8, 6), (5, 2), (7, 1)],
-            m if m.sleepy => &[(9, 5), (7, 3), (5, 2)],
-            m if m.mood > 0.78 => &[(6, 5), (5, 3), (7, 2)],
-            _ => &[(5, 4), (6, 4), (7, 3), (8, 1)],
-        })
+    /// The ways to hear (numbers of `hears`, see `own`): the one to begin with, and
+    /// two more for a long talk. `worn`: it has ears and a face of its own already
+    pub fn hears(&mut self, m: Mind, worn: bool) -> [u8; 3] {
+        let all: &[(u8, u32)] = match m {
+            // sulks, judges, writes everything down
+            m if m.mood < 0.35 => &[(8, 6), (19, 6), (5, 2), (13, 2), (17, 2), (14, 1), (16, 1)],
+            m if m.sleepy => &[(9, 5), (13, 5), (7, 3), (18, 2), (12, 2), (5, 1), (20, 1)],
+            m if m.mood > 0.78 => &[(6, 4), (10, 4), (15, 4), (18, 4), (20, 4), (11, 3), (14, 3), (5, 1), (12, 1)],
+            _ => &[(5, 2), (6, 2), (7, 1), (8, 1), (10, 3), (11, 3), (12, 2), (13, 2), (14, 2), (15, 3), (16, 3), (17, 3), (18, 2), (19, 2), (20, 3)],
+        };
+        // (popcorn before a cat's mouth would be too much)
+        let plain: Vec<(u8, u32)> = all.iter().copied().filter(|w| !worn || !matches!(w.0, 10 | 15 | 16 | 17 | 18)).collect();
+        let first = self.one(0, &plain);
+        let more = [self.one(0, &plain), self.one(0, &plain)];
+        self.last[0] = first;
+        [first, more[0], more[1]]
+    }
+    /// What it turns into by itself
+    pub fn skin(&mut self, m: Mind, close: f32) -> Skin {
+        use Skin::*;
+        let l: &[(Skin, u32)] = match m {
+            m if m.mood < 0.35 => &[(Venom, 6), (Dragon, 3), (NoFace, 2), (Crew, 1)],
+            m if m.sleepy => &[(Owl, 5), (Boo, 4), (NoFace, 3), (Cat, 2), (Slime, 2)],
+            m if m.mood > 0.78 => &[(Dog, 6), (Kirby, 3), (Rabbit, 3), (Frog, 2), (Slime, 2), (Fox, 2), (Octopus, 2)],
+            _ if close > 0.6 => &[(Cat, 6), (Fox, 3), (Dog, 2), (Rabbit, 2), (Kirby, 2), (Boo, 2), (Crew, 2)],
+            _ => &[(Crew, 4), (Cat, 3), (Boo, 2), (Slime, 2), (Fox, 2), (Frog, 2), (Octopus, 2), (Owl, 1), (Dragon, 1), (NoFace, 1), (Kirby, 1), (Rabbit, 1), (Dog, 1), (Venom, 1)],
+        };
+        let l: Vec<(u8, u32)> = l.iter().map(|x| (x.0 as u8, x.1)).collect();
+        let n = self.one(5, &l);
+        skins::ALL.iter().find(|s| s.skin as u8 == n).map_or(No, |s| s.skin)
+    }
+    /// What it does, small, while nobody asks: 0 a face, 1 rare eyes, 2 it turns
+    /// into something, 3 dives, 4 crawls, 5 lets a drop hang, 6 there are two of it
+    pub fn trick(&mut self, worn: bool) -> u8 {
+        self.one(6, if worn { &[(3, 3), (4, 3), (6, 2), (0, 2)] } else { &[(0, 7), (1, 3), (2, 4), (3, 3), (4, 3), (5, 3), (6, 3)] })
+    }
+    /// 0 a plain blink, 1 twice, 2 slowly, 3 and 4 with one eye
+    pub fn blinks(&mut self) -> u8 {
+        match self.dice(20) {
+            0..=2 => 1,
+            3 | 4 => 2,
+            5 => 3,
+            6 => 4,
+            _ => 0,
+        }
     }
     /// of `talks`
     pub fn talks(&mut self) -> u8 {
@@ -162,6 +200,21 @@ pub fn day(n: i64) -> Day {
     }
     DAYS[all[n.rem_euclid(many) as usize]]
 }
+/// Late at night its eyes are heavy, hungry they are dull; while it eats they shine
+pub fn by_hour(d: Day, hour: u32, battery: i32, charging: bool) -> Day {
+    let mut d = d;
+    if charging {
+        d.tint = d.tint.map(|v| v + (1.0 - v) * 0.4);
+        d.look.h *= 1.05;
+    } else if (1..=15).contains(&battery) {
+        d.tint = d.tint.map(|v| v * 0.72);
+        d.look.up = d.look.up.map(|u| u.max(0.3));
+    }
+    if !charging && !(6..23).contains(&hour) {
+        d.look.up = d.look.up.map(|u| u.max(0.24));
+    }
+    d
+}
 pub fn today() -> i64 {
     let t = crate::own::local(crate::own::now());
     i64::from(t.tm_year) * 366 + i64::from(t.tm_yday)
@@ -211,16 +264,20 @@ mod tests {
     #[test]
     fn by_its_mood_and_never_twice() {
         let mut l = Luck::new(5);
-        for (mood, sleepy, most) in [(0.1, false, 8), (0.6, true, 9), (0.9, false, 6)] {
+        for (mood, sleepy, most) in [(0.1, false, [8, 19]), (0.6, true, [9, 13]), (0.9, false, [6, 10])] {
             let m = Mind { mood, sleepy };
             let (mut seen, mut last) = (BTreeMap::new(), 0);
             for _ in 0..600 {
-                let h = l.hears(m);
-                assert!(h != last && (5..=9).contains(&h));
-                last = h;
+                let [h, a, b] = l.hears(m, false);
+                assert!(h != last && a != h && b != a && [h, a, b].iter().all(|h| (5..=20).contains(h)));
+                assert!(l.hears(m, true).iter().all(|h| ![10, 15, 16, 17, 18].contains(h)));
+                last = l.last[0];
                 *seen.entry(h).or_insert(0) += 1;
             }
-            assert!(seen.len() >= 3 && seen.iter().max_by_key(|s| s.1).unwrap().0 == &most, "{seen:?}");
+            let much = |h| seen.get(&h).copied().unwrap_or(0);
+            assert!(seen.len() >= 7 && most.iter().all(|h| much(*h) > 600 / seen.len() as i32 / 2), "{seen:?}");
+            let worn: BTreeSet<u8> = (0..200).map(|_| l.skin(m, 0.3) as u8).collect();
+            assert!(worn.len() >= 4 && !worn.contains(&0), "{worn:?}");
             let w: BTreeSet<u8> = (0..200).map(|_| l.wakes(m)).collect();
             let b: BTreeSet<_> = (0..200).filter_map(|_| l.bye(m)).map(|b| b.0).collect();
             assert!(w.len() >= 3 && b.len() >= 3, "{w:?} {b:?}");
@@ -230,6 +287,8 @@ mod tests {
             }
         }
         assert_eq!((0..200).map(|_| l.spin()).collect::<BTreeSet<_>>().len(), SPINS as usize);
+        assert_eq!((0..300).map(|_| l.trick(false)).collect::<BTreeSet<_>>(), (0..7).collect());
+        assert!((0..300).all(|_| l.trick(true) != 2) && (0..300).map(|_| l.blinks()).collect::<BTreeSet<_>>().len() == 5);
         assert_eq!((0..200).map(|_| l.talks()).collect::<BTreeSet<_>>(), [1, 3, 4].into());
     }
 

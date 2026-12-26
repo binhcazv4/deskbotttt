@@ -9,11 +9,12 @@
 use crate::book::{self, Book, Eyes};
 use crate::feel::{self, Go, FEELS};
 use crate::gpu::{Gl, Paper};
-use crate::island::{clip, style, Hears, Island, Mood, Place, Talks};
+use crate::island::{clip, style, Hears, Island, Mood, Place, Talks, Trick};
 use crate::life::{Event, Life};
 use crate::luck::{self, Luck, Mind};
 use crate::pet::{self, Deed, Pet};
 use crate::react::{self, React, Wish};
+use crate::skins::{self, Skin};
 use crate::voice::Ev;
 use crate::{conf, device, java, own, sys::*, tools};
 use jni::objects::GlobalRef;
@@ -142,6 +143,8 @@ struct Shown {
     shift: [(i32, i32); 2],
     /// which feeling, and how much of its movement was sent (seconds)
     feel: Option<(usize, f32)>,
+    /// dressed up: how many frames its tail wags already, and shall
+    wag: Option<(usize, usize)>,
     /// the last frame sent ahead is shown then
     until: i64,
     made: i64,
@@ -263,6 +266,11 @@ struct Face {
     pinned: i64,
     /// it comes out with this then, for so many seconds
     later: Option<(i64, usize, f32)>,
+    /// the next small trick, soon after another: this one, or any
+    soon: Option<(i64, Option<Trick>)>,
+    /// what it is told to be dressed as; or by itself, until then
+    told: Option<Skin>,
+    undress: i64,
     /// when it was tapped
     taps: VecDeque<i64>,
     stat: Stat,
@@ -312,12 +320,16 @@ fn run() {
         beats: VecDeque::new(),
         pinned: 0,
         later: None,
+        soon: None,
+        told: told(),
+        undress: NEVER,
         taps: VecDeque::new(),
         stat: Stat::default(),
     };
     f.life.lively = own::num("lively") as u8;
     f.react.sass = own::num("sass") as u8;
     f.react.rare = f.random;
+    f.island.wear(f.told.unwrap_or_default());
     loop {
         let wait = f.due().saturating_sub(now());
         // (up, so that it does not wake a hair early and sleep again)
@@ -345,7 +357,12 @@ impl Face {
     fn due(&self) -> i64 {
         let life = if self.living() { self.life.due() } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
-        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), life, going].into_iter().min().unwrap_or(NEVER)
+        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
+    }
+
+    /// the next thing it does by itself while it is small
+    fn small_at(&self) -> i64 {
+        if self.living() && self.at_rest() { self.undress.min(self.soon.map_or(NEVER, |s| s.0)) } else { NEVER }
     }
 
     fn cmd(&mut self, c: Cmd) {
@@ -374,7 +391,8 @@ impl Face {
                 self.island.style = eyes();
                 self.random = luck::on();
                 self.react.rare = self.random;
-                self.dawn(true);
+                self.dawn();
+                self.outfit();
                 self.tick();
             }
             Cmd::Stat(s) => {
@@ -386,10 +404,13 @@ impl Face {
     fn state(&self) -> String {
         let p = &self.island.place;
         format!(
-            "way {:?}, mood {:?}, feeling {}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}",
+            "way {:?}, mood {:?}, feeling {}, as {:?}, hears {:?}, plays {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}",
             self.way,
             self.island.mood,
             FEELS[self.island.feel].name,
+            self.island.skin(),
+            self.island.style.0,
+            self.island.trick(),
             self.gl.is_some(),
             self.view.is_some(),
             self.pics,
@@ -418,12 +439,13 @@ impl Face {
         let (hw, hh) = Island::HEAD;
         let (Some(stage), Some(head)) = (Spot::new(&java_root, 10, (px(l), px(t)), (px(w), px(h))), Spot::new(&java_root, 12, (0, 0), (px(hw), px(hh)))) else { return };
         log(&format!("attached: {:.0} x {:.0} dp, {} px each, bars {:.0} and {:.0}", place.w, place.h, place.px, place.top, place.h - place.bottom));
-        let (mood, feel) = (self.island.mood, self.island.feel);
+        let (mood, feel, skin) = (self.island.mood, self.island.feel, self.island.skin());
         self.island = Island::new(place);
+        self.island.wear(skin);
         self.island.style = eyes();
         self.island.set(mood);
         self.island.feel = feel;
-        self.dawn(false);
+        self.dawn();
         self.root = Some(Root { plane, stage, head });
         self.settle();
         self.any_news();
@@ -476,7 +498,7 @@ impl Face {
     }
 
     fn at_rest(&self) -> bool {
-        self.island.mood == Mood::Idle && !self.island.held && !self.island.carried()
+        self.island.mood == Mood::Idle && !self.island.held && !self.island.carried() && !self.island.busy()
     }
 
     /// the window that is touched: as large as what may be touched soon
@@ -505,14 +527,35 @@ impl Face {
     // ---- the resting head -----------------------------------------------------
 
     fn make_book(&mut self) {
-        let Some(root) = &self.root else { return };
+        if self.root.is_none() {
+            return;
+        }
         let t = now();
         let own = self.gl.is_none();
         let gl = match self.gl.take().map_or_else(Gl::new, Ok) {
             Ok(g) => g,
             Err(e) => return log(&format!("gpu: {e}")),
         };
-        let book = Book::new(self.island.place, &book::picks((t / 1000) as u32), self.today());
+        let (place, skin, day) = (self.island.place, self.island.skin(), self.island.day());
+        let book = match skin {
+            Skin::No => {
+                let mut picks = book::picks((t / 1000) as u32);
+                // (a few of them as it feels)
+                if self.random {
+                    let p = phone();
+                    for _ in 0..24 {
+                        let n = pet::face(self.pet.plays(own::now(), p, self.luck.dice(9999)));
+                        if FEELS[n].small && FEELS[n].go.only_moves() && !picks.contains(&n) {
+                            picks.rotate_right(1);
+                            picks[0] = n;
+                        }
+                    }
+                }
+                Book::new(place, &picks, day)
+            }
+            s => Book::dressed(place, s, day),
+        };
+        let Some(root) = &self.root else { return };
         let sheet = java::sheet(book.w, book.h, |win| match gl.paper(win, book.w, book.h) {
             Ok(p) => {
                 let ok = gl.book(&p, &book);
@@ -538,7 +581,7 @@ impl Face {
         }
         c.go();
         self.stat.book_ms = (now() - t) as f32 / MS as f32;
-        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, eyes, shift: [(0, 0); 2], feel: None, until: 0, made: t });
+        self.shown = Some(Shown { now: book.rest, book, _sheet: sheet, eyes, shift: [(0, 0); 2], feel: None, wag: None, until: 0, made: t });
     }
 
     /// The pictures take over from the GPU: first the black on the pad, then
@@ -546,7 +589,7 @@ impl Face {
     fn rest(&mut self) {
         self.close_words();
         // (nothing moves now: the time to choose other feelings)
-        if self.gl.is_some() && self.shown.as_ref().is_some_and(|s| now() - s.made > STALE) {
+        if self.shown.as_ref().is_some_and(|s| s.book.skin != self.island.skin() || self.gl.is_some() && now() - s.made > STALE) {
             self.make_book();
         }
         if self.shown.is_none() {
@@ -571,7 +614,7 @@ impl Face {
         }
         c.go();
         let t = now();
-        (s.now, s.shift, s.until, s.feel) = (s.book.rest, [(0, 0); 2], t, None);
+        (s.now, s.shift, s.until, s.feel, s.wag) = (s.book.rest, [(0, 0); 2], t, None, None);
         self.sway_at = NEVER;
         self.pics = Pics::On;
         if let Some(v) = self.view.take() {
@@ -627,13 +670,36 @@ impl Face {
             return self.live_event(e);
         }
         let place = self.island.place;
+        let how = if self.random { self.luck.blinks() } else { 0 };
         let s = self.shown.as_mut().unwrap();
+        if s.wag.is_some() {
+            return;
+        }
+        let worn = s.book.skin != Skin::No;
         match e {
             Event::Blink => {
                 if s.feel.is_none() {
-                    let (shift, f) = (s.shift, s.book.blink.clone());
-                    self.send_frames(f.into_iter().map(|e| (e, shift)));
+                    let (shift, f, rest) = (s.shift, &s.book.blink, s.now);
+                    let frames: Vec<Eyes> = match how {
+                        1 => f.iter().copied().chain([rest; 5]).chain(f.iter().copied()).collect(),
+                        2 => f.iter().flat_map(|e| [*e; 2]).collect(),
+                        // (a dressed head is one picture, both its eyes in it)
+                        3 if !worn => f.iter().map(|e| [e[0], rest[1]]).collect(),
+                        4 if !worn => f.iter().map(|e| [rest[0], e[1]]).collect(),
+                        _ => f.clone(),
+                    };
+                    self.send_frames(frames.into_iter().map(|e| (e, shift)));
                 }
+            }
+            Event::Look(x, _) if worn => {
+                let to = &s.book.looks[usize::from(x > 0.0)];
+                // there, a while, and back
+                let f = if x == 0.0 || s.now != s.book.rest { vec![s.book.rest] } else { vec![to[0], to[0], to[0], to[1]] };
+                self.send_frames(f.into_iter().map(|e| (e, [(0, 0); 2])));
+            }
+            Event::Feel(n) if worn => {
+                s.wag = Some((0, book::WAG * (2 + n as usize % 3)));
+                self.sway();
             }
             Event::Look(x, y) => {
                 if s.feel.is_none() {
@@ -666,6 +732,16 @@ impl Face {
         self.sway_at = NEVER;
         let place = self.island.place;
         let Some(s) = &mut self.shown else { return };
+        if let (Some((from, all)), Pics::On) = (s.wag, self.pics) {
+            let f: Vec<Eyes> = (from..from + 16).map(|n| if n < all { s.book.wag(n) } else { s.book.rest }).collect();
+            s.wag = (from + 16 < all).then_some((from + 16, all));
+            let more = s.wag.is_some();
+            self.send_frames(f.into_iter().map(|e| (e, [(0, 0); 2])));
+            if more {
+                self.sway_at = self.shown.as_ref().map_or(NEVER, |s| s.until - 70 * MS);
+            }
+            return;
+        }
         let Some((n, from)) = s.feel else { return };
         if self.pics != Pics::On || !FEELS[n].go.runs(from) {
             return;
@@ -679,7 +755,7 @@ impl Face {
     fn live_event(&mut self, e: Event) {
         match e {
             Event::Blink => {
-                if self.island.mood != Mood::Think {
+                if self.island.mood != Mood::Think && !self.island.busy() {
                     self.island.blink();
                     self.tick();
                 }
@@ -716,12 +792,16 @@ impl Face {
         self.calm_at = now() + (secs * 1e9) as i64;
         self.tick();
     }
-    /// Nobody asks anything: a trick, now and then a rare pair of eyes, or it says
-    /// something to itself
+    /// Nobody asks anything: a trick, a rare pair of eyes, it turns into something.
+    /// All of that as small as it is; it comes out only if it was told to talk to
+    /// itself
     fn play(&mut self, n: u32) {
+        // (not over a game or a film)
+        if java::full() {
+            return;
+        }
         let (t, p, m) = (own::now(), phone(), self.mind());
-        let calm = !own::quiet() && !java::full();
-        if calm && own::num("mutter") == 1 && t - conf::get("mutter_at").and_then(|s| s.parse().ok()).unwrap_or(0) > 16_000 {
+        if !own::quiet() && own::num("mutter") == 1 && t - conf::get("mutter_at").and_then(|s| s.parse().ok()).unwrap_or(0) > 16_000 {
             let (words, face) = self.luck.mutters(m, !p.charging && p.battery > 0 && p.battery <= 15, p.hour);
             self.show(pet::face(face), 6.0);
             if self.island.mood == Mood::Show {
@@ -730,12 +810,81 @@ impl Face {
             }
             return;
         }
-        let rare = self.random && self.luck.dice(4) == 0;
-        let name = if rare { luck::rare(self.luck.dice(100)) } else { self.pet.plays(t, p, n) };
-        let n = pet::face(name);
-        self.show(n, long(n));
-        if self.island.mood == Mood::Show {
-            self.met(n);
+        if !self.random {
+            let f = self.little(p, n);
+            return self.trick(Trick::Face(f));
+        }
+        // now and then one thing after the other
+        if self.luck.dice(5) < 2 {
+            self.soon = Some((now() + (8_500 + i64::from(self.luck.dice(3500))) * MS, None));
+        }
+        let worn = self.island.skin() != Skin::No;
+        let what = match self.luck.trick(worn || self.told.is_some()) {
+            1 => {
+                let name = luck::rare(self.luck.dice(100));
+                luck::met(name);
+                Trick::Face(pet::face(name))
+            }
+            2 => {
+                let s = self.luck.skin(m, self.pet.close);
+                let secs = 180 + i64::from(self.luck.dice(200));
+                return self.become_(s, secs);
+            }
+            3 => Trick::Dive,
+            4 => Trick::Crawl,
+            5 => Trick::Drip,
+            6 => Trick::Split,
+            _ => Trick::Face(self.little(p, n)),
+        };
+        self.trick(what);
+    }
+    /// a face for now that says something without words and marks
+    fn little(&mut self, p: pet::Phone, n: u32) -> usize {
+        for k in 0..12 {
+            let n = pet::face(self.pet.plays(own::now(), p, n.wrapping_add(k * 7)));
+            // (the stories are told by the eyes alone)
+            if FEELS[n].small || matches!(FEELS[n].go, Go::Clip(_)) {
+                return n;
+            }
+        }
+        pet::face("sneeze")
+    }
+    /// the small head does this, and stays small
+    fn trick(&mut self, t: Trick) {
+        if self.living() && self.at_rest() && self.way == Way::Auto {
+            self.island.play(t);
+            self.awake();
+            self.tick();
+        }
+    }
+    /// It turns into that, for so many seconds
+    fn become_(&mut self, s: Skin, secs: i64) {
+        self.undress = if s == Skin::No { NEVER } else { now() + secs * 1000 * MS };
+        self.turn(s);
+    }
+    fn turn(&mut self, s: Skin) {
+        if s == self.island.skin() {
+            return;
+        }
+        if self.lit && self.root.is_some() && self.way != Way::Off {
+            self.island.turn_into(s);
+            self.awake();
+            return self.tick();
+        }
+        // (nobody sees it: the pictures are made when somebody does)
+        self.island.wear(s);
+        if self.shown.is_some() {
+            self.unrest();
+            self.shown = None;
+        }
+    }
+    /// what the settings want it to be
+    fn outfit(&mut self) {
+        let new = told();
+        if new != self.told {
+            self.told = new;
+            self.become_(new.unwrap_or_default(), 0);
+            self.undress = NEVER;
         }
     }
     /// Rare eyes came by themselves: it remembers which; the first time it says so
@@ -757,16 +906,15 @@ impl Face {
         Mind { mood: self.pet.now(own::now()), sleepy: !(6..23).contains(&h) }
     }
     fn today(&self) -> luck::Day {
-        if self.random { luck::day(self.day) } else { luck::USUAL }
-    }
-    /// Is it another day? Then the eyes are others too. (`all`: also if it is not)
-    fn dawn(&mut self, all: bool) {
-        let d = luck::today();
-        let new = d != self.day;
-        self.day = d;
-        if !new && !all && self.shown.is_some() {
-            return;
+        if !self.random {
+            return luck::USUAL;
         }
+        let p = phone();
+        luck::by_hour(luck::day(self.day), p.hour, p.battery, p.charging)
+    }
+    /// Another day, or late, or hungry: then its eyes are others too
+    fn dawn(&mut self) {
+        self.day = luck::today();
         let was = self.island.day();
         self.island.dress(self.today());
         if was != self.island.day() && self.shown.is_some() && self.at_rest() && self.lit {
@@ -900,7 +1048,8 @@ impl Face {
             root.stage.clip([low(b.0, at.0), low(b.1, at.1), up(b.2, at.0), up(b.3, at.1)], self.island.calm(), (3.0 * s) as i32);
             (at.0 as f32 / s, at.1 as f32 / s)
         };
-        gl.island(&v.paper, &mut self.island.layers(), at, s);
+        let (ground, mut layers) = self.island.drawn();
+        gl.island(&v.paper, ground, &mut layers, at, s);
         self.stat.frames += 1;
         self.place_words();
     }
@@ -1055,6 +1204,19 @@ impl Face {
             self.later = None;
             self.show(n, secs);
         }
+        if t >= self.small_at() {
+            if t >= self.undress {
+                self.become_(Skin::No, 0);
+            } else if let Some((_, what)) = self.soon.take() {
+                match what {
+                    Some(w) => self.trick(w),
+                    None => {
+                        let n = self.rand();
+                        self.play(n);
+                    }
+                }
+            }
+        }
         if t >= self.page_at {
             let more = std::mem::take(&mut self.more);
             self.say(&more);
@@ -1087,8 +1249,9 @@ impl Face {
             self.close_words();
         }
         if let Some(s) = &mut self.shown {
-            s.feel = None;
+            (s.feel, s.wag) = (None, None);
         }
+        self.soon = None;
         self.awake();
         self.pad();
     }
@@ -1099,8 +1262,12 @@ impl Face {
         let mind = self.mind();
         match m {
             Mood::Listen => {
+                self.island.others.clear();
                 if own::num("hears") == 0 && self.random {
-                    self.island.style.0 = style(f32::from(self.luck.hears(mind)), 1.0).0;
+                    let worn = self.island.skin() != Skin::No;
+                    let [a, b, c] = self.luck.hears(mind, worn).map(|h| style(f32::from(h), 1.0).0);
+                    self.island.style.0 = a;
+                    self.island.others = vec![b, c];
                 }
                 let slept = self.island.mood == Mood::Idle || self.island.mood == Mood::Show && self.wait.is_none();
                 self.island.wakes = if self.random && slept { self.luck.wakes(mind) } else { luck::PLAINLY };
@@ -1149,7 +1316,14 @@ impl Face {
         } else if let Some(t) = arg("@SAID ") {
             let d = React::deed(t);
             self.deed(d);
-            if let Some(w) = react::wanted(t) {
+            if let Some(s) = skins::wanted(t) {
+                // (it stays so until it is told otherwise)
+                conf::set(&[("skin", (s != Skin::No).then(|| s.spec().name.into()))]);
+                self.outfit();
+                if self.told.is_none() {
+                    self.become_(Skin::No, 0);
+                }
+            } else if let Some(w) = react::wanted(t) {
                 let n = match w {
                     Wish::Face(n) => n,
                     Wish::Any => {
@@ -1273,6 +1447,8 @@ impl Face {
         let (p, t) = ((x / s, y / s), now());
         if what == 0 {
             self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0), rubs: [(0, 0, 0.0); 2] });
+            self.island.stop();
+            self.soon = None;
             self.island.poke(0.5);
             self.hold_at = t + own::num("hold") as i64 * MS;
             self.fling = None;
@@ -1337,6 +1513,9 @@ impl Face {
         // (one more makes it worse)
         device::tell(Ev::Cancel);
         let n = self.deed(Deed::Poke);
+        if self.random && self.told.is_none() && self.pet.poked == 5 {
+            self.become_(Skin::Venom, 120);
+        }
         self.later = Some((t + 260 * MS, n, long(n)));
     }
 
@@ -1419,7 +1598,7 @@ impl Face {
         }
         self.lit = on;
         if on {
-            self.dawn(false);
+            self.dawn();
             self.life.restart(now());
             if self.pics != Pics::On {
                 self.settle();
@@ -1428,8 +1607,7 @@ impl Face {
             let n = self.rand();
             if let Some(f) = self.pet.back(own::now(), n) {
                 self.pet.keep();
-                let n = pet::face(f);
-                self.later = Some((now() + 900 * MS, n, long(n)));
+                self.soon = Some((now() + 900 * MS, Some(Trick::Face(pet::face(f)))));
             }
         } else {
             // nobody sees it: no context, no timers. The talk may go on
@@ -1440,7 +1618,8 @@ impl Face {
                 device::tell(Ev::Cancel);
             }
             self.close_words();
-            self.later = None;
+            (self.later, self.soon) = (None, None);
+            self.island.stop();
             if self.pics == Pics::Going {
                 self.unrest();
             }
@@ -1468,6 +1647,14 @@ fn long(n: usize) -> f32 {
 fn phone() -> pet::Phone {
     let b = tools::HANDS.get().and_then(|h| h.battery()).unwrap_or((0, false));
     pet::Phone { hour: own::hour(), battery: b.0, charging: b.1 }
+}
+
+/// what it is told to be: nothing told, by itself
+fn told() -> Option<Skin> {
+    match own::text("skin").as_str() {
+        "auto" => None,
+        n => Some(Skin::named(n).unwrap_or_default()),
+    }
 }
 
 /// how they hear and talk

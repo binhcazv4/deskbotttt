@@ -9,7 +9,7 @@ pub enum Event {
     Look(f32, f32),
     /// a small expression: a number to choose with
     Feel(u32),
-    /// it comes out and plays something: a number to choose with
+    /// it plays something, small as it is: a number to choose with
     Show(u32),
 }
 
@@ -42,8 +42,9 @@ impl Life {
             (1, _) => (7.0, 9.0),
             (2, 2..) => (9.0, 8.0),
             (2, _) => (28.0, 30.0),
-            (_, 2..) => (45.0, 60.0),
-            _ => (150.0, 180.0),
+            // (sometimes soon, sometimes a long time nothing)
+            (_, 2..) => (30.0, 90.0),
+            _ => (90.0, 270.0),
         };
         now + ((least + more * self.rand()) * S as f32) as i64
     }

@@ -10,7 +10,10 @@
 use crate::luck::{self, Day};
 use crate::feel::{self, Look, Mark, Pose, FEELS};
 use crate::morph_engine::{Engine, Input, Layer, Piece};
+use crate::drips::Drips;
+use crate::props::{self, Told};
 use crate::sigil::Sigil;
+use crate::skins::{self, Dress, Head, Skin};
 use std::f32::consts::{PI, TAU};
 
 /// the size the engine runs at, and its eyes' width there
@@ -28,6 +31,11 @@ const GOLD: [f32; 4] = [1.0, 0.82, 0.34, 1.0];
 /// the edge of the black, so that it is seen on a dark ground too
 pub const RIM: f32 = 0.16;
 pub const RIM_W: f32 = 0.8;
+/// Ear.act: it runs out
+const MELT: u8 = 5;
+/// how much lower a puddle is; how long a string holds (dp)
+const SINK: f32 = 0.56;
+const SNAP: f32 = 92.0;
 
 /// How the eyes show that they hear
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -50,6 +58,28 @@ pub enum Hears {
     Sulk,
     /// half asleep (Ear)
     Drowsy,
+    /// two ears grow, and twitch with your words (from here on all are an Ear)
+    Perk,
+    /// drops fly in from outside, more with a loud voice
+    Suck,
+    /// its skin goes in waves
+    Ripple,
+    /// flat on its chin, looks up, sighs
+    Chin,
+    /// closer and closer: and then?
+    Close,
+    /// popcorn
+    Corn,
+    /// one eye behind a glass
+    Spy,
+    /// it writes it all down
+    Note,
+    /// headphones
+    Phones,
+    /// from above, a brow up, slowly shakes its head
+    Judge,
+    /// a small one comes out and listens too
+    Twins,
 }
 
 /// How a living listener moves: opens, waits, follows your words, nods
@@ -76,6 +106,17 @@ impl Hears {
             Hears::Soft => Manner { lean: 5.0, kick: 26.0, swell: 0.10, lids: 0.24, turn: 4.0, gaze: (0.0, 0.0), rest: 0.0 },
             Hears::Sulk => Manner { lean: 7.0, kick: 30.0, swell: 0.10, lids: 0.0, turn: 60.0, gaze: (0.25, -0.05), rest: 0.32 },
             Hears::Drowsy => Manner { lean: 4.5, kick: 20.0, swell: 0.11, lids: 0.1, turn: 5.0, gaze: (0.0, 0.07), rest: 0.4 },
+            Hears::Perk => Manner { lean: 6.0, kick: 50.0, swell: 0.14, lids: 0.0, turn: 2.8, gaze: (0.0, 0.03), rest: 0.0 },
+            Hears::Suck => Manner { lean: 3.0, kick: 30.0, swell: 0.2, lids: 0.0, turn: 5.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Ripple => Manner { lean: 3.0, kick: 34.0, swell: 0.12, lids: 0.0, turn: 5.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Chin => Manner { lean: 3.5, kick: 14.0, swell: 0.08, lids: 0.0, turn: 5.0, gaze: (0.0, -0.13), rest: 0.16 },
+            Hears::Close => Manner { lean: 3.0, kick: 34.0, swell: 0.1, lids: 0.0, turn: 5.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Corn => Manner { lean: 2.0, kick: 20.0, swell: 0.18, lids: 0.0, turn: 6.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Spy => Manner { lean: 7.0, kick: 26.0, swell: 0.08, lids: 0.0, turn: 60.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Note => Manner { lean: 1.5, kick: 14.0, swell: 0.08, lids: 0.0, turn: 60.0, gaze: (0.0, 0.0), rest: 0.0 },
+            Hears::Phones => Manner { lean: 7.0, kick: 78.0, swell: 0.12, lids: 0.3, turn: 0.0, gaze: (0.0, 0.0), rest: 0.1 },
+            Hears::Judge => Manner { lean: 3.0, kick: 12.0, swell: 0.05, lids: 0.0, turn: 60.0, gaze: (0.0, 0.13), rest: 0.34 },
+            Hears::Twins => Manner { lean: 5.0, kick: 52.0, swell: 0.15, lids: 0.0, turn: 3.2, gaze: (0.0, 0.0), rest: 0.0 },
             _ => return None,
         })
     }
@@ -116,6 +157,8 @@ struct Ear {
     glares: f32,
     glare: Spring,
     peep: [Spring; 2],
+    /// how long it listens in this way
+    kept: f32,
 }
 
 impl Ear {
@@ -136,7 +179,7 @@ pub enum Talks {
     Mouths,
 }
 
-/// (the numbers are those the user chose from: hears 1 to 9, talks 1 to 4)
+/// (the numbers are those the user chose from: hears 1 to 20, talks 1 to 4)
 /// How much of the live layer is there for the system, pixels on it. Android
 /// gives other apps no touches under a layer of ours ("untrusted touch"), also
 /// where nothing is drawn on it: so it is no larger than what is drawn. It grows
@@ -166,6 +209,17 @@ pub fn style(hears: f32, talks: f32) -> (Hears, Talks) {
             7 => Hears::Soft,
             8 => Hears::Sulk,
             9 => Hears::Drowsy,
+            10 => Hears::Perk,
+            11 => Hears::Suck,
+            12 => Hears::Ripple,
+            13 => Hears::Chin,
+            14 => Hears::Close,
+            15 => Hears::Corn,
+            16 => Hears::Spy,
+            17 => Hears::Note,
+            18 => Hears::Phones,
+            19 => Hears::Judge,
+            20 => Hears::Twins,
             _ => Hears::Keen,
         },
         match talks as i32 {
@@ -301,6 +355,32 @@ fn drops(way: u8, turn: f32, side: f32) -> (f32, f32, f32) {
     }
 }
 
+/// What the small head does by itself, and stays small
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Trick {
+    /// a face (an index of FEELS)
+    Face(usize),
+    /// away behind the edge, one eye, gone, and back
+    Dive,
+    /// along the edge and home again
+    Crawl,
+    /// it loses a drop and takes it back
+    Drip,
+    /// a small one comes out; they look at each other
+    Split,
+}
+impl Trick {
+    pub fn secs(self) -> f32 {
+        match self {
+            Trick::Face(_) => 4.6,
+            Trick::Dive => 4.9,
+            Trick::Crawl => 5.4,
+            Trick::Drip => 3.4,
+            Trick::Split => 5.2,
+        }
+    }
+}
+
 /// The body (middle, size, corner) and the face on it: the eyes' width, how
 /// far each is from the face's middle, and that one from the body's
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -429,6 +509,32 @@ pub struct Island {
     lag: [[Spring; 2]; 2],
     jolt: Spring,
     neck: Spring,
+    /// what it is dressed as, how much of that is there; what it turns into
+    /// next, how far (0..1), and its own clocks: a round and round, seconds
+    skin: Skin,
+    on: Spring,
+    next: Option<Skin>,
+    morph: f32,
+    beat: f32,
+    long: f32,
+    shy: Spring,
+    /// drops of it; an impact; flat like a puddle; larger; the small one
+    drips: Drips,
+    flat: Spring,
+    sag: Spring,
+    grow: Spring,
+    baby: Spring,
+    /// what it plays, for how long already, how long; it looks there meanwhile
+    trick: Option<(Trick, f32, f32)>,
+    peer: [Spring; 2],
+    /// pulled off the edge there: a string holds it. Its speed, drops shed
+    string: Option<(f32, f32)>,
+    before: (f32, f32),
+    speed: (f32, f32),
+    shed: f32,
+    hit: bool,
+    /// other ways to listen, for when you talk long
+    pub others: Vec<Hears>,
     listening: usize,
     connecting: usize,
     sorry: usize,
@@ -484,6 +590,26 @@ impl Island {
             lag: Default::default(),
             jolt: Spring::default(),
             neck: Spring::default(),
+            skin: Skin::No,
+            on: Spring::default(),
+            next: None,
+            morph: 0.0,
+            beat: 0.0,
+            long: 0.0,
+            shy: Spring::default(),
+            drips: Drips::default(),
+            flat: Spring::default(),
+            sag: Spring::default(),
+            grow: Spring::default(),
+            baby: Spring::default(),
+            trick: None,
+            peer: [Spring::default(); 2],
+            string: None,
+            before: (0.0, 0.0),
+            speed: (0.0, 0.0),
+            shed: 0.0,
+            hit: false,
+            others: Vec::new(),
             listening: name("listening"),
             connecting: name("connecting"),
             sorry: name("sorry"),
@@ -518,6 +644,20 @@ impl Island {
     }
     pub fn set(&mut self, m: Mood) {
         if m != self.mood {
+            self.stop();
+            if self.moves && !self.carried() {
+                // it leaves something of itself where it was
+                let b = self.body();
+                if self.mood == Mood::Idle {
+                    for q in [-1.0, 1.0] {
+                        self.drips.shed((b.c.0, b.c.1 + q * b.b.1 * 0.9), (-self.place.out() * 40.0, q * 110.0), 3.3 * self.place.size, 0.16 + 0.05 * q);
+                    }
+                } else if b.b.0 > 45.0 && matches!(m, Mood::Idle | Mood::Think | Mood::Connect) {
+                    for (q, r) in [(-1.0, 5.0), (1.0, 4.0)] {
+                        self.drips.shed((b.c.0 + q * b.b.0 * 0.86, b.c.1 + 0.2 * b.b.1), (q * 45.0, 30.0), r, 0.15 + 0.06 * q);
+                    }
+                }
+            }
             if self.mood == Mood::Idle && !self.carried() {
                 self.neck = Spring::at(1.0);
             }
@@ -528,6 +668,11 @@ impl Island {
     /// a finger carries it, and is here now
     pub fn carry(&mut self, x: f32, y: f32) {
         if self.finger.is_none() {
+            self.stop();
+            if self.mood == Mood::Idle && !self.flying {
+                self.string = Some((self.place.edge(), self.body[1].x));
+            }
+            self.before = (self.body[0].x, self.body[1].x);
             self.grip = [Spring::at(self.body[0].x - x), Spring::at(self.body[1].x - y)];
             self.flying = false;
         }
@@ -544,7 +689,304 @@ impl Island {
             self.body[0].v = v.0.clamp(-2600.0, 2600.0);
             self.body[1].v = v.1.clamp(-2600.0, 2600.0);
             self.flying = true;
+            (self.string, self.hit) = (None, false);
         }
+    }
+
+    // ---- small and by itself -------------------------------------------------------
+
+    pub fn skin(&self) -> Skin {
+        self.next.unwrap_or(self.skin)
+    }
+    /// dressed like that at once
+    pub fn wear(&mut self, s: Skin) {
+        (self.skin, self.next, self.morph) = (s, None, 0.0);
+        self.on = Spring::at(if s == Skin::No { 0.0 } else { 1.0 });
+        self.beat = 0.0;
+    }
+    /// it melts, and gets up as that
+    pub fn turn_into(&mut self, s: Skin) {
+        if s != self.skin() {
+            self.stop();
+            self.next = Some(s);
+            if self.morph == 0.0 || self.morph > 0.5 {
+                self.morph = 0.001;
+            }
+        }
+    }
+    pub fn trick(&self) -> Option<Trick> {
+        self.trick.map(|t| t.0)
+    }
+    pub fn play(&mut self, t: Trick) {
+        self.stop();
+        if let Trick::Face(n) = t {
+            self.feel = n;
+        }
+        self.trick = Some((t, 0.0, t.secs()));
+    }
+    /// no trick any more
+    pub fn stop(&mut self) {
+        if let Some((Trick::Face(_), ..)) = self.trick.take() {
+            self.feel = 0;
+        }
+    }
+    /// it plays or changes: not at rest though it is small
+    pub fn busy(&self) -> bool {
+        self.trick.is_some() || self.next.is_some() || self.morph > 0.0
+    }
+    /// for pictures of a round of its movements
+    pub fn beats(&mut self, at: f32) {
+        self.beat = at;
+    }
+    /// how flat it is, 0..1: on its way to something else, or from listening
+    fn puddle(&self) -> f32 {
+        // (two drops that go round are nothing to melt)
+        let m = if matches!(self.acting(), Mood::Think | Mood::Connect) { 0.0 } else { self.morph };
+        if m > 0.0 { smooth(m / 0.36) * (1.0 - smooth((m - 0.6) / 0.4)) } else { 0.0 }
+    }
+    fn squash(&self) -> f32 {
+        self.puddle().max(self.sag.x.clamp(0.0, 1.0))
+    }
+    /// how much of what it is dressed as is there
+    fn dressed(&self) -> f32 {
+        if self.skin == Skin::No { 0.0 } else { (self.on.x * (1.0 - self.puddle())).max(0.0) }
+    }
+    fn paint(&self, c: skins::Rgb) -> [f32; 4] {
+        let k = self.dressed().min(1.0);
+        [c[0] * k, c[1] * k, c[2] * k, 1.0]
+    }
+
+    fn flows(&mut self, dt: f32) -> bool {
+        let (mood, out, size) = (self.acting(), self.place.out(), self.place.size);
+        let mut on = false;
+        // what it plays
+        if let Some((t, age, secs)) = &mut self.trick {
+            *age += dt;
+            on = true;
+            let (t, at) = (*t, *age);
+            if at >= *secs {
+                self.stop();
+            } else if t == Trick::Drip && at < dt * 1.5 {
+                self.jolt.v += 8.0;
+            } else if let Trick::Face(n) = t {
+                // it sneezes, and something goes with it
+                if FEELS[n].name == "sneeze" && at > 1.5 && at - dt <= 1.5 {
+                    let b = self.body();
+                    for q in [-0.7, 0.1, 0.9] {
+                        self.drips.shed((b.c.0 - out * b.b.0, b.c.1 + 6.0 * q), (-out * (330.0 - 60.0 * q), 130.0 * q), (2.5 - 0.5 * q) * size, 0.24 + 0.05 * q);
+                    }
+                }
+            }
+        }
+        // another one of them
+        if self.next.is_some() || self.morph > 0.0 {
+            on = true;
+            let was = self.morph;
+            self.morph += dt / 1.25;
+            if was < 0.5 && self.morph >= 0.5 {
+                if let Some(s) = self.next.take() {
+                    self.skin = s;
+                }
+                self.on = Spring::at(if self.skin == Skin::No { 0.0 } else { 1.0 });
+                self.jolt.v += 16.0;
+                let b = self.body();
+                for q in [-1.0, 0.2, 1.0] {
+                    self.drips.shed((b.c.0 + q * b.b.0 * 0.5, b.c.1 - b.b.1), (q * 90.0 - out * 60.0, -150.0 + 40.0 * f32::abs(q)), (2.8 + 0.6 * q) * size, 0.14);
+                }
+            }
+            if self.morph >= 1.0 {
+                self.morph = if self.next.is_some() { 0.001 } else { 0.0 };
+            }
+        }
+        let there = self.skin != Skin::No && !matches!(mood, Mood::Think | Mood::Connect);
+        on |= self.on.to(dt, if there { 1.0 } else { 0.0 }, 15.0, 0.72, 0.003);
+        let live = mood != Mood::Idle || self.trick.is_some() || self.morph > 0.0 || self.carried() || self.held;
+        if self.skin != Skin::No && (live || self.beat > 0.0) {
+            self.beat += dt / 1.2;
+            if self.beat >= 1.0 {
+                // (round to where the pictures begin)
+                self.beat = if live { self.beat - 1.0 } else { 0.0 };
+            }
+            self.long = if live { self.long + dt } else { 0.0 };
+            on = true;
+        }
+        let hides = self.skin == Skin::Boo && (self.held || mood == Mood::Listen && self.since < 1.2);
+        on |= self.shy.to(dt, if hides { 1.0 } else { 0.0 }, 13.0, 0.85, 0.003);
+        // the small one, and where they look
+        let (twins, at) = (mood == Mood::Listen && self.style.0 == Hears::Twins, self.since);
+        let (mut baby, mut look) = (twins, (0.0, 0.0));
+        if twins && at % 4.6 > 3.3 {
+            look.0 = -0.24 * out;
+        }
+        match self.trick {
+            Some((Trick::Split, t, _)) => {
+                baby = (0.25..4.1).contains(&t);
+                look.0 = if (1.0..3.2).contains(&t) { -0.3 * out } else { 0.0 };
+            }
+            Some((Trick::Crawl, t, _)) => look.1 = if (1.4..3.3).contains(&t) { 0.24 } else if t < 4.0 { -0.24 } else { 0.0 },
+            Some((Trick::Drip, t, _)) => look.1 = if (0.5..2.6).contains(&t) { 0.28 } else { 0.0 },
+            Some((Trick::Dive, t, _)) => look.0 = if (0.5..3.5).contains(&t) { -0.2 * out } else { 0.0 },
+            _ => {}
+        }
+        on |= self.baby.to(dt, if baby { 1.0 } else { 0.0 }, 9.5, 0.62, 0.003);
+        for (s, to) in self.peer.iter_mut().zip([look.0, look.1]) {
+            on |= s.to(dt, to, 15.0, 0.85, 0.002);
+        }
+        // how flat, how large it listens
+        let a = &self.ear;
+        let hear = mood == Mood::Listen;
+        let sag = match (hear, self.style.0) {
+            (true, _) if a.act == MELT => 0.8 * smooth(a.act_t / 5.5),
+            (true, Hears::Chin) => 0.3 + 0.12 * bump((a.t % 4.4 - 3.0) / 1.4),
+            _ => 0.0,
+        };
+        on |= self.sag.to(dt, sag, 11.0, if sag < self.sag.x { 0.5 } else { 1.0 }, 0.003);
+        let grow = if hear && self.style.0 == Hears::Close { 0.13 * smooth(a.long / 5.0) + 0.03 } else { 0.0 };
+        on |= self.grow.to(dt, grow, 6.0, 0.8, 0.002);
+        // your words fly to it
+        if hear && self.style.0 == Hears::Suck && self.level[0] > 0.12 {
+            self.shed += dt * (2.0 + 9.0 * self.level[0]);
+            if self.shed > 1.0 {
+                self.shed = 0.0;
+                let (x, y) = (self.ear.rand(), self.ear.rand());
+                let b = self.body();
+                let from = (b.c.0 - out * (b.b.0 + 34.0 + 34.0 * x), b.c.1 + (y - 0.5) * 92.0);
+                self.drips.shed(from, (out * 130.0, 0.0), 2.6 + 3.6 * self.level[0], 0.05);
+            }
+        }
+        // carried: it is drawn out by its speed, and loses drops
+        let now = (self.body[0].x, self.body[1].x);
+        let k = 1.0 - (-dt * 16.0).exp();
+        if self.carried() && dt > 0.0 {
+            let v = ((now.0 - self.before.0) / dt, (now.1 - self.before.1) / dt);
+            self.speed = (self.speed.0 + (v.0 - self.speed.0) * k, self.speed.1 + (v.1 - self.speed.1) * k);
+            self.shed += dt;
+            let fast = self.speed.0.hypot(self.speed.1);
+            if fast > 620.0 && self.shed > 0.11 {
+                self.shed = 0.0;
+                let b = self.body();
+                let (x, y) = (self.speed.0 / fast, self.speed.1 / fast);
+                let r = 2.6 + 2.2 * self.ear.rand();
+                self.drips.shed((b.c.0 - x * b.b.0, b.c.1 - y * b.b.1), (self.speed.0 * 0.25, self.speed.1 * 0.25), r * size, 0.09);
+            }
+        } else if self.speed != (0.0, 0.0) {
+            self.speed = (self.speed.0 * (1.0 - k), self.speed.1 * (1.0 - k));
+            if self.speed.0.hypot(self.speed.1) < 4.0 {
+                self.speed = (0.0, 0.0);
+            }
+            on = true;
+        }
+        self.before = now;
+        // the string is too long: it breaks
+        if let Some((x, y)) = self.string {
+            if self.finger.is_none() || (now.0 - x).hypot(now.1 - y) > SNAP * size {
+                self.string = None;
+                if self.finger.is_some() {
+                    self.jolt.v += 14.0;
+                    let mid = |k: f32| (x + (now.0 - x) * k, y + (now.1 - y) * k);
+                    self.drips.shed(mid(0.12), (0.0, 0.0), 4.6 * size, 0.3);
+                    self.drips.shed(mid(0.5), (0.0, 0.0), 2.6 * size, 0.08);
+                }
+            }
+        }
+        // against the edge: flat, and it splashes
+        if self.flying && !self.hit && (now.0 - self.shape().x).abs() < 9.0 {
+            self.hit = true;
+            let hard = (self.speed.0.abs() / 900.0).clamp(0.25, 1.3);
+            self.flat.v += 17.0 * hard;
+            let b = self.body();
+            for q in [-1.0f32, 0.15, 1.0].into_iter().take(if hard > 0.5 { 3 } else { 1 }) {
+                self.drips.shed((b.c.0 - out * b.b.0 * 0.3, b.c.1 + q * b.b.1), (-out * 240.0 * hard, q * 260.0 * hard), (3.4 - 0.6 * q) * size, 0.15);
+            }
+        }
+        on |= self.flat.to(dt, 0.0, 17.0, 0.34, 0.004);
+        let body = self.body();
+        let (_, top, _, high) = Self::stage(&self.place);
+        let (far, free) = if self.carried() { ((Self::HEAD.0 / 2.0, Self::HEAD.1 / 2.0), (-1e4, 1e4)) } else { ((1e4, 1e4), (top, top + high)) };
+        let any = self.drips.any();
+        let home = self.drips.step(dt, &body, far, free);
+        if home > 0.0 {
+            self.jolt.v += 0.9 * home;
+        }
+        on | any | self.string.is_some()
+    }
+
+    /// what the head has to offer for ears, tails and hats
+    fn head(&self) -> Head {
+        let (m, eye, ax) = self.face();
+        let b = self.body();
+        Head {
+            m,
+            b: b.c,
+            half: b.b,
+            inn: -self.place.out(),
+            eye,
+            ax,
+            beat: self.beat,
+            long: self.long,
+            big: smooth((self.body[2].x - 62.0) / 40.0),
+            says: self.talk.x.clamp(0.0, 1.0) * self.loud(0),
+            hears: self.hear.x.clamp(0.0, 1.0) * self.loud(0),
+            shy: self.shy.x.clamp(0.0, 1.0),
+        }
+    }
+    /// all it wears; what lies on the eyes only if they are given
+    fn wears(&self, eyes: Option<[((f32, f32), f32); 2]>) -> Dress {
+        let on = self.dressed();
+        let hear = self.hear.x.clamp(0.0, 1.0);
+        if on < 0.02 && hear < 0.02 {
+            return Dress::default();
+        }
+        let h = self.head();
+        let mut d = if on >= 0.02 { skins::dress(self.skin, &h).grown(on, h.b) } else { Dress::default() };
+        if hear >= 0.02 && !(on > 0.5 && self.skin.ears() && self.style.0 == Hears::Perk) {
+            let a = &self.ear;
+            let told = Told { t: a.t, long: a.long, talks: a.talks, push: a.push.map(|p| p.x) };
+            d.add(props::prop(self.style.0, &h, &told, eyes).grown(hear, h.b));
+        }
+        d
+    }
+    /// what is a part of it but not the head: drops, the string, the small one
+    fn bits(&self) -> Vec<Piece> {
+        let mut p: Vec<Piece> = self.drips.pieces().collect();
+        let (b, size, inn) = (self.body(), self.place.size, -self.place.out());
+        if let Some((x, y)) = self.string {
+            let (dx, dy) = (b.c.0 - x, b.c.1 - y);
+            let l = dx.hypot(dy);
+            let left = 1.0 - (l / (SNAP * size)).clamp(0.0, 1.0);
+            let thin = (0.9 + 9.0 * left * left) * size;
+            p.push(Piece { c: (x, y), b: (4.0 * size, (7.0 + 11.0 * left) * size), r: 4.0 * size, k: 9.0, ..Default::default() });
+            p.push(Piece { c: (x + dx / 2.0, y + dy / 2.0), b: (l / 2.0, thin), r: thin.min(l / 2.0), rot: dy.atan2(dx), k: 12.0, ..Default::default() });
+        }
+        if let Some((Trick::Drip, t, _)) = self.trick {
+            // slowly out, hangs, and up again
+            let l = 23.0 * size.min(1.2) * smooth((t - 0.2) / 1.5) * (1.0 - smooth((t - 2.35) / 0.4));
+            let (x, y) = (b.c.0 + inn * b.b.0 * 0.45, b.c.1 + b.b.1 - 3.0 * size);
+            let r = (2.4 + 1.5 * smooth((t - 0.4) / 1.4)) * size;
+            if l > 0.5 {
+                p.push(Piece { k: 7.0, ..skins::pill(x, y + l / 2.0, (1.5 - 0.035 * l).max(0.45) * size, l / 2.0, 0.0) });
+                p.push(Piece { k: 6.0, ..skins::ball(x, y + l, r) });
+            }
+        }
+        if let Some((q, _)) = self.small() {
+            p.push(q);
+        }
+        p
+    }
+    /// the small one: where, and where it looks
+    fn small(&self) -> Option<(Piece, f32)> {
+        let u = self.baby.x;
+        if u < 0.02 {
+            return None;
+        }
+        let (b, inn) = (self.body(), -self.place.out());
+        let wide = self.mood != Mood::Idle;
+        let r = if wide { 14.0 } else { 8.6 * self.place.size } * (0.55 + 0.45 * u.min(1.1));
+        let hop = if wide { -0.7 * self.ear.bob.x.clamp(-5.0, 6.0) } else { -2.2 * (self.since * 6.0).sin().abs() * u };
+        let far = mix(-r, r + if wide { 7.0 } else { 6.0 }, u);
+        let look = if self.peer[0].x.abs() > 0.1 { -inn * 0.3 } else { 0.0 };
+        let c = (b.c.0 + inn * (b.b.0 + far), b.c.1 + b.b.1 - r - 2.0 + hop);
+        Some((Piece { k: 7.0, ..skins::pill(c.0, c.1, r * 1.06, r * 0.98, 0.0) }, look))
     }
     /// under a finger, or on the way to the edge
     pub fn carried(&self) -> bool {
@@ -552,7 +994,7 @@ impl Island {
     }
     /// nothing large moves: not the body, not the bubble
     pub fn calm(&self) -> bool {
-        self.finger.is_none() && self.body.iter().take(4).chain(&self.bubble).all(|s| s.v.abs() < 5.0) && self.bubble[0].v.abs() < 0.1
+        self.finger.is_none() && !self.busy() && !self.drips.any() && self.body.iter().take(4).chain(&self.bubble).all(|s| s.v.abs() < 5.0) && self.bubble[0].v.abs() < 0.1
     }
     pub fn middle(&self) -> (f32, f32) {
         (self.body[0].x, self.body[1].x)
@@ -561,11 +1003,52 @@ impl Island {
     fn acting(&self) -> Mood {
         if self.carried() { Mood::Idle } else { self.mood }
     }
+    /// where a trick takes the small head
+    fn tricky(&self, t: Trick, at: f32, s: &mut Shape) {
+        let (out, k) = (self.place.out(), self.place.size);
+        match t {
+            Trick::Dive => {
+                let far = match at {
+                    t if t < 1.3 => 19.0,
+                    t if t < 2.1 => 34.5,
+                    t if t < 3.7 => 19.0,
+                    t if t < 4.05 => -4.0,
+                    _ => 0.0,
+                };
+                s.x += out * far * k;
+                // (it comes back somewhere else)
+                if (1.7..3.75).contains(&at) {
+                    s.y = self.place.fit(s.y + 13.0 * k.min(1.0), s.h);
+                }
+            }
+            Trick::Crawl => {
+                let y = -25.0 * smooth(at / 1.2) + 45.0 * smooth((at - 1.8) / 1.5) - 20.0 * smooth((at - 4.1) / 0.9);
+                let moves = f32::from(u8::from(at < 1.2 || (1.8..3.3).contains(&at) || (4.1..5.0).contains(&at)));
+                s.y = self.place.fit(s.y + y * k.min(1.1), s.h);
+                s.h *= 1.0 + 0.16 * moves * (at * 13.0).sin();
+            }
+            _ => {}
+        }
+    }
     fn shape(&self) -> Shape {
+        let mut s = self.plain();
+        // (it makes room for a mouth, or for what it holds)
+        let on = self.dressed().min(1.0);
+        let sp = self.skin.spec();
+        let (k, up) = if self.acting() == Mood::Listen { props::room(self.style.0) } else { (1.0, 0.0) };
+        let (k, up) = if on > 0.5 { (1.0, 0.0) } else { (k, up) };
+        s.eye *= mix(1.0, sp.scale, on) * k;
+        s.fy += (sp.lift * on + up) * s.h / 2.0;
+        s
+    }
+    fn plain(&self) -> Shape {
         match self.finger {
             Some((x, y)) => Shape::carried(x + self.grip[0].x, y + self.grip[1].x, self.place.size),
             None => {
                 let mut s = Shape::of(self.acting(), self.held && !self.flying, &self.place);
+                if let (Some((t, at, _)), Mood::Idle, false) = (self.trick, self.acting(), self.flying) {
+                    self.tricky(t, at, &mut s);
+                }
                 if self.mood == Mood::Show && self.feeling() == self.lurking && !self.flying {
                     // half behind the edge of the screen, a little out, back again
                     let t = self.age % 6.4;
@@ -667,6 +1150,7 @@ impl Island {
         on |= self.talk.to(dt, if mood == Mood::Speak { 1.0 } else { 0.0 }, 16.0, 1.0, 0.003);
         on |= self.listens(dt);
         on |= self.liquid(dt);
+        on |= self.flows(dt);
         // where you pause it nods, with its eyes
         if mood != Mood::Listen {
             (self.told, self.quiet) = (0.0, 0.0);
@@ -710,9 +1194,10 @@ impl Island {
         for (s, to) in self.tint.iter_mut().zip(if f.tint == 0 { self.day.tint } else { feel::TINTS[f.tint as usize] }) {
             on |= s.to(dt, to, 10.0, 1.0, 0.003);
         }
-        let lurks = self.mood == Mood::Show && self.feeling() == self.lurking && !self.flying;
+        let dives = matches!(self.trick, Some((Trick::Dive, t, _)) if t < 3.9);
+        let lurks = dives || self.mood == Mood::Show && self.feeling() == self.lurking && !self.flying;
         on |= self.hide.to(dt, f32::from(u8::from(lurks)), 9.0, 1.0, 0.003);
-        let mut form = if self.moves && self.acting() != Mood::Idle { f.form } else { 0 };
+        let mut form = if self.moves && (self.acting() != Mood::Idle || self.trick.is_some()) { f.form } else { 0 };
         if self.flash.1 > 0.0 {
             self.flash.1 -= dt;
             if self.acting() == Mood::Listen {
@@ -744,7 +1229,8 @@ impl Island {
         if !on {
             self.wakes = wakes;
         }
-        let (quiet, mut blink) = (self.quiet, false);
+        let (quiet, mut blink, style) = (self.quiet, false, self.style.0);
+        let (mut other, mut pops) = (false, false);
         let a = &mut self.ear;
         if on && !a.on {
             *a = Ear { on, dice: a.dice, side: -out, look_in: 1.5, open: Spring { x: 0.25, v: 6.0 }, bob: Spring { x: a.bob.x, v: -m.kick }, lean: a.lean, lead: a.lead, ..Default::default() };
@@ -771,6 +1257,7 @@ impl Island {
         } else {
             a.t += dt;
             a.beat += dt;
+            a.kept += dt;
             // a word begins: well above what was before it
             a.mean += (l - a.mean) * (1.0 - (-dt * 5.0).exp());
             if l > 0.12 && l > a.mean * 1.18 + 0.03 && a.beat > 0.2 {
@@ -785,14 +1272,20 @@ impl Island {
                 a.push[n].v += 16.0 * hard;
                 a.push[1 - n].v -= 9.0 * hard;
             }
+            let was = a.talks;
             a.talks = l > 0.1 || (a.talks && quiet < 0.45);
+            // a pause after a long while: it may go on in another way
+            other = was && !a.talks && a.kept > 10.0;
             if a.talks {
                 a.turned += dt;
                 a.at_to = (0.0, -0.03);
                 a.look_in = 1.3;
                 a.long += dt;
                 a.act_in -= dt;
-                if lively && a.act_in < 0.0 && a.act == 0 {
+                if lively && a.long > 15.0 && a.act == 0 && a.act_in < 1.0 {
+                    // that long! It runs out
+                    (a.act, a.act_t, a.act_in) = (MELT, 0.0, 12.0);
+                } else if lively && a.act_in < 0.0 && a.act == 0 {
                     // the longer you talk, the less it can hide what it thinks of that
                     let n = (a.rand() * 4.99) as usize;
                     a.act = if a.long > 9.0 { [3, 3, 2, 4, 1] } else { [1, 1, 2, 2, 4] }[n];
@@ -816,6 +1309,21 @@ impl Island {
             }
         }
         let mut gaze = (m.gaze.0 * out, m.gaze.1);
+        let (mut brow, wave) = (if a.act == 2 { 1.0 } else { 0.0 }, |of: f32| (a.t * of).sin());
+        match style {
+            Hears::Judge => {
+                gaze.0 = wave(2.3) * if a.talks { 0.07 } else { 0.22 };
+                brow = 0.9;
+            }
+            // along the lines, and up to you
+            Hears::Note if a.talks => gaze = ((a.long * 0.85).fract() * 0.36 - 0.18, 0.16),
+            Hears::Note => gaze.1 = -0.12,
+            _ => {}
+        }
+        // (a pair of eyes that writes does not look around)
+        if on && style == Hears::Note {
+            a.at_to = (0.0, 0.0);
+        }
         if a.act > 0 {
             let was = a.act_t;
             a.act_t += dt;
@@ -831,6 +1339,7 @@ impl Island {
                     a.yawn = bump(a.act_t / 1.7);
                     1.7
                 }
+                MELT => if a.talks { a.act_t + 1.0 } else { pops = true; 0.0 },
                 _ => {
                     // to you if it looks away, or else to the ceiling
                     gaze = if m.gaze.0 > 0.1 { (0.0, 0.0) } else { (-0.22 * out, -0.2) };
@@ -850,7 +1359,7 @@ impl Island {
         go |= a.lead.to(dt, if on { 3.0 + 3.0 * f32::from(u8::from(a.talks)) } else { 0.0 }, 9.0, 0.7, 0.02);
         let lids = if on { m.rest + if a.talks { m.lids } else { 0.0 } } else { 0.0 };
         go |= a.lids.to(dt, lids, 8.0, 1.0, 0.003);
-        go |= a.brow.to(dt, if a.act == 2 { 1.0 } else { 0.0 }, 15.0, 0.7, 0.003);
+        go |= a.brow.to(dt, brow, 15.0, 0.7, 0.003);
         go |= a.glare.to(dt, if on && a.t < a.glares { 1.0 } else { 0.0 }, 9.0, 1.0, 0.003);
         for s in &mut a.peep {
             let to = if on && a.t < 0.55 && s.x > 0.9 { 1.0 } else { 0.0 };
@@ -863,8 +1372,21 @@ impl Island {
         for s in &mut a.push {
             go |= s.to(dt, 0.0, 17.0, 0.42, 0.003);
         }
+        if pops {
+            // you stopped: up at once, as if nothing was
+            a.bob.v = -130.0;
+            a.open = Spring { x: 0.5, v: 9.0 };
+            a.long = 0.0;
+        }
         if blink {
             self.e.blink();
+        }
+        if other && lively && !self.others.is_empty() {
+            let a = &mut self.ear;
+            a.kept = 0.0;
+            let n = (a.rand() * 0.999 * self.others.len() as f32) as usize;
+            self.style.0 = self.others[n];
+            self.jolt.v += 9.0;
         }
         go
     }
@@ -920,14 +1442,29 @@ impl Island {
     }
 
     /// The body as it is now: middle, half size, corner
+    /// Larger than it is made to be: how far it moves so that it is all seen
+    fn makes_room(&self) -> (f32, f32) {
+        let g = self.grow.x.max(0.0);
+        if g == 0.0 {
+            return (0.0, 0.0);
+        }
+        let [_, y, w, h, ..] = self.body.map(|s| s.x);
+        (-self.place.out() * w / 2.0 * g, self.place.fit(y, h * (1.0 + g)) - y)
+    }
     pub fn body(&self) -> Piece {
         let [x, y, w, h, r, ..] = self.body.map(|s| s.x);
         // the head goes a little with what the eyes say
         let l = self.talk.x * self.loud(0);
         let b = ((w / 2.0 * self.pose.bs * (1.0 - 0.015 * l)).max(1.0), (h / 2.0 * self.pose.bs * (1.0 + 0.03 * l)).max(1.0));
+        // a drop: long where it goes, flat where it hits, a puddle in between
+        let (s, g) = (((self.speed.0.abs() - self.speed.1.abs()) / 5200.0).clamp(-0.16, 0.16) - 0.2 * self.flat.x.clamp(-1.0, 1.2), 1.0 + self.grow.x.max(0.0));
+        let b = (b.0 * (1.0 + s) * g * (1.0 + 0.09 * self.squash()), b.1 * (1.0 - s) * g);
+        let low = b.1 * SINK * self.squash();
+        let (y, b) = (y + low, (b.0, b.1 - low));
         // and with the one it listens to
         let (a, k) = (&self.ear, self.hear.x.clamp(0.0, 1.0));
-        let (dx, dy) = (-self.place.out() * a.lead.x * k, a.bob.x.clamp(-5.0, 6.0) * k);
+        let m = self.makes_room();
+        let (dx, dy) = (m.0 - self.place.out() * a.lead.x * k, m.1 + a.bob.x.clamp(-5.0, 6.0) * k);
         Piece { c: (x + dx, y + self.pose.by - 1.2 * l + dy), b, r: r.min(b.0).min(b.1), ..Default::default() }
     }
 
@@ -970,11 +1507,11 @@ impl Island {
     /// the part of the screen in which all of it stays while it is awake at
     /// its edge: left, top, width, height
     pub fn stage(p: &Place) -> (f32, f32, f32, f32) {
-        let h = 140.0;
+        let h = 156.0;
         (0.0, p.fit(p.y, 98.0) - h / 2.0, p.w, h)
     }
     /// and around its middle while it is carried
-    pub const HEAD: (f32, f32) = (150.0, 104.0);
+    pub const HEAD: (f32, f32) = (230.0, 200.0);
     /// how wide the words may be
     pub fn room(p: &Place) -> f32 {
         p.w - 2.0 * GAP - WIDE - APART - 2.0 * PAD.0
@@ -1000,8 +1537,12 @@ impl Island {
     /// Where anything is drawn now or will be, as `target`. (What is in the head
     /// and in the bubble never leaves them.)
     pub fn extent(&self) -> (f32, f32, f32, f32) {
-        std::iter::once(self.body()).chain(self.thread()).chain(self.bubble().map(|b| b.0)).fold(self.target(), |b, q| {
-            (b.0.min(q.c.0 - q.b.0), b.1.min(q.c.1 - q.b.1), b.2.max(q.c.0 + q.b.0), b.3.max(q.c.1 + q.b.1))
+        let d = self.wears(None);
+        let own = d.behind.iter().chain(&d.front).flat_map(|l| &l.1).chain(&d.with).copied();
+        let body = Piece { wave: d.wave, ..self.body() };
+        std::iter::once(body).chain(self.thread()).chain(self.bubble().map(|b| b.0)).chain(self.bits()).chain(own).fold(self.target(), |b, q| {
+            let (w, h) = reach(&q);
+            (b.0.min(q.c.0 - w), b.1.min(q.c.1 - h), b.2.max(q.c.0 + w), b.3.max(q.c.1 + h))
         })
     }
 
@@ -1010,8 +1551,11 @@ impl Island {
         let [x, y, _, _, _, eye, ax, fx, fy] = self.body.map(|s| s.x);
         // (the eyes go a little further than the head)
         let (a, k) = (&self.ear, self.hear.x.clamp(0.0, 1.0));
-        let (dx, dy) = (-self.place.out() * a.lead.x * k, 1.35 * a.bob.x.clamp(-5.0, 6.0) * k);
-        ((x + fx + dx, y + fy + self.pose.by + dy), eye.max(1.0), ax)
+        let m = self.makes_room();
+        let (dx, dy) = (m.0 - self.place.out() * a.lead.x * k, m.1 + 1.35 * a.bob.x.clamp(-5.0, 6.0) * k);
+        let (q, g) = (self.squash(), 1.0 + self.grow.x.max(0.0));
+        let low = self.body[3].x / 2.0 * SINK * q;
+        ((x + fx + dx, y + fy * (1.0 - 0.6 * q) + self.pose.by + dy + low), (eye * g).max(1.0), ax * g)
     }
 
     /// Each eye with what lies on it, from below: the white, the lids. (They are
@@ -1057,6 +1601,9 @@ impl Island {
             hold.up[n] += 0.42 * cross;
             hold.slant[n] += 15.0 * cross;
         }
+        let (sp, worn) = (self.skin.spec(), self.dressed().min(1.0));
+        hold.up[n] += sp.up * worn;
+        hold.slant[n] += sp.slant * worn;
         let f = eye / EW;
         // the small eyes at rest do not swell as much as the large ones
         let big = ((eye - 9.5) / 6.0).clamp(0.0, 1.0);
@@ -1107,9 +1654,17 @@ impl Island {
                 // one brow up, the other down; a yawn; an eye that is not awake yet
                 let brow = a.brow.x * if (a.side > 0.0) == (n == 0) { 1.0 } else { -1.0 };
                 (hw, hh) = (hw * (1.0 + 0.05 * brow + 0.12 * a.yawn), hh * (1.0 + 0.16 * brow));
+                if self.style.0 == Hears::Spy {
+                    // the glass is before the one at the middle of the screen
+                    let k = if (side < 0.0) == self.place.right { 1.22 } else { 0.72 };
+                    (hw, hh) = (hw * k, hh * k * if k < 1.0 { 0.8 } else { 1.0 });
+                }
                 lids = a.lids.x.max(0.42 * (-brow).max(0.0)).max(0.84 * a.yawn).max(0.94 * a.peep[n].x) * hear;
             }
         }
+        gaze = (gaze.0 + self.peer[0].x, gaze.1 + self.peer[1].x);
+        let pool = self.squash();
+        (lids, hh) = (lids.max(0.95 * self.puddle()), hh * (1.0 - 0.3 * pool));
         let sw = soft(hold.w * odd * pose.s[n].0) * mix(1.0, tw, talk) * mix(1.0, hw, hear);
         let shut = pose.shut[n].max(nod * 0.86).max(lids).clamp(0.0, 1.0);
         // an eye with something in it is a disc: lids shut it, it is not pressed flat
@@ -1160,7 +1715,9 @@ impl Island {
         let (rs, rc) = (rot.sin().abs(), rot.cos().abs());
         let ext = (half.0 * rc + half.1 * rs, half.0 * rs + half.1 * rc);
         c.0 = c.0.clamp(bx - (bw - ext.0).max(0.0), bx + (bw - ext.0).max(0.0));
-        c.1 = c.1.clamp(by - (bh - ext.1).max(0.0), by + (bh - ext.1).max(0.0));
+        // (a frog's are on top of it)
+        let over = if self.skin == Skin::Frog { 0.95 * eye * worn } else { 0.0 };
+        c.1 = c.1.clamp(by - over - (bh - ext.1).max(0.0), by + (bh - ext.1).max(0.0));
         if o > 0.0 {
             c = (mix(c.0, mx + r * px, o), mix(c.1, my + r * py, o));
         }
@@ -1245,7 +1802,8 @@ impl Island {
         }
         let iris = self.sigil.iris();
         for k in 0..3 {
-            white[k] = mix(white[k] * self.tint[k].x.clamp(0.0, 1.0), iris[k], disc);
+            let own = sp.eye.map_or(white[k] * self.tint[k].x.clamp(0.0, 1.0), |e| mix(white[k], e[k], worn));
+            white[k] = mix(own, iris[k], disc);
         }
         out.push(Layer { col: white, p: skin });
         if disc > 0.02 {
@@ -1294,8 +1852,13 @@ impl Island {
                 let hh = mix(r, bh * low + 0.5, disc);
                 p.push(Piece { c: at(0.0, bh - 2.0 * bh * low + hh), b: (mix(r, bw + 0.5, disc), hh), r: mix(r, 0.5, disc).min(hh), rot: rot * disc, k, ..Default::default() });
             }
-            out.push(Layer { col: BLACK, p });
+            out.push(Layer { col: self.lid(), p });
         }
+    }
+    /// the colour behind the eyes
+    fn lid(&self) -> [f32; 4] {
+        let sp = self.skin.spec();
+        self.paint(sp.behind.unwrap_or(sp.body))
     }
 
     /// What may not be said runs through the eyes, black: it is seen only
@@ -1325,7 +1888,7 @@ impl Island {
                 4 => drawn(5, 0.44),
                 _ => drawn(4, 0.4),
             };
-            out.push(Layer { col: BLACK, p });
+            out.push(Layer { col: self.lid(), p });
         }
     }
 
@@ -1479,28 +2042,76 @@ impl Island {
         out.push(Layer { col, p });
     }
 
-    /// The pieces of this frame
+    /// The pieces of this frame, from below
     pub fn layers(&self) -> Vec<Layer> {
-        let mut out = Vec::with_capacity(12);
-        // All of it in the colour of its edge, and the black on it, a line's
-        // width smaller: so the edge is right where one flows into another too
-        let mut all = vec![self.body()];
-        all.extend(self.thread());
-        all.extend(self.bubble().map(|b| b.0));
-        let ink = all.iter().map(|p| Piece { b: ((p.b.0 - RIM_W).max(0.01), (p.b.1 - RIM_W).max(0.01)), r: (p.r - RIM_W).max(0.0), ..*p }).collect();
-        out.push(Layer { col: [RIM, RIM, RIM, 1.0], p: all });
-        out.push(Layer { col: BLACK, p: ink });
+        self.drawn().1
+    }
+    /// The same, and how many of them are the ground: they may be anywhere, all
+    /// the others are seen only on them
+    pub fn drawn(&self) -> (usize, Vec<Layer>) {
+        let mut out = Vec::with_capacity(16);
         let [l, r] = self.eyes();
+        let at = |l: &Vec<Layer>| l.first().map(|l| (l.p[0].c, l.p[0].b.0.max(l.p[0].b.1)));
+        let d = self.wears(at(&l).zip(at(&r)).map(|(a, b)| [a, b]));
+        // All of it in the colour of its edge, and its own colour on that, a
+        // line's width smaller: so the edge is right where one flows into another
+        let part = |out: &mut Vec<Layer>, c: [f32; 4], p: Vec<Piece>| {
+            let ink = p.iter().map(|p| Piece { b: ((p.b.0 - RIM_W).max(0.01), (p.b.1 - RIM_W).max(0.01)), r: (p.r - RIM_W).max(0.0), ..*p }).collect();
+            let edge = [0, 1, 2].map(|k| (c[k] * 0.45).max(RIM * (1.0 - c[k])));
+            out.push(Layer { col: [edge[0], edge[1], edge[2], 1.0], p });
+            out.push(Layer { col: c, p: ink });
+        };
+        for (c, p) in d.behind {
+            part(&mut out, [c[0], c[1], c[2], 1.0], p);
+        }
+        let worn = self.dressed() > 0.02;
+        let mut all = vec![Piece { wave: d.wave, ..self.body() }];
+        all.extend(self.thread());
+        // (the words are white: their bubble stays black)
+        let bubble = self.bubble().map(|b| b.0);
+        if worn {
+            if let Some(b) = bubble {
+                part(&mut out, BLACK, vec![Piece { k: 0.0, ..b }]);
+            }
+        } else {
+            all.extend(bubble);
+        }
+        all.extend(d.with);
+        all.extend(self.bits());
+        part(&mut out, self.paint(self.skin.spec().body), all);
+        for (c, p) in d.front {
+            part(&mut out, [c[0], c[1], c[2], 1.0], p);
+        }
+        let ground = out.len();
+        out.extend(d.on);
         out.extend(l);
         out.extend(r);
+        if let Some((q, look)) = self.small() {
+            let (c, r) = ([1.0f32; 3], q.b.1);
+            let shut = if self.since % 3.1 < 0.12 { 0.15 } else { 1.0 };
+            out.push(Layer { col: [c[0], c[1], c[2], 1.0], p: [-0.38f32, 0.38].map(|x| skins::pill(q.c.0 + (x + look) * r, q.c.1 - 0.08 * r, 0.2 * r, 0.33 * r * shut, 0.0)).to_vec() });
+        }
         self.marks(&mut out);
-        out
+        out.extend(d.over);
+        (ground, out)
     }
+}
+
+/// half as wide and high as it is on the screen
+pub fn reach(q: &Piece) -> (f32, f32) {
+    let g = (q.s[0].1 + q.s[1].1).min(1.0);
+    let (w, h) = (mix(q.b.0, q.g.0, g), mix(q.b.1, q.g.1, g));
+    // (its corners are round)
+    let r = q.r.min(w).min(h) * (1.0 - g);
+    let (s, c) = (q.rot.sin().abs(), q.rot.cos().abs());
+    let more = r + q.wave.abs() * 1.6;
+    ((w - r) * c + (h - r) * s + more, (w - r) * s + (h - r) * c + more)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feel::Go;
 
     fn rest(i: &mut Island, dt: f32) -> usize {
         for n in 0..2400 {
@@ -1562,7 +2173,8 @@ mod tests {
                     let c = clip(now, at(i.extent()), i.calm(), 9, size);
                     sent += (c != now) as i32;
                     now = c;
-                    for q in &i.layers()[0].p {
+                    let (ground, l) = i.drawn();
+                    for q in l[..ground].iter().flat_map(|l| &l.p) {
                         let d = at((q.c.0 - q.b.0, q.c.1 - q.b.1, q.c.0 + q.b.0, q.c.1 + q.b.1));
                         let (dx, dy) = (|v: i32| v.clamp(0, size.0), |v: i32| v.clamp(0, size.1));
                         assert!(now[0] <= dx(d[0]) && now[1] <= dy(d[1]) && now[2] >= dx(d[2]) && now[3] >= dy(d[3]), "{m:?} at {n}: {d:?} is cut by {now:?}");
@@ -1765,10 +2377,105 @@ mod tests {
         }
     }
 
+    fn on_stage(i: &Island, what: &str) {
+        let (_, t, _, h) = Island::stage(&i.place);
+        let (ground, l) = i.drawn();
+        for (n, l) in l.iter().enumerate() {
+            assert!(l.p.len() <= 16, "{what}: {} pieces in layer {n}", l.p.len());
+            for q in l.p.iter().filter(|_| n < ground) {
+                let qh = reach(q).1;
+                assert!(q.c.1 - qh >= t - 0.5 && q.c.1 + qh <= t + h + 0.5, "{what}: {:.0} .. {:.0} of {t:.0} .. {:.0}", q.c.1 - qh, q.c.1 + qh, t + h);
+            }
+        }
+    }
+
+    /// What it does by itself it does small, on its stage; then it is at home
+    /// again, still, as if nothing was
+    #[test]
+    fn small_by_itself() {
+        let faces = ["sneeze", "nodoff", "sharingan", "playdead", "sideeye"].map(|n| Trick::Face(feel::find(n).unwrap()));
+        for size in [0.7, 1.0, 1.6] {
+            for (right, y) in [(true, 460.0), (false, 0.0), (true, 900.0)] {
+                for t in [Trick::Dive, Trick::Crawl, Trick::Drip, Trick::Split].into_iter().chain(faces) {
+                    for skin in [Skin::No, Skin::Cat, Skin::Octopus] {
+                        let mut i = Island::new(Place { right, y, size, ..Default::default() });
+                        i.wear(skin);
+                        rest(&mut i, 1.0 / 60.0);
+                        let (home, eyes) = (i.body(), i.eyes());
+                        i.play(t);
+                        let mut n = 0;
+                        while i.step(1.0 / 60.0) {
+                            let (b, what) = (i.body().b, format!("{t:?} as {skin:?} at {y}, {size}"));
+                            assert!(b.0 <= home.b.0 * 1.25 && b.1 <= home.b.1 * 1.25 && i.acting() == Mood::Idle, "{what}: grows, {b:?}");
+                            on_stage(&i, &what);
+                            n += 1;
+                            assert!(n < 1200, "{what}: never over");
+                        }
+                        let b = i.body();
+                        assert!(!i.busy() && (b.c.0 - home.c.0).abs() < 0.1 && (b.c.1 - home.c.1).abs() < 0.1, "{t:?} as {skin:?}: not at home");
+                        assert_eq!(i.eyes()[0].len(), eyes[0].len());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whatever it is: seen in all moods, thinks as it always did, and it can be
+    /// called in the middle of the change
+    #[test]
+    fn dressed_up() {
+        for sp in skins::ALL {
+            for (right, y) in [(true, 460.0), (false, 0.0), (true, 900.0)] {
+                let mut i = Island::new(Place { right, y, ..Default::default() });
+                i.turn_into(sp.skin);
+                let moods = [Mood::Idle, Mood::Listen, Mood::Think, Mood::Speak, Mood::Show, Mood::Error, Mood::Idle];
+                for (k, m) in moods.into_iter().enumerate() {
+                    i.style = style(10.0 + (k as f32 * 3.0 + y / 90.0) % 11.0, 1.0);
+                    i.set(m);
+                    for n in 0..if k == 0 { 30 } else { 150 } {
+                        i.voice((n as f32 * 0.25).sin().max(0.0));
+                        i.step(1.0 / 60.0);
+                        on_stage(&i, &format!("{} {m:?} at {y}", sp.name));
+                    }
+                    if m == Mood::Think {
+                        assert!(i.dressed() < 0.02 && i.squash() < 0.02 && i.drawn().0 == 2, "{} thinks in another way", sp.name);
+                    }
+                }
+                rest(&mut i, 1.0 / 60.0);
+                assert!(i.skin() == sp.skin && i.beat == 0.0 && i.dressed() > 0.99);
+                i.turn_into(Skin::No);
+                rest(&mut i, 1.0 / 60.0);
+                assert!(i.drawn().0 == 2 && i.dressed() == 0.0);
+            }
+        }
+    }
+
+    /// pulled off the edge: a string, it breaks; thrown back it splashes
+    #[test]
+    fn like_candy() {
+        let mut i = Island::new(Place::default());
+        let mut most = 0;
+        for n in 0..90 {
+            i.carry(340.0 - n as f32 * 1.6, 460.0);
+            i.step(1.0 / 60.0);
+            assert!(n < 5 || n > 40 || i.string.is_some(), "no string at {n}");
+        }
+        assert!(i.string.is_none(), "it never breaks");
+        i.drop((1800.0, 0.0));
+        for _ in 0..90 {
+            i.step(1.0 / 60.0);
+            most = most.max(i.drips.pieces().count());
+            assert!(i.drawn().1[0].p.len() <= 16);
+        }
+        assert!(most >= 3, "{most} drops");
+        rest(&mut i, 1.0 / 60.0);
+        assert!(!i.drips.any());
+    }
+
     /// each way to hear: on the face, on the screen, and still when it is over
     #[test]
     fn all_ways_to_hear() {
-        for h in 1..=9 {
+        for h in 1..=20 {
             for (right, y) in [(true, 460.0), (false, 0.0), (true, 900.0)] {
                 let mut i = Island::new(Place { right, y, ..Default::default() });
                 i.style = style(h as f32, 1.0);
@@ -1813,7 +2520,8 @@ mod tests {
                     for _ in 0..50 {
                         i.voice(1.0);
                         i.step(1.0 / 60.0);
-                        for (q, (_, qh)) in i.layers()[0].p.iter().map(|q| (q, half(q))) {
+                        let (ground, l) = i.drawn();
+                        for (q, (_, qh)) in l[..ground].iter().flat_map(|l| &l.p).map(|q| (q, reach(q))) {
                             assert!(q.c.1 - qh >= t && q.c.1 + qh <= t + h, "{} {m:?} at {y}: {} .. {} of {t} .. {}", f.name, q.c.1 - qh, q.c.1 + qh, t + h);
                         }
                     }
@@ -1822,63 +2530,121 @@ mod tests {
         }
     }
 
-    /// The new faces as films, raw RGB, 3 s each at 30 a second:
-    /// PREVIEW=directory cargo test films -- --ignored
+    /// a part of the screen (left, top, wide, high), over a wall of one colour
+    fn look(i: &Island, at: (f32, f32, f32, f32), s: f32, wall: [f32; 3]) -> (usize, usize, Vec<u8>) {
+        let (w, h) = ((at.2 * s) as usize, (at.3 * s) as usize);
+        let (ground, mut layers) = i.drawn();
+        for q in layers.iter_mut().flat_map(|l| l.p.iter_mut()) {
+            q.c = (q.c.0 - at.0, q.c.1 - at.1);
+        }
+        let mut img = vec![wall; w * h];
+        let mut there = vec![0f32; w * h];
+        for (n, l) in layers.iter().enumerate() {
+            let mut buf = Vec::new();
+            let ink = [Layer { col: [1.0; 4], p: l.p.clone() }];
+            let (x0, y0, bw, bh) = crate::morph_engine::raster(&ink, s, w, h, &mut buf);
+            for y in 0..bh {
+                for x in 0..bw {
+                    let k = (y + y0) * w + x + x0;
+                    let mut a = buf[(y * bw + x) * 4] as f32 / 255.0;
+                    if n < ground { there[k] += a * (1.0 - there[k]) } else { a *= there[k] }
+                    a *= l.col[3];
+                    for c in 0..3 {
+                        img[k][c] += (l.col[c] * 255.0 - img[k][c]) * a;
+                    }
+                }
+            }
+        }
+        (w, h, img.iter().flatten().map(|v| *v as u8).collect())
+    }
+
+    /// All that moves, as films, raw RGB, 15 a second:
+    /// PREVIEW=directory [ONLY=skin-,hear-15] cargo test films -- --ignored
     #[test]
     #[ignore]
     fn films() {
+        type Set = Box<dyn Fn(&mut Island, f32) + Send>;
         let dir = std::env::var("PREVIEW").expect("PREVIEW=directory");
-        let one = |name: &str, feel: usize, hears: usize, secs: f32| {
-            let (s, at) = (3.0, (222.0, 408.0, 138.0, 104.0));
-            let (w, h) = ((at.2 * s) as usize, (at.3 * s) as usize);
-            let mut i = Island::new(Place::default());
-            i.style = style((hears % 10).max(5) as f32, 1.0);
-            (i.spin, i.wakes, i.lively) = ((hears / 100) as u8 % 10, (hears / 10 % 10) as u8, hears > 0);
-            i.flash = (1, if hears / 10 == 4 { 1.2 } else { 0.0 });
-            i.set(if hears >= 1000 { Mood::Think } else if hears > 0 { Mood::Listen } else { Mood::Show });
-            let mut out = Vec::new();
-            for k in 0..(secs * 30.0) as usize {
-                let t = k as f32 / 30.0;
-                if t > 0.5 && hears == 0 {
-                    i.feel = feel;
+        let mut jobs: Vec<(String, f32, Set)> = Vec::new();
+        // what is said to it, and what it says
+        fn voice(t: f32) -> f32 {
+            if (1.4..4.2).contains(&t) || (5.0..8.2).contains(&t) { (t * 15.0).sin().max(0.0) * (0.65 + 0.35 * (t * 2.3).sin()) } else { 0.0 }
+        }
+        for n in 130..FEELS.len() {
+            let secs = if FEELS[n].name == "awakening" { 12.0 } else if FEELS[n].form > 0 { 4.5 } else { 5.0 };
+            jobs.push((FEELS[n].name.into(), secs, Box::new(move |i, t| {
+                i.set(Mood::Show);
+                if t > 0.5 {
+                    i.feel = n;
                 }
-                // listening: it waits, hears two sentences, waits
-                let say = hears > 0 && ((1.8..4.2).contains(&t) || (5.0..8.2).contains(&t));
-                let v = if say { (t * 15.0).sin().max(0.0) * (0.65 + 0.35 * (t * 2.3).sin()) } else { 0.0 };
-                for _ in 0..2 {
-                    i.voice(v);
-                    i.step(1.0 / 60.0);
+            })));
+        }
+        for h in 5..=20 {
+            jobs.push((format!("hear-{h}"), 9.0, Box::new(move |i, t| {
+                i.style = style(h as f32, 1.0);
+                i.lively = false;
+                i.set(Mood::Listen);
+                i.voice(voice(t));
+            })));
+        }
+        jobs.push(("hear-long".into(), 24.0, Box::new(|i, t| {
+            (i.lively, i.style) = (true, style(5.0, 1.0));
+            i.set(Mood::Listen);
+            i.voice(if t < 21.0 { 0.2 + 0.7 * (t * 15.0).sin().max(0.0) } else { 0.0 });
+        })));
+        for w in 1..5u8 {
+            jobs.push((format!("wake-{w}"), 2.5, Box::new(move |i, t| {
+                if t == 0.0 {
+                    (i.wakes, i.flash) = (w, (1, if w == 4 { 1.2 } else { 0.0 }));
                 }
-                let mut layers = i.layers();
-                for q in layers.iter_mut().flat_map(|l| l.p.iter_mut()) {
-                    q.c = (q.c.0 - at.0, q.c.1 - at.1);
+                i.set(Mood::Listen);
+            })));
+        }
+        for sp in luck::SPINS..luck::SPINS + 5 {
+            jobs.push((format!("think-{}", sp - luck::SPINS), 3.0, Box::new(move |i, _| {
+                i.spin = sp - luck::SPINS;
+                i.set(Mood::Think);
+            })));
+        }
+        for sp in skins::ALL {
+            // small, turns, is called, listens, thinks, talks, is small again
+            jobs.push((format!("skin-{}", sp.name), 12.0, Box::new(move |i, t| {
+                if t > 0.2 {
+                    i.turn_into(sp.skin);
                 }
-                // over a red wall: the black of the head is seen
-                let mut img = vec![[197.0f32, 18.0, 43.0]; w * h];
-                let mut inside = vec![0f32; w * h];
-                for (n, l) in layers.iter().enumerate() {
-                    let mut buf = Vec::new();
-                    let ink = [Layer { col: [1.0; 4], p: l.p.clone() }];
-                    let (x0, y0, bw, bh) = crate::morph_engine::raster(&ink, s, w, h, &mut buf);
-                    for y in 0..bh {
-                        for x in 0..bw {
-                            let k = (y + y0) * w + x + x0;
-                            let mut a = buf[(y * bw + x) * 4] as f32 / 255.0;
-                            if n == 0 { inside[k] = a } else { a *= inside[k] }
-                            a *= l.col[3];
-                            for c in 0..3 {
-                                img[k][c] += (l.col[c] * 255.0 - img[k][c]) * a;
-                            }
-                        }
-                    }
+                i.set(match t { t if t < 2.4 => Mood::Idle, t if t < 6.0 => Mood::Listen, t if t < 7.0 => Mood::Think, t if t < 10.4 => Mood::Speak, _ => Mood::Idle });
+                i.voice(if t < 6.0 { voice(t - 1.6) } else { voice(t - 5.8) });
+            })));
+            jobs.push((format!("small-{}", sp.name), 2.0, Box::new(move |i, t| {
+                if t == 0.0 {
+                    i.wear(sp.skin);
+                    i.play(Trick::Face(0));
                 }
-                out.extend(img.iter().flatten().map(|v| *v as u8));
-            }
-            std::fs::write(format!("{dir}/{name}.{w}x{h}.rgb"), out).unwrap();
-        };
-        let mut jobs: Vec<(String, usize, usize, f32)> = (130..FEELS.len()).map(|n| (FEELS[n].name.to_string(), n, 0, if FEELS[n].name == "awakening" { 12.0 } else if FEELS[n].form > 0 { 4.5 } else { 5.0 })).collect();
-        jobs.extend([5, 6, 7, 8, 9, 15, 25, 35, 45].map(|h| (format!("hear-{h}"), 0, h, if h > 9 { 3.0 } else { 10.0 })));
-        jobs.extend([1000, 1100, 1200, 1300, 1400].map(|h| (format!("think-{h}"), 0, h, 3.0)));
+            })));
+        }
+        let face = |n| Trick::Face(feel::find(n).unwrap());
+        for (name, t) in [("dive", Trick::Dive), ("crawl", Trick::Crawl), ("drip", Trick::Drip), ("split", Trick::Split), ("sneeze", face("sneeze")), ("nodoff", face("nodoff")), ("rare", face("sharingan")), ("dead", face("playdead"))] {
+            jobs.push((format!("trick-{name}"), t.secs() + 1.0, Box::new(move |i, at| {
+                if (0.3..0.3 + 1.0 / 61.0).contains(&at) {
+                    i.play(t);
+                }
+            })));
+        }
+        for (n, f) in FEELS.iter().enumerate().filter(|f| matches!(f.1.go, Go::Clip(_)) && !f.1.small) {
+            let secs = if let Go::Clip(k) = f.go { crate::clips::CLIPS[k as usize].len().min(4.6) } else { 0.0 };
+            jobs.push((format!("tiny-{}", f.name), secs, Box::new(move |i, t| {
+                if t == 0.0 {
+                    i.play(Trick::Face(n));
+                }
+            })));
+        }
+        jobs.push(("carry".into(), 4.0, Box::new(|i, t| match t {
+            t if t < 0.2 => {}
+            t if t < 1.6 => i.carry(345.0 - 95.0 * (t - 0.2) / 1.4, 460.0),
+            t if t < 2.4 => i.carry(250.0 + 60.0 * ((t - 1.6) * 15.0).sin(), 460.0 + 20.0 * ((t - 1.6) * 9.0).sin()),
+            t if t < 2.4 + 1.0 / 61.0 => i.drop((1900.0, 0.0)),
+            _ => {}
+        })));
         if let Ok(only) = std::env::var("ONLY") {
             jobs.retain(|j| only.split(',').any(|o| j.0.starts_with(o)));
         }
@@ -1886,8 +2652,20 @@ mod tests {
         std::thread::scope(|s| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1)) {
                 s.spawn(|| loop {
-                    let Some((name, n, h, secs)) = jobs.lock().unwrap().pop() else { break };
-                    one(&name, n, h, secs);
+                    let Some((name, secs, set)) = jobs.lock().unwrap().pop() else { break };
+                    // (small things close)
+                    let (px, at) = if ["trick", "small", "tiny"].iter().any(|n| name.starts_with(n)) { (4.0, (260.0, 400.0, 100.0, 120.0)) } else { (2.0, (160.0, 390.0, 200.0, 140.0)) };
+                    let mut i = Island::new(Place::default());
+                    let mut out = Vec::new();
+                    for k in 0..(secs * 15.0) as usize {
+                        for n in 0..4 {
+                            let t = k as f32 / 15.0 + n as f32 / 60.0;
+                            set(&mut i, t);
+                            i.step(1.0 / 60.0);
+                        }
+                        out.extend(look(&i, at, px, [96.0, 140.0, 172.0]).2);
+                    }
+                    std::fs::write(format!("{dir}/{name}.{}x{}.rgb", (at.2 * px) as usize, (at.3 * px) as usize), out).unwrap();
                 });
             }
         });
@@ -1903,7 +2681,7 @@ mod tests {
         fn shot(i: &Island, at: (f32, f32, f32, f32), s: f32, dark: bool) -> (usize, usize, Vec<u8>) {
             let (w, h) = ((at.2 * s) as usize, (at.3 * s) as usize);
             let mut img: Vec<u8> = (0..w * h).flat_map(|n| { let y = (n / w) as f32 / h as f32; if dark { [18, 19, 22] } else { [(170.0 + 40.0 * y) as u8, (196.0 + 20.0 * y) as u8, 226] } }).collect();
-            let mut layers = i.layers();
+            let (ground, mut layers) = i.drawn();
             for q in layers.iter_mut().flat_map(|l| l.p.iter_mut()) {
                 q.c = (q.c.0 - at.0, q.c.1 - at.1);
             }
@@ -1917,8 +2695,8 @@ mod tests {
                     for x in 0..bw {
                         let k = (y + y0) * w + x + x0;
                         let mut a = buf[(y * bw + x) * 4] as f32 / 255.0;
-                        if n == 0 {
-                            inside[k] = a;
+                        if n < ground {
+                            inside[k] += a * (1.0 - inside[k]);
                         } else {
                             a *= inside[k];
                         }

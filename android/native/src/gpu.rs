@@ -98,9 +98,10 @@ impl Gl {
         unsafe { eglMakeCurrent(self.dpy, p.surf, p.surf, self.ctx) != 0 }
     }
 
-    /// The live head: its first layer is the body, the others stay inside of it.
+    /// The live head: its first layers (`ground`) are the body and what grows on
+    /// it, the others stay inside of them.
     /// `at`: the paper's corner on the screen, dp; `s`: pixels per dp
-    pub fn island(&self, p: &Paper, layers: &mut [Layer], at: (f32, f32), s: f32) -> bool {
+    pub fn island(&self, p: &Paper, ground: usize, layers: &mut [Layer], at: (f32, f32), s: f32) -> bool {
         if layers.is_empty() || !self.on(p) {
             return false;
         }
@@ -112,15 +113,15 @@ impl Gl {
             glClearColor(0.0, 0.0, 0.0, 0.0);
             glClear(0x4000);
             INK.store(OVER, Ordering::Relaxed);
-            self.pen.draw(&layers[..1], s, size, 0);
+            self.pen.draw(&layers[..ground], s, size, 0);
             INK.store(INSIDE, Ordering::Relaxed);
-            self.pen.draw(&layers[1..], s, size, 0);
+            self.pen.draw(&layers[ground..], s, size, 0);
             eglSwapBuffers(self.dpy, p.surf) != 0
         }
     }
 
     /// The resting eyes' pictures, once, all on one sheet. What is black in them
-    /// is cut out: the head under them is black
+    /// is cut out: the head under them is black. (Of a dressed head there is all)
     pub fn book(&self, p: &Paper, b: &crate::book::Book) -> bool {
         if !self.on(p) {
             return false;
@@ -129,12 +130,17 @@ impl Gl {
             glClearColor(0.0, 0.0, 0.0, 0.0);
             glClear(0x4000);
             glEnable(0x0C11);
-            for (c, layers) in &b.ink {
+            for (c, layers, ground) in &b.ink {
                 // (GL counts from below)
                 glScissor(c.x, p.h - c.y - c.h, c.w, c.h);
-                for l in layers.chunks(1) {
-                    INK.store(if l[0].col[..3] == [0.0; 3] { CUT } else { OVER }, Ordering::Relaxed);
-                    self.pen.draw(l, 1.0, (p.w as f32, p.h as f32), 0);
+                for (n, l) in layers.chunks(1).enumerate() {
+                    let ink = match *ground {
+                        0 if l[0].col[..3] == [0.0; 3] => CUT,
+                        g if n < g || g == 0 => OVER,
+                        _ => INSIDE,
+                    };
+                    INK.store(ink, Ordering::Relaxed);
+                    self.pen.draw(l, b.scale, (p.w as f32, p.h as f32), 0);
                 }
             }
             glDisable(0x0C11);
