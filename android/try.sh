@@ -249,21 +249,21 @@ wait_card "Trong ảnh có gì" 30 || { # (this shell may not hand over a pictur
 asks "a picture that is shared" "asks.*Trong ảnh có gì.*Đọc chữ"; pic 35-picture; press "Đọc chữ trong ảnh"
 heard "it is looked at" "vision jpeg Chép lại"
 asks "what it says, to read and to copy" "asks.*Xong.*Hỏi tiếp.*Chép"; pic 36-answer
-press "Hỏi tiếp"; asks "one more question" "field"; adb shell input text "mau%sgi"; sleep 0.5; press Xong
+press "Hỏi tiếp"; asks "one more question" "field"; keys "typed"; adb shell input text "mau%sgi"; sleep 0.5; press Xong
 heard "about the same picture" "vision jpeg mau gi"; asks "and its answer" "asks.*Chép"; press Chép; wait_for "mood Idle" 40
 wait_card "no card" 20; check "no card is left" "no card"
 # saying instead of typing
 eyes 1 "nhắc t mai 9h mua sữa"
-say test write; asks "a field, and what is easier to touch" "field.*Nhìn giúp t.*Phiên dịch.*Nói.*Gửi"; pic 37-write
+say test write; asks "a field, and what is easier to touch" "field.*Nhìn giúp t.*Phiên dịch.*Nói.*Gửi"; pic 37-write; keys "its keyboard"
 N=$(grep -c "^abort" $O/mock.txt); press Nói; soon "it listens for the field" "mood (Listen|Think)"
 heard "what is said is not answered" "^abort" $((N + 1)); sleep 1; pic 38-said
 press Gửi; soon "it is taken like typed words" "mood Speak.*words true"; pic 39-taken; wait_for "mood Idle" 40
 tool self.note '{"action":"list"}'; sleep 2; grep -aq "mua sữa" $O/log.txt $O/tool.txt && is "and done" 1 || is "and done" 0
 # a talk of another kind
 eyes 1 "bắt đầu đi"
-say test write; asks "the field again" "field.*Phiên dịch"; press "Phiên dịch"; soon "an interpreter" "mood (Listen|Think|Show|Speak).*words true"; pic 40-role
+say test write; asks "the field again" "field.*Phiên dịch"; keys "and the keyboard"; press "Phiên dịch"; soon "an interpreter" "mood (Listen|Think|Show|Speak).*words true"; pic 40-role
 soon "it answers" "mood Speak"; say face @STOP; wait_for "mood Idle"
-say test write; asks "it can be ended" "field.*Thôi phiên dịch"; press "Thôi phiên dịch hai chiều"; wait_for "mood Idle" 40
+say test write; asks "it can be ended" "field.*Thôi phiên dịch"; keys "and the keyboard again"; press "Thôi phiên dịch hai chiều"; wait_for "mood Idle" 40
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 

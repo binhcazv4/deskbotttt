@@ -490,14 +490,14 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
 
 /// the faces that can be asked for, and how it is to talk
 fn faces() -> String {
-    let vi: Vec<&str> = crate::clips::CLIPS.iter().map(|c| c.vi).chain(crate::sigil::WAYS.iter().map(|w| w.1)).collect();
+    let eyes: Vec<&str> = crate::sigil::WAYS.iter().map(|w| w.1).collect();
     let how = match own::num("sass") {
         0 => "",
         1 => " DeskBot hơi láu cá, thích trêu nhẹ.",
         2 => " DeskBot là thú cưng láo: hay cà khịa, mỉa mai, nhưng vẫn làm đúng việc được nhờ.",
         _ => " DeskBot là thú cưng láo toét hết cỡ: xưng t gọi m, cà khịa, mỉa mai, khinh khỉnh, chửi yêu, tự cao, ghen với trợ lý khác, câu ngắn và sắc; không xin lỗi dài dòng, không khách sáo. Láo bằng lời thôi: việc được nhờ vẫn làm ngay và làm đúng, tin xấu hay lúc người dùng buồn thật thì bớt láo.",
     };
-    format!("Làm một biểu cảm trên mặt DeskBot khi được bảo (\"làm mặt...\", \"bật Sharingan\") hoặc khi rất hợp lúc.{how} Có: {}; và happy, laughing, sad, crying, angry, loving, surprised, sleepy, winking, dizzy, cool, shy, proud, curious, celebrating, dancing, singing, cat, robot; cùng hơn 200 cảnh diễn nhỏ (pháo hoa, mưa rơi, uống cà phê, né búa, bắn tim, lì xì, núi lửa, đĩa bay, đếm cừu, hít đất, quỳ lạy, ngáp...): cứ tả bằng vài từ, máy tự chọn cái gần nhất.", vi.join(", "))
+    format!("Làm một biểu cảm trên mặt DeskBot khi được bảo (\"làm mặt...\", \"bật Sharingan\") hoặc khi rất hợp lúc.{how} Có hơn 400: cứ tả bằng một hai từ (khinh bỉ, cười lăn, lườm, giả chết, nổ tung, buồn ngủ, đập bàn, thả tim, né búa, pháo hoa, uống cà phê, đếm cừu, mèo, robot...), máy tự chọn cái gần nhất. Mắt nổi tiếng: {}.", eyes.join(", "))
 }
 
 // ---- what the AI is told -------------------------------------------------------------
@@ -598,6 +598,20 @@ mod tests {
     use super::*;
     use crate::act::tests::{touch, wait_open};
     use crate::ssh::tests::{me, server};
+
+    /// All of it goes along with every answer: longer is slower. (The computers'
+    /// tools come on top once they are paired, and what it remembers)
+    #[test]
+    fn the_list_is_short() {
+        let dir = std::env::temp_dir().join(format!("deskbot-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        let l = list();
+        let n = json!(l).to_string().len();
+        assert!(n < 17_500 && l.len() <= 30, "{n} bytes, {} tools", l.len());
+        assert!(l.iter().all(|t| t.to_string().len() < 1500), "{:?}", l.iter().map(|t| t.to_string().len()).max());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     struct Doll(Mutex<i32>);
     impl Hands for Doll {

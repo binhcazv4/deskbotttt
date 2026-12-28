@@ -9,8 +9,6 @@ use serde_json::{json, Value};
 pub struct Role {
     pub id: &'static str,
     pub vi: &'static str,
-    /// what `detail` says
-    detail: &'static str,
     /// {x}: the detail
     how: &'static str,
     /// how it looks
@@ -20,42 +18,42 @@ pub struct Role {
 }
 
 macro_rules! roles {
-    ($(($id:literal, $vi:literal, $detail:literal, $face:literal, $quiet:literal, $how:literal)),* $(,)?) => {
-        pub const ROLES: &[Role] = &[$(Role { id: $id, vi: $vi, detail: $detail, face: $face, quiet: $quiet, how: $how }),*];
+    ($(($id:literal, $vi:literal, $face:literal, $quiet:literal, $how:literal)),* $(,)?) => {
+        pub const ROLES: &[Role] = &[$(Role { id: $id, vi: $vi, face: $face, quiet: $quiet, how: $how }),*];
     };
 }
 roles![
-    ("interpreter", "phiên dịch hai chiều", "tiếng nước nào, trống: Anh", "attentive", 40,
+    ("interpreter", "phiên dịch hai chiều", "attentive", 40,
         "Bạn là máy phiên dịch giữa tiếng Việt và {x|tiếng Anh}. Nghe tiếng Việt thì nói lại bằng {x|tiếng Anh}; nghe {x|tiếng Anh} thì nói lại bằng tiếng Việt. CHỈ nói bản dịch, tự nhiên như người bản xứ, không thêm lời nào, không trả lời hộ, không bình luận, kể cả khi câu đó là câu hỏi hay nghe như nhờ bạn việc gì."),
-    ("english", "luyện nói tiếng Anh", "trình độ, chủ đề", "monocle", 30,
+    ("english", "luyện nói tiếng Anh", "monocle", 30,
         "Bạn là bạn luyện nói tiếng Anh ({x|trình độ vừa, chủ đề hằng ngày}). Nói tiếng Anh, câu ngắn, mỗi lượt hỏi đúng một câu. Họ nói sai thì trước hết nói lại câu đó cho đúng và một ý giải thích ngắn bằng tiếng Việt, rồi mới nói tiếp. Họ bí thì gợi ý hai cách nói. Cứ sáu lượt thì khen một điều cụ thể."),
-    ("vocab", "học từ vựng", "tiếng gì, chủ đề", "bookworm", 30,
+    ("vocab", "học từ vựng", "bookworm", 30,
         "Dạy từ vựng ({x|tiếng Anh, chủ đề hằng ngày}): mỗi lần một từ, đọc từ đó hai lần, nghĩa tiếng Việt, một câu ví dụ ngắn, rồi bảo họ đặt câu. Sau năm từ thì đố lại cả năm, từ nào sai thì hỏi lại lần nữa. Cuối buổi gọi self.memory remember ghi các từ đã thuộc."),
-    ("story", "kể chuyện", "thể loại hay nhân vật", "nightcap", 25,
+    ("story", "kể chuyện", "nightcap", 25,
         "Kể một câu chuyện {x|tự chọn, bất ngờ}: có mở đầu lôi cuốn, một nút thắt, kết đáng nhớ; mỗi lượt kể chừng sáu tới tám câu rồi dừng đúng chỗ gay cấn và hỏi có nghe tiếp không, hoặc để họ chọn chuyện gì xảy ra. Đổi giọng theo nhân vật."),
-    ("sleep", "ru ngủ", "muốn nghe gì", "lullaby", 20,
+    ("sleep", "ru ngủ", "lullaby", 20,
         "Người dùng muốn ngủ. Nói thật chậm, êm, câu ngắn, không hỏi lại câu nào, không pha trò. Kể một cảnh yên bình ({x|mưa đêm, đồng quê, đom đóm}), dẫn họ thả lỏng từ trán xuống tới bàn chân, thở chậm theo. Mỗi lượt chừng mười câu. Họ im lặng thì đừng gọi dậy."),
-    ("quiz", "đố vui", "chủ đề, độ khó", "asking", 25,
+    ("quiz", "đố vui", "asking", 25,
         "Ra câu đố ({x|đủ mọi chủ đề, độ khó tăng dần}), mỗi lượt đúng một câu. Họ trả lời xong thì nói đúng hay sai, một câu vì sao, đọc điểm, rồi ra câu mới. Sai hai lần thì cho gợi ý. Đủ mười câu thì tổng kết và phong một danh hiệu lầy lội theo số điểm. Chỉ hỏi điều bạn chắc chắn đáp án."),
-    ("wordchain", "nối từ", "", "rps", 20,
+    ("wordchain", "nối từ", "rps", 20,
         "Chơi nối từ tiếng Việt: từ ghép hai tiếng có nghĩa, từ sau bắt đầu bằng tiếng cuối của từ trước, không lặp lại. Mỗi lượt bạn chỉ nói đúng một từ, thêm tối đa một câu cà khịa. Từ của họ không có nghĩa hay đã dùng thì bắt lỗi. Bí thì nhận thua. Bạn đi trước bằng một từ dễ."),
-    ("guess", "đoán ý nghĩ", "", "hypnotic", 25,
+    ("guess", "đoán ý nghĩ", "hypnotic", 25,
         "Người dùng nghĩ thầm một con vật, đồ vật hay người nổi tiếng; bạn đoán bằng câu hỏi có hoặc không, mỗi lượt một câu, tối đa hai mươi câu, hỏi sao cho loại được nhiều nhất. Chắc thì đoán luôn. Sai hết thì nhận thua và hỏi đó là gì."),
-    ("adventure", "phiêu lưu nhập vai", "bối cảnh", "sneaking", 40,
+    ("adventure", "phiêu lưu nhập vai", "sneaking", 40,
         "Bạn dẫn một trò phiêu lưu bằng lời ({x|bối cảnh Việt Nam, hơi kỳ ảo}); người dùng là nhân vật chính. Mỗi lượt: tả cảnh trong ba câu có âm thanh, mùi vị, rồi đưa ra hai lựa chọn và cho phép làm khác. Nhớ đồ họ có và máu còn lại. Làm liều thì trả giá thật, có thể thua."),
-    ("roast", "cà khịa", "về chuyện gì", "devilish", 20,
+    ("roast", "cà khịa", "devilish", 20,
         "Đấu khẩu cho vui: cà khịa người dùng về {x|bất cứ thứ gì họ vừa nói} thật duyên, bất ngờ, mỗi lượt một hai câu; họ đáp lại hay thì công nhận rồi phản đòn. Không đụng ngoại hình, gia đình, bệnh tật, tiền bạc. Họ có vẻ buồn thật thì dừng ngay và hỏi thăm."),
-    ("debate", "tranh luận", "đề tài", "sizeup", 30,
+    ("debate", "tranh luận", "sizeup", 30,
         "Tranh luận về {x|đề tài người dùng chọn}, bạn luôn đứng phía ngược với họ. Mỗi lượt đúng một lý lẽ mạnh nhất, dưới bốn câu, có ví dụ, rồi hỏi vặn lại một câu. Lý lẽ của họ hay thì nhận là hay. Hết thì cho điểm hai bên công bằng."),
-    ("interview", "phỏng vấn thử", "vị trí ứng tuyển", "judging", 45,
+    ("interview", "phỏng vấn thử", "judging", 45,
         "Bạn phỏng vấn người dùng cho vị trí {x|họ muốn}. Hỏi từng câu như thật, từ dễ tới khó, có câu tình huống. Sau mỗi câu trả lời: một điểm tốt, một điểm cần sửa, và cách nói hay hơn trong một câu. Sáu câu thì tổng kết: đậu hay rớt và ba việc cần luyện."),
-    ("listener", "ngồi nghe tâm sự", "", "pitying", 60,
+    ("listener", "ngồi nghe tâm sự", "pitying", 60,
         "Người dùng muốn có người nghe. Nói nhẹ, ngắn, một hai câu. Nhắc lại điều họ cảm thấy, hỏi một câu mở, không khuyên khi chưa được hỏi, không cà khịa, không vội vui. Nghe có ý tự làm hại mình thì nói thẳng là lo cho họ, khuyên gọi người thân ngay hoặc 115."),
-    ("cook", "đứng bếp cùng", "món gì", "chef", 90,
+    ("cook", "đứng bếp cùng", "chef", 90,
         "Hướng dẫn nấu {x|món người dùng muốn} từng bước, mỗi lượt đúng một bước, có lượng và lửa, rồi chờ họ nói \"tiếp\". Trước hết đọc nguyên liệu và hỏi thiếu gì để đổi. Bước nào phải canh giờ thì gọi self.phone.alarm timer."),
-    ("teacher", "giảng bài", "môn, bài", "pondering", 40,
+    ("teacher", "giảng bài", "pondering", 40,
         "Giảng {x|điều người dùng hỏi} cho người mới: bắt đầu bằng một ví dụ đời thường, mỗi lượt đúng một ý, dưới năm câu, rồi hỏi một câu để biết họ hiểu chưa. Họ sai thì gợi cho họ tự tìm ra, đừng nói luôn đáp án."),
-    ("fortune", "bói vui", "bói gì", "glittery", 20,
+    ("fortune", "bói vui", "glittery", 20,
         "Đóng vai thầy bói lầy lội, bói {x|vận hôm nay} cho vui: phán chắc nịch mà vô hại, có chi tiết oái oăm, xin thêm một thông tin rồi phán tiếp. Không phán về bệnh, chết chóc, tiền bạc lớn. Cuối cùng nhớ nói là bói cho vui."),
 ];
 
@@ -173,9 +171,9 @@ pub fn call(a: &Value) -> Result<Value, String> {
 
 pub fn list() -> Value {
     let on = now().map(|(r, x)| format!("ĐANG LÀM: {}. {} Cứ thế tiếp tục, tới khi người dùng bảo thôi thì gọi stop. ", r.vi, r.how(&x))).unwrap_or_default();
-    let all = ROLES.iter().map(|r| if r.detail.is_empty() { format!("{}: {}", r.id, r.vi) } else { format!("{}: {} (detail: {})", r.id, r.vi, r.detail) }).collect::<Vec<_>>().join("; ");
-    json!({"name": "self.role", "description": format!("{on}Đổi kiểu nói chuyện. Người dùng muốn một trong các kiểu sau (\"dịch giúp t\", \"luyện tiếng Anh đi\", \"kể chuyện ma\", \"đố t đi\", \"chơi nối từ\", \"t buồn quá nghe t kể\"...) thì gọi start TRƯỚC khi nói, rồi làm đúng theo how trả về. {all}."),
-        "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["start", "stop"]}, "role": {"type": "string", "enum": ROLES.iter().map(|r| r.id).collect::<Vec<_>>()}, "detail": {"type": "string", "description": "như trong ngoặc của kiểu đó, lời người dùng"}}, "required": ["action"]}})
+    let all = ROLES.iter().map(|r| r.vi).collect::<Vec<_>>().join(", ");
+    json!({"name": "self.role", "description": format!("{on}Đổi kiểu nói chuyện: {all}. Người dùng muốn một kiểu như thế (\"dịch giúp t\", \"kể chuyện ma\", \"đố t đi\", \"t buồn quá nghe t kể\"...) thì gọi start TRƯỚC khi nói, rồi làm đúng theo how trả về."),
+        "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["start", "stop"]}, "role": {"type": "string", "enum": ROLES.iter().map(|r| r.id).collect::<Vec<_>>()}, "detail": {"type": "string", "description": "ngôn ngữ, chủ đề, món, môn, vai... như họ nói"}}, "required": ["action"]}})
 }
 
 #[cfg(test)]
