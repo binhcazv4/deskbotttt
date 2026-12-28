@@ -4,8 +4,9 @@
 # everything else on the screen still work (try.sh hands), does it hear and talk
 # (try.sh talk, with a pretend server: a build for the emulator knows no other), does it ask before it
 # does something on a machine (try.sh cards, this computer plays all of them), does
-# it look through the camera and at what another app shares (try.sh eyes)?
-# Five parts, so that they can run at the same time. Pictures and logs go to
+# it look through the camera and at what another app shares (try.sh eyes), does it do
+# what it was once asked for and could not (try.sh helps)?
+# Six parts, so that they can run at the same time. Pictures and logs go to
 # android/out/try.
 set -u
 cd "$(dirname "$0")"
@@ -87,6 +88,28 @@ keys() { # the keyboard comes by itself
 	done
 	is "$1" 0
 }
+N=0
+says() { # name, what the tool answers
+	local n
+	# (what takes no time is answered at once, the rest is in the log)
+	if grep -q '"isError"' $O/tool.txt; then cp $O/tool.txt $O/state.txt; else
+		for _ in $(seq 80); do n=$(grep -ac "DeskBot.*tool: " $O/log.txt); [ "$n" -gt $N ] && break; sleep 0.3; done
+		N=$n; grep -a "DeskBot.*tool: " $O/log.txt | tail -1 > $O/state.txt
+	fi
+	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
+}
+heard() { # name, a line of the pretend server, how often
+	for _ in $(seq 60); do [ "$(grep -cE "$2" $O/mock.txt)" -ge "${3:-1}" ] && { is "$1" 1; return; }; sleep 0.5; done
+	sort $O/mock.txt | uniq -c > $O/state.txt; is "$1" 0
+}
+upon() { for _ in $(seq 60); do top | grep -qE "$1" && return; sleep 0.3; done; return 1; }
+may() { # the phone's own question: the picture's name, the check's
+	local a b c d
+	upon GrantPermissions && sleep 2; pic $1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+	read -r a b c d <<<"$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')"
+	[ -n "${d:-}" ] && is "$2" 1 || { is "$2" 0; return; }
+	adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+}
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
@@ -103,10 +126,12 @@ voice() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 1 200 >> $O/mock.txt
 [ $PART = hands ] && voice
 # (what it understands, what it does before it answers)
 eyes() { [ -n "$MOCK" ] && { kill $MOCK; wait $MOCK 2>/dev/null; }; out/mock 10.0.2.2 0 "$1" 50 "$2" "${3:-}" >> $O/mock.txt 2>&1 & MOCK=$!; sleep 1; }
+[ $PART = helps ] && eyes 1 "tắt mày đi"
 [ $PART = eyes ] && eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"cái gì đây"}}'
 adb install -r -g out/DeskBot.apk || exit 1
 # (the camera is asked for when it is needed; taken back before anything runs)
 [ $PART = eyes ] && adb shell pm revoke $A android.permission.CAMERA
+[ $PART = helps ] && for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do adb shell pm revoke $A android.permission.$p; done
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
@@ -196,20 +221,11 @@ adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java He
 
 elif [ $PART = eyes ]; then
 one_network
-heard() { # name, a line of the pretend server, how often
-	for _ in $(seq 60); do [ "$(grep -cE "$2" $O/mock.txt)" -ge "${3:-1}" ] && { is "$1" 1; return; }; sleep 0.5; done
-	sort $O/mock.txt | uniq -c > $O/state.txt; is "$1" 0
-}
-upon() { for _ in $(seq 60); do top | grep -qE "$1" && return; sleep 0.3; done; return 1; }
 # the first time the phone asks whether it may; that question is the system's own.
 # (all of it takes its time on this machine)
 say test conf soon 30
 adb shell input tap $X $Y
-upon GrantPermissions && sleep 2; pic 30-may; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-AT=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')
-read -r a b c d <<<"$AT"
-[ -n "${d:-}" ] && is "the phone asks before the camera opens" 1 || is "the phone asks before the camera opens" 0
-[ -n "${d:-}" ] && adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+may 30-may "the phone asks before the camera opens"
 adb shell dumpsys package $A | grep -q "android.permission.CAMERA: granted=true" && is "and the user allows it" 1 || { is "and the user allows it" 0; adb shell pm grant $A android.permission.CAMERA; }
 upon "/.Look" && sleep 1.5; pic 31-finder
 for _ in $(seq 60); do state | grep -q "mood Speak" && break; sleep 0.4; done
@@ -265,6 +281,41 @@ say test write; asks "the field again" "field.*Phiên dịch"; keys "and the key
 soon "it answers" "mood Speak"; say face @STOP; wait_for "mood Idle"
 say test write; asks "it can be ended" "field.*Thôi phiên dịch"; keys "and the keyboard again"; press "Thôi phiên dịch hai chiều"; wait_for "mood Idle" 40
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
+adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
+
+elif [ $PART = helps ]; then
+# where the user is: the phone asks the first time, then it knows
+adb emu geo fix 106.70098 10.77653 >/dev/null
+tool self.phone.where '{}'; may 40-may "the phone asks before it says where it is"
+says "then it knows" "10\.776.*106\.70"
+adb shell dumpsys package $A | grep -q "ACCESS_FINE_LOCATION: granted=true" && is "and the user allows it" 1 || is "and the user allows it" 0
+say test write "t đang ở đâu"; for _ in $(seq 30); do state | grep -q "words true" && break; top | grep -qiE "maps|chrome|browser|resolver" && break; sleep 0.4; done; pic 41-here
+adb shell input keyevent HOME; wait_for "mood Idle" 60; sleep 1
+# it scrolls by itself (the settings hide all that floats, but move)
+adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 1.5
+seen() { tool self.phone.screen '{"action":"read"}'; says "$1" '"app' >/dev/null; sed 's/.*tool: //' $O/state.txt | cut -c1-1500; }
+A1=$(seen "it reads"); tool self.phone.screen '{"action":"auto","each":2,"minutes":5}'; says "it scrolls by itself" "scrolling.*settings"
+sleep 5; A2=$(seen "it reads again"); [ -n "$A2" ] && [ "$A1" != "$A2" ] && is "and the list has moved" 1 || is "and the list has moved" 0; pic 42-scrolled
+adb shell input keyevent HOME; sleep 7
+tool self.phone.screen '{"action":"stop"}'; says "in another app it does not" "có đang lướt đâu"
+adb shell am start -W -a android.intent.action.SHOW_ALARMS >/dev/null; sleep 1.5; settled
+tool self.phone.screen '{"action":"auto","each":30}'; says "again, elsewhere" "scrolling"; sleep 1; settled
+adb shell input tap $X $Y; soon "a touch ends it, and is no talk" "mood Speak.*words true"; pic 43-enough
+tool self.phone.screen '{"action":"stop"}'; says "it did" "có đang lướt đâu"
+adb shell input keyevent HOME; wait_for "mood Idle" 60; sleep 1
+# its microphones
+tool self.talk '{"action":"mics"}'; grep -q "bottom" $O/tool.txt && is "it knows its microphones" 1 || { is "it knows its microphones" 0; cat $O/tool.txt; }
+tool self.talk '{"action":"mic","which":"bluetooth"}'; grep -q "không thấy mic tai nghe bluetooth" $O/tool.txt && is "one that is not there is not taken" 1 || is "one that is not there is not taken" 0
+tool self.talk '{"action":"mic","which":"bottom"}'; grep -q "mic dưới" $O/tool.txt && is "one is chosen" 1 || is "one is chosen" 0
+tool self.talk '{"action":"replay"}'; grep -q "chưa có câu nào" $O/tool.txt && is "nothing was said yet: nothing to play" 1 || is "nothing was said yet: nothing to play" 0
+# told to go: it answers that, and lies still
+settled; adb shell input tap $X $Y; soon "it answers" "mood Speak" 60; wait_for "still true" 60; check "then it lies still" "mood (Idle|Show).*still true"; pic 44-still
+grep -qE "mic: bottom, device [1-9]" $O/log.txt && is "it was heard with that one" 1 || { is "it was heard with that one" 0; grep -a "mic: " $O/log.txt | tail -3; }
+[ "$(grep -c "^listen start" $O/mock.txt)" = 1 ] && is "and nobody listens any more" 1 || is "and nobody listens any more" 0
+conf mic_from auto
+# the screen as a picture
+eyes 0 "x"; tool self.phone.screen '{"action":"look","question":"đang mở gì"}'; says "it looks at the screen" "cái cốc xanh"
+grep -a "DeskBot.*shot:" $O/log.txt | tail -2 | cut -c1-200 | sed 's/^/        /'
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = cards ]; then
@@ -325,16 +376,6 @@ done
 adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/        /' $O/state.txt
 [ "$(grep -c ": ok" $O/state.txt)" = 3 ] && is "it reaches all three" 1 || is "it reaches all three" 0
 
-N=0
-says() { # name, what the tool answers
-	local n
-	# (what takes no time is answered at once, the rest is in the log)
-	if grep -q '"isError"' $O/tool.txt; then cp $O/tool.txt $O/state.txt; else
-		for _ in $(seq 80); do n=$(grep -ac "DeskBot.*tool: " $O/log.txt); [ "$n" -gt $N ] && break; sleep 0.3; done
-		N=$n; grep -a "DeskBot.*tool: " $O/log.txt | tail -1 > $O/state.txt
-	fi
-	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
-}
 there() { if [ "$1" = no ]; then [ ! -e "$3" ]; else [ -e "$3" ]; fi && is "$2" 1 || is "$2" 0; }
 shell() { tool self.machine.shell "{\"machine\":\"$1\",\"command\":\"$2\"}"; }
 

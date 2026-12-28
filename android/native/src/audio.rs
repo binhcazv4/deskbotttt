@@ -22,6 +22,7 @@ extern "C" {
     fn AAudioStreamBuilder_setSampleRate(b: *mut AAudioStreamBuilder, v: i32);
     fn AAudioStreamBuilder_setChannelCount(b: *mut AAudioStreamBuilder, v: i32);
     fn AAudioStreamBuilder_setInputPreset(b: *mut AAudioStreamBuilder, v: i32);
+    fn AAudioStreamBuilder_setDeviceId(b: *mut AAudioStreamBuilder, v: i32);
     fn AAudioStreamBuilder_setUsage(b: *mut AAudioStreamBuilder, v: i32);
     fn AAudioStreamBuilder_setContentType(b: *mut AAudioStreamBuilder, v: i32);
     fn AAudioStreamBuilder_openStream(b: *mut AAudioStreamBuilder, s: *mut *mut AAudioStream) -> i32;
@@ -47,8 +48,8 @@ struct Stream(*mut AAudioStream);
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// one channel of 16 bits, running
-    fn open(input: bool, rate: u32) -> Result<Stream, i32> {
+    /// one channel of 16 bits, running. `from`: which device; 0: the phone chooses
+    fn open(input: bool, rate: u32, from: i32) -> Result<Stream, i32> {
         unsafe {
             let mut b = std::ptr::null_mut();
             let r = AAudio_createStreamBuilder(&mut b);
@@ -59,6 +60,9 @@ impl Stream {
             AAudioStreamBuilder_setFormat(b, 1);
             AAudioStreamBuilder_setSampleRate(b, rate as i32);
             AAudioStreamBuilder_setChannelCount(b, 1);
+            if from != 0 {
+                AAudioStreamBuilder_setDeviceId(b, from);
+            }
             if input {
                 // As for a call: that is where phones take the noise and their own
                 // loudspeaker out of the sound. (For speech recognition, 6, Android
@@ -121,12 +125,29 @@ pub fn mic(n: u32, to: Sender<Ev>) {
     });
 }
 
+/// a microphone of its own was chosen: the phone hears when it is closed
+struct Given(bool);
+impl Drop for Given {
+    fn drop(&mut self) {
+        if self.0 {
+            crate::java::mic("");
+        }
+    }
+}
+
 fn hear(n: u32, to: &Sender<Ev>) -> Result<(), String> {
     let wanted = || MIC.load(Ordering::Acquire) == n;
     let begun = Instant::now();
     let (mut sent, mut zeros, mut lost) = (0, 0, 0);
+    let want = crate::own::text("mic_from");
+    let _given = Given(want != "auto");
     while wanted() {
-        let s = Stream::open(true, 16000).map_err(|e| {
+        // (the one the user chose may be unplugged: any is better than none)
+        let from = if want == "auto" { 0 } else { crate::java::mic(&want) };
+        if from != 0 || want != "auto" {
+            log(&format!("mic: {want}, device {from}"));
+        }
+        let s = Stream::open(true, 16000, from).or_else(|e| if from == 0 { Err(e) } else { Stream::open(true, 16000, 0) }).map_err(|e| {
             log(&format!("mic: {}", text(e)));
             "không mở được micro".to_string()
         })?;
@@ -190,7 +211,7 @@ impl Speaker {
     /// `loud`: how loud it is right now, 0..100
     pub fn new(rate: u32, loud: impl Fn(i32) + Send + 'static) -> Result<Speaker, String> {
         let t = Instant::now();
-        let s = Stream::open(false, rate).map_err(|e| format!("loa: {}", text(e)))?;
+        let s = Stream::open(false, rate, 0).map_err(|e| format!("loa: {}", text(e)))?;
         log(&format!("speaker: open in {} ms", t.elapsed().as_millis()));
         let shared = Arc::new(Shared { flow: Mutex::new(Flow::new(rate)), news: Condvar::new(), hush: AtomicBool::new(false), over: AtomicBool::new(false), out: Mutex::default(), duck: AtomicBool::new(false) });
         let mine = shared.clone();
@@ -299,7 +320,7 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
                 Err(e) => {
                     log(&format!("speaker: {}", text(e)));
                     lost += 1;
-                    out = if e == DISCONNECTED && lost < 4 { Stream::open(false, rate).ok() } else { None };
+                    out = if e == DISCONNECTED && lost < 4 { Stream::open(false, rate, 0).ok() } else { None };
                     (sent, at) = (0, 0);
                     blocks.clear();
                 }

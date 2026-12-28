@@ -88,14 +88,34 @@ pub fn echo(heard: &str, own: &str) -> bool {
     h.len() > 2 && h.iter().filter(|w| o.contains(w)).count() * 10 >= h.len() * 8 && h.windows(2).filter(|p| o.windows(2).any(|q| q == *p)).count() * 2 >= h.len() - 1
 }
 
-/// "Thôi nha, t đi ngủ đây": it answers that, and does not listen any more
-pub fn bye(s: &str) -> bool {
+/// " only words "; none: too much for a goodbye
+fn plain(s: &str) -> Option<String> {
     let t = s.to_lowercase();
     let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    if w.is_empty() || w.len() > 9 {
+    (!w.is_empty() && w.len() <= 9).then(|| format!(" {} ", w.join(" ")))
+}
+
+/// "Tắt mày đi", "thôi đi ngủ đi": it is meant itself, not the light, the music
+/// or the computer. It goes, and lies still
+pub fn off(s: &str) -> bool {
+    let Some(t) = plain(s) else { return false };
+    const OTHER: [&str; 22] = [" máy ", " đèn ", " nhạc ", " wifi ", " màn hình ", " tivi ", " quạt ", " báo thức ", " điện thoại ", " app ", " bài ", " loa ", " mic ", " tiếng ", " nhắc ", " khi ", " mấy giờ ", " bao giờ ", " đừng ", " không ", " chưa ", " sao "];
+    if OTHER.iter().any(|x| t.contains(x)) {
         return false;
     }
-    let t = format!(" {} ", w.join(" "));
+    const YOU: [&str; 9] = [" mày ", " m ", " mi ", " cưng ", " em ", " bạn ", " bot ", " deskbot ", " con này "];
+    let you = YOU.iter().any(|y| t.contains(y));
+    // (so it is said to nobody but the pet)
+    const PLAIN: [&str; 17] = [" đi ngủ đi ", " ngủ đi ", " tự tắt đi ", " nghỉ đi ", " im đi ", " im mồm ", " câm mồm ", " biến đi ", " cút đi ", " lượn đi ", " nằm im đi ", " nằm im ", " ngồi yên đi ", " im lặng đi ", " trật tự đi ", " nín đi ", " đi chỗ khác chơi "];
+    PLAIN.iter().any(|x| t.contains(x)) || you && [" tắt ", " ngủ ", " nghỉ ", " im "].iter().any(|x| t.contains(x)) && (t.contains(" đi ") || t.contains(" cơ ") || t.contains(" thôi ") || t.split_whitespace().count() < 4)
+}
+
+/// "Thôi nha, t đi ngủ đây": it answers that, and does not listen any more
+pub fn bye(s: &str) -> bool {
+    let Some(t) = plain(s) else { return false };
+    if off(s) {
+        return true;
+    }
     // (asked for something, or about it: not the end)
     if [" dịch ", " nghĩa ", " là gì ", " tiếng anh ", " nói sao ", " như nào ", " thế nào ", " nhắc ", " nhắn ", " bảo ", " hẹn "].iter().any(|x| t.contains(x)) {
         return false;
@@ -152,6 +172,12 @@ mod tests {
     fn when_it_is_over() {
         for s in ["Tạm biệt nha.", "thôi", "Thôi, t đi ngủ đây", "ok cảm ơn", "Bye bye!", "Cảm ơn m.", "ngủ ngon nhé", "vậy thôi nha", "Im đi."] {
             assert!(bye(s), "{s}");
+        }
+        for s in ["Thôi đi ngủ đi", "Tắt mày đi.", "mày tắt đi", "ý tao là tắt mày cơ", "Mày ngủ đi!", "im đi", "thôi mày nghỉ đi", "biến đi", "tắt bot"] {
+            assert!(off(s) && bye(s), "{s}");
+        }
+        for s in ["tắt đèn đi", "tắt nhạc rồi đi ngủ đi", "tắt máy tính đi", "tắt đi", "cho máy tính ngủ đi", "mày đi ngủ chưa", "sao mày không ngủ đi", "đừng ngủ mày", "mày kể chuyện đi ngủ cho con t nghe đi nha", "tắt cái đó đi", "t buồn ngủ quá mày", "mấy giờ mày ngủ", "Tạm biệt nha."] {
+            assert!(!off(s), "{s}");
         }
         for s in ["tạm biệt tiếng Anh nói sao", "thôi mở bài khác đi", "nhắc t đi ngủ đây nha 11 giờ", "cảm ơn, mai trời có mưa không", "bảo Lan là tạm biệt nhé", "", "mở nhạc", "thôi khỏi, kể chuyện khác nghe coi"] {
             assert!(!bye(s), "{s}");

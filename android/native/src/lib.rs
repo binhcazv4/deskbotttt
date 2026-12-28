@@ -137,6 +137,11 @@ mod native {
         }
     }
 
+    #[no_mangle]
+    extern "system" fn Java_org_cheip_deskbot_Native_shrink(env: JNIEnv, _: JClass, from: JObject, to: JObject) -> jboolean {
+        unsafe { sys::shrink(env.get_raw().cast(), from.as_raw().cast(), to.as_raw().cast()) }.into()
+    }
+
     /// something happened on the phone (notes.rs)
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_event(mut env: JNIEnv, _: JClass, s: JString) {

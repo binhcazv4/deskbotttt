@@ -18,7 +18,7 @@ import android.widget.TextView;
 /** What DeskBot still needs from the user, and nothing else. */
 public final class Main extends Activity {
     private TextView text;
-    private Button assistant, over, mic, debug, more, notices, watch, look;
+    private Button assistant, over, mic, debug, more, notices, watch, look, place;
     /** only for what is asked of it; nothing else needs them */
     private static final String[] MORE = {Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS,
             Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR, Manifest.permission.POST_NOTIFICATIONS};
@@ -55,6 +55,10 @@ public final class Main extends Activity {
         look.setText("Cho dùng camera (khi bảo \"nhìn cái này đi\")");
         look.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.CAMERA}, 3));
         l.addView(look);
+        place = new Button(this);
+        place.setText("Cho xem vị trí (khi hỏi \"t đang ở đâu\")");
+        place.setOnClickListener(v -> requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 4));
+        l.addView(place);
         notices = new Button(this);
         notices.setText("Cho đọc thông báo");
         notices.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
@@ -111,12 +115,13 @@ public final class Main extends Activity {
         for (String p : MORE) all &= checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
         more.setVisibility(all ? View.GONE : View.VISIBLE);
         look.setVisibility(checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
+        place.setVisibility(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
         notices.setVisibility(getSystemService(android.app.NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(this, Ring.class)) ? View.GONE : View.VISIBLE);
         watch.setVisibility(More.mayWatch(this) ? View.GONE : View.VISIBLE);
         debug.setVisibility(Adb.mayWrite(this) ? View.GONE : View.VISIBLE);
         text.setText(on && hears && floats
-                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nChạm hai cái: gõ thay vì nói.\nGiữ yên: nói tới khi thả.\nĐang nói mà m chen vào: nó im và nghe.\n\"Nhìn cái này đi\": nó mở camera.\nChia sẻ ảnh hay chữ cho DeskBot rồi hỏi nó.\nBong bóng ghi \"chạm t\": chạm là nó làm.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
+                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nChạm hai cái: gõ thay vì nói.\nGiữ yên: nói tới khi thả.\nĐang nói mà m chen vào: nó im và nghe.\n\"Nhìn cái này đi\": nó mở camera.\n\"T đang ở đâu\": nó xem vị trí.\n\"Lướt TikTok hộ t\": nó tự lướt, chạm nó là dừng.\n\"Tắt mày đi\": nó thôi nghe và nằm im.\nChia sẻ ảnh hay chữ cho DeskBot rồi hỏi nó.\nBong bóng ghi \"chạm t\": chạm là nó làm.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
                 : "DeskBot còn cần:");
     }
 

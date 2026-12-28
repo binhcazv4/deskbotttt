@@ -54,10 +54,12 @@ Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có kh
 
 Máy chủ (xiaozhi.me, dòng máy và ngôn ngữ do người dùng chọn trên đó) cho nghe, nghĩ, nói và nhìn. Ở đây dùng thêm:
 
-- **Mắt** (`eye.rs`, `Look.java`): "nhìn cái này đi", "đọc hộ t tờ này", "dịch cái menu": khung ngắm nhỏ hiện lên, rõ nét và tay yên thì tự chụp, chạm thì chụp ngay, chạm ra ngoài thì thôi. Lần đầu Android hỏi quyền camera. Ảnh gửi có mã hoá, không lưu lại. Nhìn màn hình điện thoại và màn hình máy tính cũng đi đường này.
+- **Mắt** (`eye.rs`, `Look.java`): "nhìn cái này đi", "đọc hộ t tờ này", "dịch cái menu": khung ngắm nhỏ hiện lên, rõ nét và tay yên thì tự chụp, chạm thì chụp ngay, chạm ra ngoài thì thôi. Lần đầu Android hỏi quyền camera. Ảnh gửi có mã hoá, không lưu lại. Mắt của máy chủ được dặn bằng tiếng Trung (hỏi tiếng Việt thì nó chỉ tả cảnh bằng tiếng Trung), nên nó trả lời đúng câu hỏi, bằng tiếng Việt. Nhìn màn hình điện thoại và màn hình máy tính cũng đi đường này.
 - **Chia sẻ** (`Share.java`): trong app bất kỳ bấm Chia sẻ rồi chọn DeskBot (ảnh hoặc chữ), hoặc bôi đen chữ rồi chọn "Hỏi DeskBot": nói chuyện về nó, đọc chữ, dịch, giải bài, ghi lại, đặt nhắc, đưa sang máy tính. Nó nhớ thứ đó 30 phút cho câu hỏi sau. Chữ chỉ được đưa cho AI khi người dùng hỏi tới bằng giọng.
 - **Đổi kiểu nói chuyện** (`roles.rs`): phiên dịch hai chiều, luyện tiếng Anh, từ vựng, kể chuyện, ru ngủ, đố vui, nối từ, đoán ý nghĩ, nhập vai, cà khịa, tranh luận, phỏng vấn thử, nghe tâm sự, đứng bếp, giảng bài, bói vui. Nói ("luyện tiếng Anh với t"), gõ, hoặc chạm nút dưới ô gõ; "thôi" thì trở lại như cũ, bỏ đó 40 phút cũng tự hết.
 - **Nhớ lần trước** (`chat.rs`): vài câu cuối của lần nói chuyện trước đi kèm lần sau (dưới 2 ngày, không khi máy đang khoá, không có mật khẩu hay số thẻ); hỏi "hôm bữa t nói gì về..." thì nó tìm lại trong 80 câu gần nhất. "Xoá hết các lần nói chuyện đi" là xoá, "đừng nhớ lần trước nữa" là thôi hẳn.
+- **Nghe lại giọng mình** (`self.talk`): "phát lại giọng t" thì loa phát đúng thứ máy chủ nghe được (gói Opus đã gửi đi), để biết nó điếc hay mic dở. Ba câu gần nhất, chỉ nằm trong RAM, hết cuộc nói chuyện là mất. "Đổi mic", "dùng mic sau lưng / tai nghe": khoá `mic_from`, đổi từ câu sau; mic đó bị rút thì điện thoại tự chọn.
+- **Bảo nó nghỉ**: "tắt mày đi", "đi ngủ đi", "im đi": nó chào một câu, đóng mic, nằm im nửa tiếng (chạm là dậy). Tắt nhạc, tắt đèn, tắt máy tính thì vẫn là chuyện khác.
 - **Nói thay vì gõ**: nút "Nói" cạnh ô gõ, nói câu nào chữ hiện câu đó; lúc này AI không trả lời và không dùng được công cụ nào.
 
 ## Tự để ý
@@ -80,12 +82,14 @@ Bong bóng ghi "chạm t" thì chạm là làm; không chạm thì tự biến m
 
 ## Việc trên điện thoại
 
-- **Tóm tắt ngày** (`self.brief`), **tính cho đúng** (`self.exact`: phép tính, đổi đơn vị, âm lịch, đếm ngày), **dùng máy bao lâu** (`self.phone.usage`).
+- **Tóm tắt ngày** (`self.brief`), **tính cho đúng** (`self.exact`: phép tính, đổi đơn vị, âm lịch, đếm ngày), **dùng máy bao lâu, app nào tốn pin, chính nó tốn bao nhiêu** (`self.phone.usage`; pin lấy từ `dumpsys batterystats --usage`, từ lần sạc đầy gần nhất).
+- **Đang ở đâu** (`self.phone.where`, `Where.java`): hỏi mới xem, một lần rồi thôi; định vị đang tắt thì bật vài giây rồi tắt lại. Tên đường do bộ tra địa chỉ của Android trả về; không có thì mở bản đồ.
+- **Tự lướt** (`self.phone.screen` auto): "lướt TikTok hộ t", "tự lướt 20 giây một lần", "lướt fb 10 phút". Dừng khi chạm vào nó, sang app khác, tắt màn hình, hết giờ (mặc định 20 phút). Tay m vừa lướt thì nó đếm lại từ đầu, không giành.
 
 - **Internet** (`web.rs`): tìm qua Bing RSS (dự phòng Wikipedia), đọc trang, thời tiết Open-Meteo, tin Google News. Không cần khoá. Không mở địa chỉ trong mạng nhà.
 - **Ghi chú, nhắc việc, tự động** (`notes.rs`): nằm trên điện thoại. Giờ nói sao cũng hiểu ("thứ sáu tuần sau 7h tối"). Android đánh thức app đúng lúc cần, không có gì chạy ngầm. Việc tự động chạy theo giờ hoặc theo sự kiện (cắm/rút sạc, tai nghe, pin yếu, mở khoá buổi sáng, về nhà, có thông báo của ai đó), được xem và chạm một lần lúc tạo.
-- **Công tắc, danh bạ, gọi, SMS, lịch, thông báo, bấm hộ** (`phone.rs`, `More.java`, `Ring.java`, `Reach.java`). Gọi, nhắn, trả lời và mọi nút kiểu gửi/mua/xoá đều phải chạm xác nhận.
-- **Quyền trợ năng** (`Reach.java`) chỉ bật lúc đang bấm hộ, 25 giây sau tự tắt. Không đọc, không bấm trong app ngân hàng, ví, mật khẩu, hộp thoại xin quyền; không gõ vào ô mật khẩu.
+- **Công tắc, danh bạ, gọi, SMS, lịch, thông báo, bấm hộ** (`phone.rs`, `More.java`, `Ring.java`, `Reach.java`). Gọi, nhắn, trả lời và mọi nút kiểu gửi/mua/xoá đều phải chạm xác nhận; nút vô hại ("Chuyển đến vị trí của bạn", "Rút gọn") thì bấm luôn, nút không có tên chỉ hỏi khi trong ô chữ đang có gì đó. Thiếu quyền nào thì lúc cần Android hỏi ngay tại chỗ (`Ask.java`).
+- **Quyền trợ năng** (`Reach.java`) chỉ bật lúc đang bấm hộ, 25 giây sau tự tắt (lúc tự lướt thì bật suốt). Ảnh màn hình được đọc và thu nhỏ ngay trên CPU: để thư viện vẽ của Android làm thì nó mở GPU và giữ 20 MB mãi. Không đọc, không bấm trong app ngân hàng, ví, mật khẩu, hộp thoại xin quyền; không gõ vào ô mật khẩu.
 - **ADB** (`Adb.java`): app nối vào adbd của chính máy (cổng 5555) bằng khoá nằm trong kho khoá của Android. Lần đầu bấm "Nối gỡ lỗi" trong app rồi chọn "Luôn cho phép". Sau khi khởi động lại, app bật gỡ lỗi không dây một lát để mở lại cổng rồi tắt.
 - **Tắt màn hình vẫn nói** (`Stay.java`): dịch vụ nền loại micro, chỉ sống trong lúc nói chuyện. Lúc khoá chỉ làm được: nhạc, đèn, âm lượng, báo thức, internet, thêm ghi chú.
 

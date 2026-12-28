@@ -54,8 +54,10 @@ pub fn serve(http: TcpListener, sock: TcpListener, ws: String, how: Manner) -> L
                 let q = got.split("name=\"question\"\r\n\r\n").nth(1).and_then(|q| q.split("\r\n").next()).unwrap_or("").to_string();
                 let jpeg = all.windows(3).any(|w| w == [0xff, 0xd8, 0xff]);
                 let may = got.contains("Bearer v0");
-                l.lock().unwrap().push(format!("vision {} {q}", if jpeg { "jpeg" } else { "nothing" }));
-                let (code, j) = if may { ("200 OK", json!({"success": true, "text": "Một cái cốc xanh trên bàn gỗ."})) } else { ("401 Unauthorized", json!({"success": false})) };
+                // (like the real one: it speaks Chinese unless it is told not to, in Chinese)
+                let vi = ["必须用越南语", "文字原文"].iter().any(|w| q.contains(w));
+                l.lock().unwrap().push(format!("vision {} {}", if jpeg { "jpeg" } else { "nothing" }, q.rsplit('：').next().unwrap_or("")));
+                let (code, j) = if may { ("200 OK", json!({"success": true, "text": if vi { "Một cái cốc xanh trên bàn gỗ." } else { "木桌上有一个蓝色的杯子。" }})) } else { ("401 Unauthorized", json!({"success": false})) };
                 let j = j.to_string();
                 let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());
                 continue;

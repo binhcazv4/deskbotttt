@@ -119,6 +119,15 @@ pub fn way() -> String {
     with(|env, c| env.call_static_method(c, "way", "()I", &[])?.i()).unwrap_or(0).to_string()
 }
 
+/// the number of the microphone that is wanted; 0: the phone chooses. "": it is closed
+pub fn mic(want: &str) -> i32 {
+    with(|env, c| {
+        let s = env.new_string(want)?;
+        env.call_static_method(c, "mic", "(Ljava/lang/String;)I", &[JValue::Object(&s)])?.i()
+    })
+    .unwrap_or(0)
+}
+
 /// is the screen on and unlocked, now?
 pub fn seen() -> bool {
     with(|env, c| env.call_static_method(c, "seen", "()Z", &[])?.z()).unwrap_or(false)

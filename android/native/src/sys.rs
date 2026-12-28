@@ -39,6 +39,9 @@ extern "C" {
     pub fn AHardwareBuffer_fromHardwareBuffer(env: *mut c_void, b: *mut c_void) -> *mut AHardwareBuffer;
     pub fn AHardwareBuffer_acquire(b: *mut AHardwareBuffer);
     pub fn AHardwareBuffer_release(b: *mut AHardwareBuffer);
+    fn AHardwareBuffer_describe(b: *const AHardwareBuffer, d: *mut Desc);
+    fn AHardwareBuffer_lock(b: *mut AHardwareBuffer, usage: u64, fence: c_int, r: *const ARect, to: *mut *mut c_void) -> c_int;
+    fn AHardwareBuffer_unlock(b: *mut AHardwareBuffer, fence: *mut c_int) -> c_int;
     pub fn ANativeWindow_fromSurface(env: *mut c_void, s: *mut c_void) -> *mut ANativeWindow;
     pub fn ANativeWindow_release(w: *mut ANativeWindow);
     pub fn ALooper_prepare(opts: c_int) -> *mut ALooper;
@@ -47,6 +50,73 @@ extern "C" {
     pub fn ALooper_pollOnce(ms: c_int, fd: *mut c_int, ev: *mut c_int, data: *mut *mut c_void) -> c_int;
     pub fn AChoreographer_getInstance() -> *mut AChoreographer;
     pub fn AChoreographer_postFrameCallback64(c: *mut AChoreographer, f: extern "C" fn(i64, *mut c_void), data: *mut c_void);
+}
+
+/// AHardwareBuffer_Desc
+#[repr(C)]
+#[derive(Default)]
+struct Desc {
+    width: u32,
+    height: u32,
+    layers: u32,
+    format: u32,
+    usage: u64,
+    /// pixels from one line to the next
+    stride: u32,
+    rfu0: u32,
+    rfu1: u64,
+}
+/// AndroidBitmapInfo
+#[repr(C)]
+#[derive(Default)]
+struct Info {
+    width: u32,
+    height: u32,
+    /// bytes
+    stride: u32,
+    format: i32,
+    flags: u32,
+}
+#[link(name = "jnigraphics")]
+extern "C" {
+    fn AndroidBitmap_getInfo(env: *mut c_void, b: *mut c_void, i: *mut Info) -> c_int;
+    fn AndroidBitmap_lockPixels(env: *mut c_void, b: *mut c_void, to: *mut *mut c_void) -> c_int;
+    fn AndroidBitmap_unlockPixels(env: *mut c_void, b: *mut c_void) -> c_int;
+}
+
+/// a picture of the screen (HardwareBuffer) into a smaller one (Bitmap), four
+/// bytes a pixel both; false: this one cannot be read
+///
+/// # Safety
+/// the two are what they are said to be, and stay while this runs
+pub unsafe fn shrink(env: *mut c_void, from: *mut c_void, to: *mut c_void) -> bool {
+    const RGBA: [u32; 2] = [1, 2];
+    const READ: u64 = 3;
+    let b = AHardwareBuffer_fromHardwareBuffer(env, from);
+    let (mut d, mut i) = (Desc::default(), Info::default());
+    if b.is_null() || AndroidBitmap_getInfo(env, to, &mut i) != 0 {
+        return false;
+    }
+    AHardwareBuffer_describe(b, &mut d);
+    let small = i.format == 1 && i.width > 0 && i.height > 0 && i.width <= d.width && i.height <= d.height;
+    if !small || !RGBA.contains(&d.format) || d.usage & READ == 0 {
+        log(&format!("shot: format {}, use {:x}: not read here", d.format, d.usage));
+        return false;
+    }
+    let (mut src, mut dst) = (std::ptr::null_mut(), std::ptr::null_mut());
+    if AHardwareBuffer_lock(b, READ, -1, std::ptr::null(), &mut src) != 0 {
+        return false;
+    }
+    let ok = AndroidBitmap_lockPixels(env, to, &mut dst) == 0;
+    if ok {
+        let line = d.stride as usize * 4;
+        let s = std::slice::from_raw_parts(src.cast::<u8>(), line * (d.height as usize - 1) + d.width as usize * 4);
+        let t = std::slice::from_raw_parts_mut(dst.cast::<u8>(), i.stride as usize * i.height as usize);
+        crate::eye::shrink(s, line, (d.width as usize, d.height as usize), t, i.stride as usize, (i.width as usize, i.height as usize));
+        AndroidBitmap_unlockPixels(env, to);
+    }
+    AHardwareBuffer_unlock(b, std::ptr::null_mut());
+    ok
 }
 
 #[link(name = "log")]

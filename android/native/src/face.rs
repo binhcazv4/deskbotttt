@@ -238,6 +238,8 @@ struct Face {
     hide_book: i64,
     drop_gl: i64,
     calm_at: i64,
+    /// told to lie still until then; 0: it was not
+    still: i64,
     feel_end: i64,
     sway_at: i64,
     hold_at: i64,
@@ -309,6 +311,7 @@ fn run() {
         hide_book: NEVER,
         drop_gl: NEVER,
         calm_at: NEVER,
+        still: 0,
         feel_end: NEVER,
         sway_at: NEVER,
         hold_at: NEVER,
@@ -368,7 +371,7 @@ impl Face {
     }
 
     fn due(&self) -> i64 {
-        let life = if self.living() { self.life.due() } else { NEVER };
+        let life = if self.living() { self.life.due().max(self.still) } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
         let dressed = if self.finger.is_none() && !self.island.carried() { self.undress } else { NEVER };
         [dressed, self.type_at, self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
@@ -418,7 +421,7 @@ impl Face {
     fn state(&self) -> String {
         let p = &self.island.place;
         format!(
-            "way {:?}, mood {:?}, feeling {}, as {:?}, hears {:?}, plays {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}, offers {}",
+            "way {:?}, mood {:?}, feeling {}, as {:?}, hears {:?}, plays {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}, offers {}, still {}",
             self.way,
             self.island.mood,
             FEELS[self.island.feel].name,
@@ -440,6 +443,7 @@ impl Face {
             p.h,
             self.words.is_some(),
             self.offer.map_or(0, |o| o.0),
+            self.still > now(),
         )
     }
 
@@ -1266,7 +1270,10 @@ impl Face {
             self.say(&more);
             self.offer = offer;
         }
-        if self.living() {
+        if self.living() && t >= self.still {
+            if std::mem::take(&mut self.still) > 0 {
+                self.life.restart(t);
+            }
             if let Some(e) = self.life.next(t) {
                 self.event(e);
             }
@@ -1359,6 +1366,11 @@ impl Face {
             // (only if it has nothing else to do)
             let n = feel::find(n).unwrap_or(0);
             self.show(n, long(n));
+        } else if let Some(n) = arg("@DOZE ").and_then(|n| n.parse::<i64>().ok()) {
+            // (a nap that is seen for a moment, then nothing moves: until it is touched, or so many seconds)
+            let n0 = feel::find("asleep").unwrap_or(0);
+            self.show(n0, long(n0));
+            self.still = now() + n * 1000 * MS;
         } else if let Some(t) = arg("@SAID ") {
             let d = React::deed(t);
             self.deed(d);
@@ -1583,6 +1595,7 @@ impl Face {
 
     /// a tap: a talk begins or ends. Tap after tap: it is being poked
     fn tap(&mut self, t: i64) {
+        self.still = 0;
         // (what it offers, once it could be read)
         if let Some((n, _)) = self.offer.filter(|o| self.words.is_some() && t - o.1 > 700 * MS) {
             self.offer = None;

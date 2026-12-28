@@ -101,6 +101,54 @@ fn memory(a: &Value) -> Result<Value, String> {
     Ok(r)
 }
 
+pub fn mic_name(m: &str) -> &'static str {
+    match m {
+        "bottom" => "mic dưới, chỗ miệng",
+        "back" => "mic sau lưng",
+        "headset" => "mic tai nghe dây hoặc USB",
+        "bluetooth" => "mic tai nghe bluetooth",
+        _ => "điện thoại tự chọn",
+    }
+}
+
+/// the talk itself: its end, the user's own voice as it was heard, and with what
+fn talk(a: &Value) -> Result<Value, String> {
+    use crate::voice::{wish, Wish, TAPED};
+    match a["action"].as_str().unwrap_or("") {
+        "end" => {
+            wish(Wish::Doze);
+            Ok(json!("Chào đúng một câu thật ngắn, đừng gọi thêm gì."))
+        }
+        "replay" => {
+            let back = a["back"].as_u64().unwrap_or(0) as usize;
+            if back >= TAPED.load(Ordering::Relaxed) {
+                return Err("chưa có câu nào để phát lại: chạm vào DeskBot, nói một câu rồi bảo phát lại".into());
+            }
+            wish(Wish::Replay(back));
+            Ok(json!("Đang phát lại đúng tiếng mà máy chủ nghe được. Nói thêm một câu ngắn thôi."))
+        }
+        what @ ("mics" | "mic") => {
+            let v = hands()?.act(&json!({"a": "mics"}))?;
+            let there: Vec<(&str, String)> = v["mics"].as_array().into_iter().flatten().filter_map(|m| m["mic"].as_str().map(|k| (k, format!("{k}: {}{}", mic_name(k), m["name"].as_str().filter(|n| !n.is_empty()).map_or(String::new(), |n| format!(" ({n})")))))).collect();
+            let names = there.iter().map(|t| t.1.clone()).collect::<Vec<_>>();
+            if what == "mics" {
+                return Ok(json!({"mics": names, "now": format!("{}: {}", own::text("mic_from"), mic_name(&own::text("mic_from")))}));
+            }
+            // (only "another one": something plugged in before the ones it has)
+            let now = own::text("mic_from");
+            let other = ["headset", "bluetooth", "back", "bottom"].into_iter().find(|k| *k != now && !(now == "auto" && *k == "bottom") && there.iter().any(|t| t.0 == *k));
+            let to = a["which"].as_str().or(other).unwrap_or("auto");
+            if to != "auto" && !there.iter().any(|t| t.0 == to) {
+                return Err(format!("không thấy {}. Đang có: {}", mic_name(to), names.join("; ")));
+            }
+            own::set("mic_from", json!(to))?;
+            wish(Wish::Mic);
+            Ok(json!({"mic": mic_name(to), "note": "Từ câu sau nghe bằng mic này. Muốn biết nghe ra sao thì nói một câu rồi bảo phát lại."}))
+        }
+        _ => Err("action: end|replay|mics|mic".into()),
+    }
+}
+
 /// the same for a sentence that was typed (orders.rs)
 pub fn run(name: &str, a: &Value) -> Result<Value, String> {
     quick(name, a).unwrap_or_else(|| call(name, a))
@@ -131,6 +179,7 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
         "self.phone.torch" => h.act(&json!({"a": "torch", "on": a["on"]})),
         "self.phone.last_result" => Ok(json!({"last": *act::LAST.lock().unwrap()})),
         "self.memory" => memory(a),
+        "self.talk" => talk(a),
         "self.role" => crate::roles::call(a),
         "self.exact" => crate::wits::exact(a),
         _ => return None,
@@ -535,6 +584,7 @@ fn list() -> Vec<Value> {
     v.push(crate::roles::list());
     let (facts, last) = (crate::mind::along(), chat::along());
     v.extend([
+        t("self.talk", "Chính cuộc nói chuyện này. end: người dùng bảo DeskBot tắt, nghỉ, im, đi ngủ, biến đi (\"tắt mày đi\": là nói DeskBot, không phải máy tính); replay: phát lại giọng người dùng để họ tự nghe (back: câu trước đó mấy câu); mics: có những mic nào; mic: đổi mic, mic ngoài thường là back hoặc headset.", json!({"action": one(&["end", "replay", "mics", "mic"]), "which": one(&["auto", "bottom", "back", "headset", "bluetooth"]), "back": {"type": "integer"}}), &["action"]),
         t("self.memory", &format!("Trí nhớ lâu dài của DeskBot về người dùng, còn mãi qua các lần nói chuyện. remember: khi họ bảo nhớ, hoặc tự kể một điều đáng nhớ về họ (tên người thân, sở thích, dị ứng, chỗ để đồ, ngày kỷ niệm, thói quen), ghi một câu ngắn, đủ ý; recall: tìm theo text trong đó và trong các lần nói chuyện trước, làm trước khi nói \"không biết\" hay \"không nhớ\"; forget; forget_talks: xoá hết các lần nói chuyện. Đang nhớ: {}.{}", if facts.is_empty() { "chưa có gì" } else { &facts }, if last.is_empty() { String::new() } else { format!(" Lần nói chuyện trước, để nối tiếp cho tự nhiên, đừng tự nhắc lại: {last}.") }), json!({"action": one(&["remember", "recall", "forget", "forget_talks"]), "text": st("điều cần nhớ, hoặc từ để tìm"), "id": {"type": "integer"}}), &["action"]),
         t("self.brief", "Tóm tắt ngày trong một lần gọi: lịch hôm nay và mai, nhắc việc, thời tiết, tin chưa đọc theo người, cuộc gọi nhỡ, pin, báo thức, ngày âm. Dùng khi hỏi \"hôm nay có gì\", \"có gì mới không\", chào buổi sáng.", json!({}), &[]),
         t("self.exact", "Tính cho đúng, đừng tự nhẩm. calc: phép tính, phần trăm, đổi đơn vị trong text (12% của 350000; 5 dặm ra km); to_lunar: ngày âm của date (trống: hôm nay); to_solar: ngày dương sắp tới của day/month âm lịch (Tết: 1/1, rằm tháng 8: 15/8); until: còn bao nhiêu ngày tới date.", json!({"what": one(&["calc", "to_lunar", "to_solar", "until"]), "text": st("phép tính"), "date": st("YYYY-MM-DD"), "day": {"type": "integer"}, "month": {"type": "integer"}}), &["what"]),
@@ -555,7 +605,7 @@ fn list() -> Vec<Value> {
         t("self.pc.apps", "Danh sách ứng dụng trên máy tính (id và tên); running=true: chỉ những ứng dụng đang chạy.", json!({"running": {"type": "boolean"}}), &[]),
         t("self.pc.open_app", "Mở một ứng dụng trên máy tính theo tên hoặc id (xem self.pc.apps).", json!({"app": st("tên")}), &["app"]),
         t("self.pc.close_app", "Tắt một ứng dụng đang chạy trên máy tính theo tên hoặc id.", json!({"app": st("tên")}), &["app"]),
-        t("self.pc.look", "Nhìn màn hình máy tính: trả về mô tả (hoặc chữ trên màn hình) và danh sách cửa sổ. Dùng khi người dùng hỏi trên máy đang mở gì, đọc lỗi, đọc nội dung trên màn hình.", json!({"question": st("điều cần biết về màn hình, ví dụ: lỗi gì đang hiện")}), &[]),
+        t("self.pc.look", "Nhìn màn hình máy tính: trả về mô tả (hoặc chữ trên màn hình) và danh sách cửa sổ. Dùng khi người dùng hỏi trên máy đang mở gì, đọc lỗi, đọc nội dung trên màn hình. Cửa sổ chạy Claude: self.claude.status, self.claude.read.", json!({"question": st("điều cần biết về màn hình, ví dụ: lỗi gì đang hiện")}), &[]),
         t("self.pc.windows", "Danh sách cửa sổ trên máy tính: id, ứng dụng, tiêu đề, màn hình, focused.", json!({}), &[]),
         t(
             "self.pc.window",
@@ -584,7 +634,7 @@ fn list() -> Vec<Value> {
     let names = |l: &[(String, String, bool)]| json!({"type": "string", "enum": l.iter().map(|x| x.0.clone()).collect::<Vec<_>>()});
     let modes = known("modes");
     if !modes.is_empty() {
-        v.push(t("self.pc.mode", &format!("Bật một chế độ làm việc trên máy tính (mở sẵn ứng dụng, tắt thứ gây xao nhãng...). Có:\n{}", row(&modes)), json!({"name": names(&modes)}), &["name"]));
+        v.push(t("self.pc.mode", &format!("Bật một chế độ làm việc trên máy tính (mở sẵn ứng dụng, tắt thứ gây xao nhãng...). Chỉ khi người dùng nói tới máy tính: bảo DeskBot đi ngủ thì dùng self.talk. Có:\n{}", row(&modes)), json!({"name": names(&modes)}), &["name"]));
     }
     let cmds = known("list");
     if !cmds.is_empty() {
@@ -608,7 +658,7 @@ mod tests {
         let _one = conf::alone(dir.to_str().unwrap());
         let l = list();
         let n = json!(l).to_string().len();
-        assert!(n < 17_500 && l.len() <= 30, "{n} bytes, {} tools", l.len());
+        assert!(n < 19_000 && l.len() <= 32, "{n} bytes, {} tools", l.len());
         assert!(l.iter().all(|t| t.to_string().len() < 1500), "{:?}", l.iter().map(|t| t.to_string().len()).max());
         std::fs::remove_dir_all(dir).unwrap();
     }

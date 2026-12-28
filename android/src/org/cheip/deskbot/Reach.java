@@ -1,14 +1,18 @@
 package org.cheip.deskbot;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
 import android.view.Display;
@@ -33,8 +37,11 @@ public final class Reach extends AccessibilityService {
     private static volatile Reach me;
     private static final long STAYS = 25_000;
     private static final Runnable OFF = Reach::off;
-    /** what was shown last, by its number */
+    /** what was shown last, by its number; there was a field with something in it */
     private static final List<Item> seen = new ArrayList<>();
+    private static boolean typed;
+    /** the last time a list was moved: by us, by the user's own finger */
+    private volatile long ours, theirs;
 
     private static final String[] CLOSED = {"bank", "mbmobile", "vtpay", "viettelpay", "momo", "zalopay", "vnpay", "wallet", "binance",
             "bidv", "vietcombank", "vcb", "techcombank", "tpb.", "vietinbank", "agribank", "sacombank", "acb.", "timo", "cake.",
@@ -69,7 +76,24 @@ public final class Reach extends AccessibilityService {
         return super.onUnbind(i);
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() != AccessibilityEvent.TYPE_VIEW_SCROLLED || e.getClassName() == null) return;
+        String c = e.getClassName().toString();
+        long t = SystemClock.uptimeMillis();
+        // (what we pushed rolls on for a moment)
+        if (t - ours > 2500 && (c.contains("Recycler") || c.contains("Pager") || c.contains("Scroll") || c.contains("List") || c.contains("Web"))) theirs = t;
+    }
+
+    /** told of what the user's finger moves: only while it scrolls by itself */
+    private void follow(boolean on) {
+        AccessibilityServiceInfo i = getServiceInfo();
+        int want = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | (on ? AccessibilityEvent.TYPE_VIEW_SCROLLED : 0);
+        if (i == null || i.eventTypes == want) return;
+        i.eventTypes = want;
+        i.notificationTimeout = on ? 200 : 1000;
+        theirs = 0;
+        setServiceInfo(i);
+    }
 
     @Override public void onInterrupt() {}
 
@@ -97,7 +121,7 @@ public final class Reach extends AccessibilityService {
         }
     }
 
-    private static Reach on(Context c) throws IOException {
+    private static Reach on(Context c, long stays) throws IOException {
         Brain.MAIN.removeCallbacks(OFF);
         try {
             if (me == null) {
@@ -107,7 +131,7 @@ public final class Reach extends AccessibilityService {
         } catch (InterruptedException e) {
             throw new IOException(e);
         } finally {
-            Brain.MAIN.postDelayed(OFF, STAYS);
+            Brain.MAIN.postDelayed(OFF, stays);
         }
         Reach r = me;
         if (r == null) throw new IOException("điện thoại không cho bật quyền trợ năng");
@@ -134,16 +158,19 @@ public final class Reach extends AccessibilityService {
 
     // ---- what is asked ----
 
-    /** {"do": read|find|tap|hold|type|enter|scroll|key|shot|url, ..} */
+    /** {"do": read|find|tap|hold|type|enter|scroll|swipe|key|shot|url, ..} */
     static Object go(Context c, JSONObject j) throws Exception {
-        Reach r = on(c);
+        Reach r = on(c, Math.max(STAYS, j.optLong("stays")));
         String what = j.getString("do"), to = j.optString("to");
+        r.follow(what.equals("swipe") && j.optLong("stays") > 0);
         switch (what) {
             case "read":
                 return r.read();
+            case "front":
+                return new JSONObject().put("app", r.front());
             case "find": {
                 Item i = r.find(to, j.optBoolean("field"));
-                return new JSONObject().put("label", i.label).put("kind", i.kind).put("app", r.front());
+                return new JSONObject().put("label", i.label).put("kind", i.kind).put("app", r.front()).put("typed", typed);
             }
             case "tap":
             case "hold": {
@@ -169,18 +196,20 @@ public final class Reach extends AccessibilityService {
                 Thread.sleep(900);
                 return r.read();
             }
-            case "scroll": {
+            case "scroll":
                 r.front();
-                boolean up = to.equals("up"), side = to.equals("left") || to.equals("right");
-                Rect s = r.getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getBounds();
-                float x = s.width() / 2f, y = s.height() / 2f, k = side ? s.width() * 0.32f : s.height() * 0.24f;
-                float d = up || to.equals("left") ? k : -k;
-                Path p = new Path();
-                p.moveTo(side ? x - d : x, side ? y : y - d);
-                p.lineTo(side ? x + d : x, side ? y : y + d);
-                r.draw(p, 260);
+                r.swipe(to, 260);
                 Thread.sleep(700);
                 return r.read();
+            // (again and again, phone.rs: not in another app, and not when the user has just done it)
+            case "swipe": {
+                String app = r.front(), want = j.optString("app");
+                long idle = j.optLong("idle"), since = SystemClock.uptimeMillis() - r.theirs;
+                JSONObject o = new JSONObject().put("app", app);
+                if (!want.isEmpty() && !want.equals(app)) return o;
+                if (since < idle) return o.put("wait", idle - since);
+                r.swipe(to, j.optInt("ms", 260));
+                return o;
             }
             case "key": {
                 int k;
@@ -233,6 +262,7 @@ public final class Reach extends AccessibilityService {
         StringBuilder s = new StringBuilder();
         synchronized (seen) {
             seen.clear();
+            typed = false;
             walk(n, s, false, 0);
         }
         return new JSONObject().put("app", n.getPackageName()).put("screen", s.length() == 0 ? "(không có chữ, dùng look)" : s.toString());
@@ -260,6 +290,7 @@ public final class Reach extends AccessibilityService {
     private void walk(AccessibilityNodeInfo n, StringBuilder out, boolean inside, int deep) {
         if (!n.isVisibleToUser() || out.length() > 3600 || deep > 60) return;
         boolean can = n.isClickable() || n.isEditable() || n.isLongClickable();
+        if (n.isEditable() && !n.isShowingHintText() && n.getText() != null && n.getText().length() > 0) typed = true;
         if (can) {
             StringBuilder w = new StringBuilder();
             words(n, w, 0);
@@ -315,6 +346,20 @@ public final class Reach extends AccessibilityService {
         return i;
     }
 
+    /** "down": what is further down comes up */
+    private void swipe(String to, int ms) throws Exception {
+        boolean up = to.equals("up"), side = to.equals("left") || to.equals("right");
+        Rect s = getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getBounds();
+        float x = s.width() / 2f, y = s.height() / 2f, k = side ? s.width() * 0.32f : s.height() * 0.24f;
+        float d = up || to.equals("left") ? k : -k;
+        Path p = new Path();
+        p.moveTo(side ? x - d : x, side ? y : y - d);
+        p.lineTo(side ? x + d : x, side ? y : y + d);
+        ours = SystemClock.uptimeMillis();
+        draw(p, ms);
+        ours = SystemClock.uptimeMillis();
+    }
+
     private boolean press(AccessibilityNodeInfo n, boolean hold) throws Exception {
         if (n.performAction(hold ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK)) return true;
         Rect r = new Rect();
@@ -336,25 +381,40 @@ public final class Reach extends AccessibilityService {
     }
 
     private JSONObject shot() throws Exception {
-        CompletableFuture<Bitmap> got = new CompletableFuture<>();
+        CompletableFuture<String> got = new CompletableFuture<>();
         takeScreenshot(Display.DEFAULT_DISPLAY, Runnable::run, new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult s) {
-                Bitmap b = Bitmap.wrapHardwareBuffer(s.getHardwareBuffer(), s.getColorSpace());
-                got.complete(b == null ? null : b.copy(Bitmap.Config.ARGB_8888, false));
-                s.getHardwareBuffer().close();
+                try (HardwareBuffer b = s.getHardwareBuffer()) {
+                    got.complete(jpeg(b, s.getColorSpace()));
+                } catch (RuntimeException e) {
+                    android.util.Log.w("DeskBot", "shot", e);
+                    got.complete(null);
+                }
             }
             @Override public void onFailure(int e) { got.complete(null); }
         });
-        Bitmap b = got.get(5, TimeUnit.SECONDS);
-        if (b == null) throw new IllegalStateException("không chụp được màn hình này");
-        return new JSONObject().put("jpeg", jpeg(b));
+        String j = got.get(5, TimeUnit.SECONDS);
+        if (j == null) throw new IllegalStateException("không chụp được màn hình này");
+        return new JSONObject().put("jpeg", j);
     }
 
-    static String jpeg(Bitmap b) {
-        int w = Math.min(b.getWidth(), 720);
-        Bitmap s = Bitmap.createScaledBitmap(b, w, Math.round(b.getHeight() * (w / (float) b.getWidth())), true);
+    /** Read and made smaller here: asked to, the phone's own drawing library starts
+     *  the GPU for it and keeps 20 MB from then on. */
+    private static String jpeg(HardwareBuffer b, ColorSpace colors) {
+        int w = Math.min(b.getWidth(), 720), h = Math.round(b.getHeight() * (w / (float) b.getWidth()));
+        Bitmap s = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        if (!Native.shrink(b, s)) {
+            Bitmap g = Bitmap.wrapHardwareBuffer(b, colors);
+            if (g == null) return null;
+            Bitmap all = g.copy(Bitmap.Config.ARGB_8888, false);
+            g.recycle();
+            s.recycle();
+            s = Bitmap.createScaledBitmap(all, w, h, true);
+            if (s != all) all.recycle();
+        }
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         s.compress(Bitmap.CompressFormat.JPEG, 72, o);
+        s.recycle();
         return Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
     }
 

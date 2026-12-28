@@ -24,6 +24,7 @@ const KEYS: &[(&str, &str, &str, &str)] = &[
     ("tell_apps", "", "những app mà có thông báo thì DeskBot báo ngay (tên app, cách nhau dấu phẩy; trống: không báo)", "text"),
     ("hold", "280", "giữ ngón tay bao nhiêu mili giây thì là giữ để nói", "200-1500"),
     ("mic", "clean", "micro: clean (lọc tiếng ồn và tiếng loa của điện thoại), raw (không lọc, chỉ khi clean nghe kém)", "clean|raw"),
+    ("mic_from", "auto", "nghe bằng mic nào: auto (điện thoại tự chọn), bottom (mic dưới, chỗ miệng), back (mic sau lưng), headset (tai nghe dây hoặc USB), bluetooth (tai nghe bluetooth)", "auto|bottom|back|headset|bluetooth"),
     ("read_claude", "ask", "khi Claude xong: auto (đọc to tóm tắt), ask (chỉ hiện chữ), off", "auto|ask|off"),
     ("quiet_from", "23", "giờ bắt đầu yên lặng, không tự đọc to", "0-23"),
     ("quiet_to", "6", "giờ hết yên lặng", "0-23"),

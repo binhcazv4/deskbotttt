@@ -33,6 +33,10 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <!-- to look at what is in front of the phone: asked for the first time it is told to (Look.java) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- where the phone is: asked for the first time the user wants to know (Where.java) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -126,6 +130,14 @@
             android:launchMode="singleTask"
             android:process=":ui"
             android:screenOrientation="portrait"
+            android:taskAffinity=""
+            android:theme="@style/Clear" />
+        <!-- only carries the phone's own question whether it may (Ask.java) -->
+        <activity
+            android:name=".Ask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Clear" />
         <activity

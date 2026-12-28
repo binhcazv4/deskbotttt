@@ -53,8 +53,21 @@ pub fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
     Err("máy chủ không chịu xem ảnh".into())
 }
 
+/// The service is made to describe a picture in Chinese, whatever it is asked in
+/// Vietnamese. Told in Chinese to answer the question and nothing else, it does
+/// that, in Vietnamese. (All of it tried on the real one)
+fn put(q: &str) -> String {
+    let l = q.to_lowercase();
+    let any = |w: &[&str]| w.iter().any(|w| l.contains(w));
+    if any(&["nguyên văn", "chép lại", "từng chữ", "đọc đúng"]) && !any(&["dịch", "tóm tắt", "nghĩa"]) {
+        return format!("只输出图片中的文字原文，每行一条，不要任何描述。要求：{q}");
+    }
+    format!("只输出对问题的回答，不要任何多余的描述，不要用中文回答。回答必须用越南语，引用图片里的文字时保留原文。问题：{q}")
+}
+
 /// (the status, words for it)
 fn send(url: &str, token: &str, jpeg: &[u8], question: &str) -> Result<String, (u16, String)> {
+    let question = put(question);
     let (mac, uid) = crate::voice::identity();
     let b = "----deskbot7MA4YWxkTrZu0gW";
     let mut body = Vec::with_capacity(jpeg.len() + 512);
@@ -83,6 +96,45 @@ fn words(t: &str) -> Option<String> {
     }
     let s = ["text", "response", "result", "content", "answer", "message"].iter().find_map(|k| v[*k].as_str().or(v["data"][*k].as_str())).map(str::trim);
     s.or(v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| v.is_object().then(|| t.into()))
+}
+
+/// A picture made smaller, four bytes a pixel, `line` bytes from one line to the
+/// next: each new pixel is what lies under it, so that small letters stay letters
+pub fn shrink(from: &[u8], line: usize, (w, h): (usize, usize), to: &mut [u8], to_line: usize, (tw, th): (usize, usize)) {
+    // (how much of which old ones, in 256ths; the last ones of each make it whole)
+    let under = |n: usize, of: usize| -> Vec<(usize, Vec<u32>)> {
+        (0..n)
+            .map(|k| {
+                let (a, b) = (k as f64 * of as f64 / n as f64, (k + 1) as f64 * of as f64 / n as f64);
+                let (first, last) = (a as usize, (b.ceil() as usize).min(of));
+                let mut w: Vec<u32> = (first..last).map(|x| (((b.min(x as f64 + 1.0) - a.max(x as f64)) / (b - a)) * 256.0).round() as u32).collect();
+                let more = 256 - w.iter().sum::<u32>() as i32;
+                if let Some(m) = w.iter_mut().max() {
+                    *m = (*m as i32 + more) as u32;
+                }
+                (first, w)
+            })
+            .collect()
+    };
+    let (across, down) = (under(tw, w), under(th, h));
+    let mut sum = vec![0u32; tw * 3];
+    for (y, (first, much)) in down.iter().enumerate() {
+        sum.fill(0);
+        for (k, m) in much.iter().enumerate() {
+            let row = &from[(first + k) * line..][..w * 4];
+            for (s, (x, l)) in sum.chunks_exact_mut(3).zip(&across) {
+                for (p, n) in row[x * 4..].chunks_exact(4).zip(l) {
+                    let n = n * m;
+                    s[0] += u32::from(p[0]) * n;
+                    s[1] += u32::from(p[1]) * n;
+                    s[2] += u32::from(p[2]) * n;
+                }
+            }
+        }
+        for (t, s) in to[y * to_line..][..tw * 4].chunks_exact_mut(4).zip(sum.chunks_exact(3)) {
+            t.copy_from_slice(&[((s[0] + 32768) >> 16) as u8, ((s[1] + 32768) >> 16) as u8, ((s[2] + 32768) >> 16) as u8, 255]);
+        }
+    }
 }
 
 // ---- the camera ------------------------------------------------------------------
@@ -364,6 +416,48 @@ mod tests {
             assert_eq!(words(s).unwrap(), w);
         }
         assert!(words(r#"{"success":false,"message":"no"}"#).is_none() && words("").is_none());
+    }
+
+    #[test]
+    fn asks_so_that_it_answers() {
+        for q in ["Tổng cộng bao nhiêu tiền?", "đọc nguyên văn rồi dịch sang tiếng Việt", "cây gì đây"] {
+            let p = put(q);
+            assert!(p.ends_with(q) && p.contains("越南语"), "{p}");
+        }
+        for q in ["Chép lại nguyên văn mọi chữ trong ảnh", "đọc đúng từng dòng"] {
+            let p = put(q);
+            assert!(p.ends_with(q) && p.contains("文字原文，每行一条"), "{p}");
+        }
+    }
+
+    #[test]
+    fn smaller() {
+        // (all of one colour stays that colour; black and white side by side is grey; padding is not looked at)
+        let (w, h, line) = (1080, 2378, 1088 * 4);
+        let mut s = vec![9u8; line * h];
+        for y in 0..h {
+            for x in 0..w {
+                let c = if x < w / 2 { [200, 100, 50, 0] } else if (x + y) % 2 == 0 { [255; 4] } else { [0; 4] };
+                s[y * line + x * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        let (tw, th) = (720, 1585);
+        let mut t = vec![7u8; (tw * 4 + 16) * th];
+        let begun = Instant::now();
+        shrink(&s, line, (w, h), &mut t, tw * 4 + 16, (tw, th));
+        println!("{:?}", begun.elapsed());
+        for y in [0, 1, 700, th - 1] {
+            let row = &t[y * (tw * 4 + 16)..];
+            assert_eq!(&row[..4], &[200, 100, 50, 255]);
+            assert_eq!(&row[300 * 4..][..4], &[200, 100, 50, 255]);
+            let g = row[600 * 4];
+            assert!((60..196).contains(&g) && row[600 * 4 + 3] == 255, "{g}");
+            assert_eq!(row[tw * 4], 7);
+        }
+        // the same size: the same picture
+        let mut u = vec![0u8; 8 * 4 * 8];
+        shrink(&s, line, (8, 8), &mut u, 32, (8, 8));
+        assert!((0..8).all(|y| (0..8).all(|x| u[y * 32 + x * 4..][..3] == s[y * line + x * 4..][..3])));
     }
 
     #[test]

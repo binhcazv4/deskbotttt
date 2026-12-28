@@ -23,6 +23,10 @@ pub fn tell(e: Ev) {
     if READS.load(Relaxed) && matches!(e, Ev::Tap | Ev::Hold | Ev::Cancel) {
         return HUSH.store(true, Relaxed);
     }
+    // (and while it scrolls by itself: enough of that)
+    if matches!(e, Ev::Tap | Ev::Hold | Ev::Cancel) && crate::phone::still() && !matches!(e, Ev::Cancel) {
+        return line("@NOTE Dừng lướt rồi nha");
+    }
     if let Some(t) = TALK.get() {
         let _ = t.send(e);
     }

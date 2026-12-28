@@ -48,6 +48,8 @@ final class Native {
     /** something happened: "start", "clock", "charging", "notice {..}" (auto.rs) */
     static native void event(String s);
     static native String test(String s);
+    /** a picture of the screen into a smaller one; false: this one cannot be read here */
+    static native boolean shrink(HardwareBuffer from, android.graphics.Bitmap to);
 
     static SurfaceControl layer(SurfaceControl parent, int w, int h) {
         // (a layer made here starts hidden otherwise, unlike one made in C)
@@ -138,6 +140,15 @@ final class Native {
     /** where an answer sounds, and how loud it is there: another echo each time */
     static int way() {
         return Brain.way();
+    }
+
+    /** the number of the microphone that is wanted; 0: the phone chooses. "": it is closed */
+    static int mic(String want) {
+        android.content.Context c = Brain.service();
+        if (c == null) return 0;
+        if (!want.isEmpty()) return Mics.pick(c, want);
+        Mics.done(c);
+        return 0;
     }
 
     /** percent, less than nothing while it is charged */

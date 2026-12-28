@@ -29,8 +29,10 @@ import org.json.JSONObject;
 final class More {
     private More() {}
 
-    private static void may(Context c, String p, String what) {
-        if (c.checkSelfPermission("android.permission." + p) != PackageManager.PERMISSION_GRANTED)
+    /** (what the user asks for brings up the phone's own question; what it looks up by itself does not) */
+    private static void may(Context c, JSONObject j, String p, String what) throws InterruptedException {
+        if (j.optBoolean("ask")) Ask.need(c, what, "android.permission." + p);
+        else if (c.checkSelfPermission("android.permission." + p) != PackageManager.PERMISSION_GRANTED)
             throw new SecurityException("chưa có quyền " + what + ": mở app DeskBot để cấp");
     }
 
@@ -38,20 +40,20 @@ final class More {
     static Object go(Context c, JSONObject j) throws Exception {
         switch (j.getString("a")) {
             case "people":
-                return people(c, j.optString("name"));
+                return people(c, j);
             case "call":
-                may(c, "CALL_PHONE", "gọi điện");
+                may(c, j, "CALL_PHONE", "gọi điện");
                 Hands.start(c, new Intent(Intent.ACTION_CALL, Uri.fromParts("tel", j.getString("number"), null)));
                 return new JSONObject().put("calling", j.getString("number"));
             case "sms": {
-                may(c, "SEND_SMS", "gửi tin nhắn");
+                may(c, j, "SEND_SMS", "gửi tin nhắn");
                 SmsManager m = c.getSystemService(SmsManager.class);
                 ArrayList<String> parts = m.divideMessage(j.getString("text"));
                 m.sendMultipartTextMessage(j.getString("number"), null, parts, null, null);
                 return new JSONObject().put("sent_to", j.getString("number"));
             }
             case "events":
-                return events(c, j.getLong("from"), j.getLong("to"));
+                return events(c, j, j.getLong("from"), j.getLong("to"));
             case "event":
                 return event(c, j);
             case "launch":
@@ -77,6 +79,12 @@ final class More {
                 if (a == null || a.getShowIntent() != null && c.getPackageName().equals(a.getShowIntent().getCreatorPackage())) return 0L;
                 return a.getTriggerTime();
             }
+            case "where":
+                return Where.go(c);
+            case "mics":
+                return Mics.list(c);
+            case "names":
+                return names(c, j.getJSONArray("uids"));
             case "usage":
                 return usage(c, j.getLong("from"), j.getLong("to"));
             case "opened":
@@ -107,6 +115,26 @@ final class More {
         } catch (PackageManager.NameNotFoundException e) {
             return null;
         }
+    }
+
+    /** whose uid that is: "" for the banks' and those without a name */
+    private static JSONObject names(Context c, JSONArray uids) throws Exception {
+        PackageManager m = c.getPackageManager();
+        JSONArray r = new JSONArray();
+        for (int i = 0; i < uids.length(); i++) {
+            String name = "";
+            String[] l = m.getPackagesForUid(uids.getInt(i));
+            for (int k = 0; l != null && k < l.length && name.isEmpty(); k++) {
+                if (Reach.closed(l[k])) break;
+                try {
+                    name = m.getApplicationLabel(m.getApplicationInfo(l[k], 0)).toString();
+                } catch (PackageManager.NameNotFoundException e) {
+                    // (gone meanwhile)
+                }
+            }
+            r.put(name);
+        }
+        return new JSONObject().put("names", r);
     }
 
     private static String home(Context c) {
@@ -162,9 +190,9 @@ final class More {
         return new JSONObject().put("apps", r);
     }
 
-    private static JSONObject people(Context c, String name) throws Exception {
-        may(c, "READ_CONTACTS", "danh bạ");
-        String q = Hands.flat(name);
+    private static JSONObject people(Context c, JSONObject j) throws Exception {
+        may(c, j, "READ_CONTACTS", "danh bạ");
+        String q = Hands.flat(j.optString("name"));
         JSONArray good = new JSONArray(), some = new JSONArray();
         if (q.isEmpty()) throw new IllegalArgumentException("tên ai?");
         try (Cursor r = c.getContentResolver().query(Phone.CONTENT_URI, new String[] {Phone.DISPLAY_NAME, Phone.NUMBER}, null, null, Phone.DISPLAY_NAME)) {
@@ -180,8 +208,8 @@ final class More {
         return new JSONObject().put("people", l);
     }
 
-    private static JSONObject events(Context c, long from, long to) throws Exception {
-        may(c, "READ_CALENDAR", "lịch");
+    private static JSONObject events(Context c, JSONObject j, long from, long to) throws Exception {
+        may(c, j, "READ_CALENDAR", "lịch");
         Uri.Builder u = CalendarContract.Instances.CONTENT_URI.buildUpon();
         ContentUris.appendId(u, from);
         ContentUris.appendId(u, to);
@@ -196,7 +224,7 @@ final class More {
     }
 
     private static JSONObject event(Context c, JSONObject j) throws Exception {
-        may(c, "WRITE_CALENDAR", "lịch");
+        may(c, j, "WRITE_CALENDAR", "lịch");
         long id = -1;
         try (Cursor r = c.getContentResolver().query(CalendarContract.Calendars.CONTENT_URI, new String[] {CalendarContract.Calendars._ID},
                 CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + ">=" + CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR + " AND "

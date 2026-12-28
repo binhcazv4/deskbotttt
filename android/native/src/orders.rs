@@ -28,6 +28,10 @@ pub enum About {
     Plans,
     Alarm,
     Usage,
+    /// where the user is
+    Here,
+    /// which apps the battery went to, and DeskBot itself
+    Hungry,
     /// what it can do
     Help,
 }
@@ -59,6 +63,8 @@ pub enum Order {
     Be(Option<(&'static str, String)>),
     /// when this happens (notes::EVENTS), a ring with these words; only the next time?
     Waits(&'static str, String, bool),
+    /// it lies still until it is touched
+    Doze,
     Many(Vec<Order>),
 }
 
@@ -336,8 +342,23 @@ fn many(s: &str, now: i64) -> Option<Order> {
     Some(Order::Many(out))
 }
 
-#[allow(clippy::too_many_lines)]
+/// "tao", "mày": the same two as "t" and "m"
+fn us(s: &str) -> String {
+    s.split(' ')
+        .map(|w| match w.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()) {
+            "tao" | "tôi" | "tui" | "tớ" => "t",
+            "mày" | "mầy" | "mi" => "m",
+            _ => w,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 fn one(s: &str, now: i64) -> Option<Order> {
+    single(s, now).or_else(|| Some(us(s)).filter(|u| u != s).and_then(|u| single(&u, now)))
+}
+
+#[allow(clippy::too_many_lines)]
+fn single(s: &str, now: i64) -> Option<Order> {
     let s = s.trim();
     let t = Text::new(s);
     let mut k = 0;
@@ -377,6 +398,10 @@ fn one(s: &str, now: i64) -> Option<Order> {
     }
     if let Some(n) = CHAT.iter().position(|c| whole(c.0)) {
         return Some(Order::Chat(n));
+    }
+    // ("tắt mày đi")
+    if crate::chat::off(s) && !whole(&["nằm im", "ngồi yên"]) {
+        return Some(Order::Doze);
     }
 
     // ---- the computer: "máy tính âm lượng 30", "mở brave trên máy tính"
@@ -650,8 +675,46 @@ fn one(s: &str, now: i64) -> Option<Order> {
     if let Some(n) = at(&["mở bản đồ", "bản đồ", "tìm trên bản đồ"]) {
         return launch("map", about(n));
     }
-    if whole(&["đang ở đâu", "t đang ở đâu", "đây là đâu", "t ở đâu"]) {
-        return launch("map", String::new());
+    if whole(&["đang ở đâu", "t đang ở đâu", "đây là đâu", "đây là chỗ nào", "t ở đâu", "đang đứng ở đâu", "t đang đứng ở đâu", "t đứng ở đâu", "chỗ này là đâu", "chỗ này là chỗ nào", "vị trí của t", "vị trí hiện tại", "xem vị trí", "địa chỉ chỗ này", "địa chỉ ở đây", "t đang ở chỗ nào", "t lạc rồi", "lạc rồi"]) {
+        return Some(Order::Tell(About::Here));
+    }
+
+    // ---- it scrolls by itself: "mở tiktok lên lướt tự động", "lướt fb hộ t 10 phút", "dừng lướt"
+    if some(&["lướt"]) && !asks {
+        if some(&["dừng lướt", "ngừng lướt", "thôi lướt", "đừng lướt", "khỏi lướt", "hết lướt", "ngưng lướt", "tắt lướt", "không lướt"]) {
+            return Some(Order::Tool("self.phone.screen", json!({"action": "stop"}), "Ừ, thôi lướt".into()));
+        }
+        let app = APPS.iter().find(|a| some(&[a.0]));
+        if app.is_some() || some(&["tự lướt", "lướt tự động", "tự động lướt", "lướt hộ", "lướt giúp", "lướt giùm", "lướt cho t", "lướt tiếp", "lướt giùm t"]) || whole(&["lướt đi", "lướt"]) {
+            // (seconds are from one to the next, minutes how long)
+            let long = when::lasts(s).map(|l| l.0);
+            let mut a = json!({"action": "auto"});
+            if let Some(n) = long.filter(|n| *n < 60) {
+                a["each"] = json!(n);
+            } else if let Some(n) = long {
+                a["minutes"] = json!(n / 60);
+            }
+            let say = format!("Rồi, t lướt{}. Chạm t là dừng", long.filter(|n| *n >= 60).map_or(String::new(), |n| format!(" {}", when::length(n))));
+            let go = Order::Tool("self.phone.screen", a, say);
+            return Some(match app {
+                Some(a) => Order::Many(vec![Order::Tool("self.phone.app", json!({"action": "open", "name": a.1}), String::new()), go]),
+                None => go,
+            });
+        }
+    }
+
+    // ---- its ears
+    if some(&["phát lại giọng", "nghe lại giọng", "mở lại giọng", "lại cái giọng", "phát lại tiếng t", "phát lại lời t", "phát lại câu t"]) {
+        return tool("self.talk", json!({"action": "replay"}), "Nghe đi");
+    }
+    if some(&["mic", "micro", "mi crô"]) && t.b.len() < k + 9 {
+        if asks || some(&["mic nào", "mic gì", "xem mic", "micro nào"]) && !some(&["đổi", "dùng", "chuyển"]) {
+            return tool("self.talk", json!({"action": "mics"}), "");
+        }
+        let which = if some(&["bluetooth"]) { Some("bluetooth") } else if some(&["tai nghe", "usb", "có dây"]) { Some("headset") } else if some(&["sau", "lưng", "trên", "sau lưng"]) { Some("back") } else if some(&["dưới", "trước", "miệng"]) { Some("bottom") } else if some(&["tự động", "tự chọn", "mặc định", "như cũ", "bình thường"]) { Some("auto") } else { None };
+        if which.is_some() || some(&["đổi mic", "đổi micro", "chuyển mic", "mic khác", "mic ngoài", "dùng mic", "đổi sang mic"]) {
+            return tool("self.talk", which.map_or(json!({"action": "mic"}), |w| json!({"action": "mic", "which": w})), "");
+        }
     }
     let on_map = t.has_any(&["trên bản đồ", "trên map", "trên google map"]);
     if on_map.is_some() || t.has_any(&["gần đây", "gần nhất", "quanh đây", "gần chỗ t", "gần t"]).is_some_and(|x| x.0 > k) && NEAR.iter().any(|w| t.has(w).is_some()) && t.b.len() < k + 11 {
@@ -664,6 +727,9 @@ fn one(s: &str, now: i64) -> Option<Order> {
     }
 
     // ---- what it knows
+    if some(&["tốn", "ngốn", "hao", "ăn", "uống", "tụt"]) && some(&["pin"]) && t.b.len() < k + 11 && (asks || some(&["app nào", "cái gì", "cái nào", "sao", "xem", "bao nhiêu"])) || some(&["pin tiêu thụ của m", "m xài bao nhiêu pin", "m dùng bao nhiêu pin", "mày xài bao nhiêu pin", "mày dùng bao nhiêu pin"]) {
+        return Some(Order::Tell(About::Hungry));
+    }
     if whole(&["pin", "xem pin"]) || some(&["pin"]) && some(&["bao nhiêu", "còn", "mấy phần trăm", "mấy"]) && short {
         return Some(Order::Tell(About::Battery));
     }
@@ -865,7 +931,15 @@ fn tell(a: About) -> String {
             }
             Err(e) => e,
         },
-        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, dịch cái này, kể chuyện ma, phiên dịch tiếng Anh, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
+        About::Here => crate::phone::here(),
+        About::Hungry => match tools::run("self.phone.usage", &json!({"what": "battery"})) {
+            Ok(v) => {
+                let l: Vec<&str> = v["apps"].as_array().into_iter().flatten().filter_map(Value::as_str).take(3).collect();
+                format!("T ăn có {}. Ngốn nhất: {}", v["deskbot"].as_str().unwrap_or("?"), l.join(", "))
+            }
+            Err(e) => format!("Không xem được: {e}"),
+        },
+        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, t đang ở đâu, lướt tiktok hộ t, app nào tốn pin, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, dịch cái này, kể chuyện ma, phiên dịch tiếng Anh, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
     }
 }
 
@@ -878,6 +952,10 @@ fn result(name: &str, v: &Value) -> String {
             act::card("Máy tính", if name.ends_with("stats") { "tình trạng" } else { "đang mở" }, &text, "ok");
             String::new()
         }
+        "self.talk" => match v["mics"].as_array() {
+            Some(l) => format!("Có: {}. Đang dùng: {}", l.iter().filter_map(Value::as_str).filter_map(|m| m.split_once(": ").map(|m| m.1)).collect::<Vec<_>>().join("; "), v["now"].as_str().and_then(|m| m.split_once(": ")).map_or("", |m| m.1)),
+            None => v["mic"].as_str().map_or(String::new(), |m| format!("Rồi, từ giờ nghe bằng {m}")),
+        },
         "self.automation" => {
             let l: Vec<&str> = v["automations"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             if l.is_empty() {
@@ -925,6 +1003,12 @@ fn run(o: Order) -> String {
             String::new()
         }
         Order::Tell(a) => tell(a),
+        Order::Doze => {
+            wits::face("@THOUGHT Ừ, t nằm im đây. Cần thì chạm");
+            std::thread::sleep(Duration::from_millis(3500));
+            wits::face(&format!("@DOZE {}", crate::voice::DOZE));
+            String::new()
+        }
         Order::Louder(by) => match tools::hands() {
             Ok(h) => {
                 let to = (h.volume(None).unwrap_or(40) + by).clamp(0, 100);
@@ -1181,6 +1265,24 @@ mod tests {
             ("ai nhắn vậy", other(Order::Tell(About::News))),
             ("xem hẹn", other(Order::Tell(About::Plans))),
             ("nay t dùng máy bao lâu", other(Order::Tell(About::Usage))),
+            // (what was asked of it in the night, and it could not)
+            ("tao đang đứng ở đâu", other(Order::Tell(About::Here))),
+            ("đây là đâu", other(Order::Tell(About::Here))),
+            ("mày tốn bao nhiêu pin", other(Order::Tell(About::Hungry))),
+            ("app nào ngốn pin nhất", other(Order::Tell(About::Hungry))),
+            ("Check phần trăm pin tiêu thụ của mày", other(Order::Tell(About::Hungry))),
+            ("còn bao nhiêu pin", other(Order::Tell(About::Battery))),
+            ("dừng lướt đi", tool("self.phone.screen", json!({"action": "stop"}))),
+            ("lướt hộ t đi", tool("self.phone.screen", json!({"action": "auto"}))),
+            ("tự lướt 20 giây một lần", tool("self.phone.screen", json!({"action": "auto", "each": 20}))),
+            ("Mày thử phát lại cái giọng tao xem nào", tool("self.talk", json!({"action": "replay"}))),
+            ("phát lại giọng tao đi", tool("self.talk", json!({"action": "replay"}))),
+            ("đổi mic đi", tool("self.talk", json!({"action": "mic"}))),
+            ("dùng mic sau lưng", tool("self.talk", json!({"action": "mic", "which": "back"}))),
+            ("đổi sang mic tai nghe", tool("self.talk", json!({"action": "mic", "which": "headset"}))),
+            ("đang dùng mic nào", tool("self.talk", json!({"action": "mics"}))),
+            ("Thôi đi ngủ đi", other(Order::Doze)),
+            ("tắt mày đi", other(Order::Doze)),
             ("m làm được gì", other(Order::Tell(About::Help))),
             ("dịch cái này giúp t", other(Order::See("back", "dịch cái này giúp t".into()))),
             ("cai gi day", other(Order::See("back", "cai gi day".into()))),

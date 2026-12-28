@@ -9,7 +9,9 @@ use crate::{chat, conf, opus, roles};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
@@ -49,6 +51,67 @@ pub enum Ev {
     Deaf(u32, String),
     /// a tool has finished: session, answer
     Reply(String, Value),
+}
+
+/// What a tool wants of the talk it was called in
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Wish {
+    /// the user's own voice, as the server got it: so many sentences ago
+    Replay(usize),
+    /// after this answer it does not listen any more
+    End,
+    /// the same, and it lies still for a while
+    Doze,
+    /// another microphone was chosen
+    Mic,
+}
+static WISHES: Mutex<Vec<Wish>> = Mutex::new(Vec::new());
+pub fn wish(w: Wish) {
+    WISHES.lock().unwrap().push(w);
+}
+/// so many sentences can be played back now
+pub static TAPED: AtomicUsize = AtomicUsize::new(0);
+/// so many seconds it lies still when it was told off
+pub const DOZE: u32 = 30 * 60;
+
+/// What the server was given to hear, packet by packet, and whether somebody
+/// spoke in it: only for as long as a talk goes on
+#[derive(Default)]
+struct Tape {
+    now: VecDeque<(Vec<u8>, bool)>,
+    /// the last sentences, the newest first
+    said: VecDeque<Vec<Vec<u8>>>,
+}
+impl Tape {
+    /// 20 s of one sentence, so many sentences
+    const LONG: usize = 20_000 / 60;
+    const MOST: usize = 3;
+    fn keep(&mut self, p: &[u8], speech: bool) {
+        if self.now.len() >= Self::LONG {
+            self.now.pop_front();
+        }
+        self.now.push_back((p.to_vec(), speech));
+    }
+    /// a sentence was understood: without the quiet around it
+    fn cut(&mut self) {
+        let l = std::mem::take(&mut self.now);
+        if let (Some(a), Some(b)) = (l.iter().position(|p| p.1), l.iter().rposition(|p| p.1)) {
+            self.said.push_front(l.into_iter().take(b + 6).skip(a.saturating_sub(5)).map(|p| p.0).collect());
+            self.said.truncate(Self::MOST);
+        }
+        TAPED.store(self.said.len(), Ordering::Relaxed);
+    }
+    /// at this rate; none: nobody said so much
+    fn play(&self, n: usize, rate: u32) -> Option<Vec<i16>> {
+        let mut dec = opus::Decoder::new(rate).ok()?;
+        let mut pcm = vec![0i16; rate as usize * 12 / 100];
+        let mut out = Vec::new();
+        for p in self.said.get(n)? {
+            let k = dec.decode(p, &mut pcm).ok()?;
+            out.extend_from_slice(&pcm[..k]);
+        }
+        Some(out)
+    }
 }
 
 /// What the talk needs of the device
@@ -176,7 +239,7 @@ impl Agc {
 
 /// The last things the server understood, and how loud it was: for "it hears
 /// something else" (`test heard`). Only in memory, never sent anywhere.
-static HEARD: std::sync::Mutex<VecDeque<String>> = std::sync::Mutex::new(VecDeque::new());
+static HEARD: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 pub fn note(s: String) {
     let mut h = HEARD.lock().unwrap();
     if h.len() >= 40 {
@@ -458,8 +521,10 @@ pub struct Voice<B: Body> {
     /// this question, and what it said to it so far
     asked: String,
     answer: String,
-    /// the user said goodbye
+    /// the user said goodbye; and wants it to be quiet for a while
     bye: bool,
+    doze: bool,
+    tape: Tape,
     /// where what is written down goes to
     pen: Option<Sender<String>>,
     /// shown when it begins to listen
@@ -489,7 +554,7 @@ enum End {
 impl<B: Body> Voice<B> {
     pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
         let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(ears::MARGIN);
-        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, pen: None, hint: String::new(), later: None }
+        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, doze: false, tape: Tape::default(), pen: None, hint: String::new(), later: None }
     }
 
     pub fn run(&mut self) {
@@ -510,17 +575,25 @@ impl<B: Body> Voice<B> {
             };
             // (a server that hangs up at the first word is asked once more)
             for turn in 0..2 {
-                self.bye = false;
+                (self.bye, self.doze) = (false, false);
+                WISHES.lock().unwrap().clear();
                 let r = self.talk(how);
                 self.shut();
                 self.body.focus(false);
                 self.diary();
+                self.tape = Tape::default();
+                TAPED.store(0, Ordering::Relaxed);
                 match r {
                     Ok(End::Lost(true)) if turn == 0 && how != How::Hold => {
                         conf::set(&[("ws_token", None)]);
                         continue;
                     }
-                    Ok(_) => self.body.face("READY"),
+                    Ok(_) => {
+                        self.body.face("READY");
+                        if self.doze {
+                            self.body.face(&format!("@DOZE {DOZE}"));
+                        }
+                    }
                     Err(e) => {
                         self.body.log(&format!("talk: {e}"));
                         self.body.face("ERROR");
@@ -575,7 +648,7 @@ impl<B: Body> Voice<B> {
         let _ = std::thread::Builder::new().name("connect".into()).spawn(move || {
             let _ = tx.send(connect(&ota, how != How::Write));
         });
-        let mut early: VecDeque<Vec<i16>> = VecDeque::new();
+        let mut early: VecDeque<(Vec<i16>, bool)> = VecDeque::new();
         let mut agc = Agc::default();
         let mut released = false;
         let link = loop {
@@ -591,7 +664,7 @@ impl<B: Body> Voice<B> {
                     if early.len() >= EARLY {
                         early.pop_front();
                     }
-                    early.push_back(f);
+                    early.push_back((f, agc.speech));
                 }
                 Ok(Ev::Deaf(n, e)) if n == self.n => return Err(e),
                 Ok(Ev::Tap | Ev::Cancel) => return Ok(End::Over),
@@ -640,7 +713,7 @@ impl<B: Body> Voice<B> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, how: How, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc) -> Result<End, String> {
+    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, how: How, released: bool, early: VecDeque<(Vec<i16>, bool)>, mut agc: Agc) -> Result<End, String> {
         let hold = how == How::Hold;
         let mut enc = opus::Encoder::new()?;
         let mut dec = opus::Decoder::new(rate)?;
@@ -657,8 +730,8 @@ impl<B: Body> Voice<B> {
         let mut open = !released;
         let mut said = early.len();
         listen(&mut ws, "start", if hold { "manual" } else { "auto" })?;
-        for f in early {
-            ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+        for (f, speech) in early {
+            self.give(&mut ws, &mut enc, &f, speech)?;
         }
         let mut waiting: Option<Instant> = None;
         if released {
@@ -729,8 +802,10 @@ impl<B: Body> Voice<B> {
                                 self.ears.known(voice.0 / voice.1);
                             }
                             voice = (0.0, 0.0);
+                            self.tape.cut();
                             self.diary();
                             self.bye = chat::bye(&t);
+                            self.doze = chat::off(&t);
                             roles::goes_on();
                             // (it does not listen while it thinks)
                             waiting = Some(last);
@@ -795,7 +870,11 @@ impl<B: Body> Voice<B> {
                             // (what a tool does takes its time, and so does what it says to that)
                             waiting = waiting.map(|_| last);
                             match self.body.mcp(&m["payload"], &sid) {
-                                Some(p) => send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?,
+                                Some(p) => {
+                                    let long = self.wishes(&mut out, rate, talk)?;
+                                    waiting = waiting.map(|_| last + long);
+                                    send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
+                                }
                                 // (Ev::Reply comes, late as it may be)
                                 None => waiting = waiting.map(|_| last + Duration::from_secs(crate::tools::LONG)),
                             }
@@ -855,7 +934,7 @@ impl<B: Body> Voice<B> {
                 if self.on && self.ears.begun() {
                     for mut f in self.ears.take() {
                         agc.process(&mut f);
-                        ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                        self.give(&mut ws, &mut enc, &f, agc.speech)?;
                     }
                 } else if self.on {
                     tail = 3;
@@ -909,7 +988,7 @@ impl<B: Body> Voice<B> {
                             self.body.face("LISTENING");
                             for mut f in self.ears.take() {
                                 agc.process(&mut f);
-                                ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                                self.give(&mut ws, &mut enc, &f, agc.speech)?;
                             }
                             continue;
                         }
@@ -929,7 +1008,7 @@ impl<B: Body> Voice<B> {
                             loud = loud.max(l);
                             voice = (voice.0 + raw, voice.1 + 1.0);
                         }
-                        ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                        self.give(&mut ws, &mut enc, &f, agc.speech)?;
                         said += 1;
                     }
                     // (while it is not its turn it can do without)
@@ -941,7 +1020,8 @@ impl<B: Body> Voice<B> {
                     }
                     Ev::Tap | Ev::Hold | Ev::Cancel if how == How::Write => return Ok(End::Over),
                     Ev::Reply(s, p) if s == sid => {
-                        waiting = waiting.map(|_| Instant::now());
+                        let long = self.wishes(&mut out, rate, talk)?;
+                        waiting = waiting.map(|_| Instant::now() + long);
                         send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
                     }
                     Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() || turn => {
@@ -996,6 +1076,38 @@ impl<B: Body> Voice<B> {
                 }
             }
         }
+    }
+
+    fn give(&mut self, ws: &mut Ws, enc: &mut opus::Encoder, f: &[i16], speech: bool) -> Result<(), String> {
+        let p = enc.encode(f)?;
+        self.tape.keep(&p, speech);
+        ws.send(Message::binary(p)).map_err(|e| format!("ws: {e}"))
+    }
+
+    /// what a tool that has just finished wants; how long that takes to hear
+    fn wishes(&mut self, out: &mut Option<Box<dyn Out>>, rate: u32, talk: bool) -> Result<Duration, String> {
+        let mut long = Duration::ZERO;
+        for w in std::mem::take(&mut *WISHES.lock().unwrap()) {
+            match w {
+                Wish::End => self.bye = true,
+                Wish::Doze => (self.bye, self.doze) = (true, true),
+                // (it is opened again when it is needed next)
+                Wish::Mic => self.shut(),
+                Wish::Replay(n) => {
+                    let Some(pcm) = self.tape.play(n, rate) else { continue };
+                    if out.is_none() {
+                        *out = Some(self.begin(rate, talk)?);
+                    }
+                    if let Some(o) = out {
+                        // (a breath before what it says to it)
+                        o.push(&pcm);
+                        o.push(&vec![0; rate as usize / 3]);
+                    }
+                    long += Duration::from_millis(pcm.len() as u64 * 1000 / u64::from(rate) + 330);
+                }
+            }
+        }
+        Ok(long)
     }
 
     /// it begins to talk; the microphone stays, for whoever talks over it
@@ -1077,7 +1189,7 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::mpsc::Sender;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[derive(Clone, Default)]
     struct Doll {
@@ -1151,6 +1263,11 @@ mod tests {
         fn focus(&self, _: bool) {}
         fn mcp(&self, m: &Value, s: &str) -> Option<Value> {
             let r = json!({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"text": "xong"}]}});
+            match m["params"]["arguments"]["action"].as_str() {
+                Some("replay") => wish(Wish::Replay(0)),
+                Some("end") => wish(Wish::Doze),
+                _ => {}
+            }
             let takes = self.takes.lock().unwrap().clone().filter(|_| m["method"] == "tools/call");
             let Some((t, tx)) = takes else { return Some(r) };
             let s = s.to_string();
@@ -1371,6 +1488,43 @@ mod tests {
         assert!(crate::eye::explain(&j, "màu gì").is_ok());
         let said = log.lock().unwrap().clone();
         assert!(said.contains(&"vision jpeg cái gì đây".into()) && count(&said, "vision jpeg màu gì") == 2 && !said.iter().any(|s| s.starts_with("listen")), "{said:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plays_back_what_it_heard() {
+        let dir = std::env::temp_dir().join(format!("deskbot-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        conf::set(&[("random", Some("0".into()))]);
+        let (url, log) = serve(crate::mock::Manner { answers: 1, frames: 5, call: Some("{\"name\": \"self.talk\", \"arguments\": {\"action\": \"replay\"}}"), ..Default::default() });
+        let (tx, rx) = channel();
+        // (a loudspeaker that keeps what it is given)
+        let d = Doll::default();
+        mouth(&d, &tx);
+        let times = Times { quiet: Duration::from_millis(500), linger: Duration::from_millis(300), answer: Duration::from_secs(3), open: Duration::from_secs(9), again: Duration::from_millis(150) };
+        let mut v = Voice::new(d.clone(), rx, &url, times, 3);
+        std::thread::spawn(move || v.run());
+        tx.send(Ev::Tap).unwrap();
+        wait("its answer, and it listens again", &d, |l| l.iter().any(|l| l == "@TXT Haha, có ngay đây!") && count(l, "LISTENING") > 1);
+        // the user's own voice came first: eight times 60 ms at least, then the answer behind it
+        let heard = d.heard.lock().unwrap().clone();
+        assert!(heard.len() >= (8 + 5) * 1440 + 8000, "{}", heard.len());
+        let of = |from: usize| level(&heard[from * 1440..][..1440 * 3]);
+        assert!(of(2) > 30 && of(4) > 30, "{} {}", of(2), of(4));
+        assert!(log.lock().unwrap().contains(&"used xong".into()));
+        tx.send(Ev::Cancel).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn told_to_go() {
+        // by its AI, that understood it so; and lies still then
+        let (d, tx, log, dir, _one) = room("off", crate::mock::Manner { answers: 3, frames: 5, text: "ngủ ý của tao là tắt đấy", call: Some("{\"name\": \"self.talk\", \"arguments\": {\"action\": \"end\"}}"), ..Default::default() });
+        tx.send(Ev::Tap).unwrap();
+        wait("it says something, and that was it", &d, |l| count(l, "SPEAKING") == 1 && l.last().unwrap() == &format!("@DOZE {DOZE}"));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!((count(&d.lines.lock().unwrap(), "LISTENING"), count(&log.lock().unwrap(), "hello"), *d.mic.lock().unwrap()), (1, 1, 0));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
