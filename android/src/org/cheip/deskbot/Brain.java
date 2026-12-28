@@ -11,6 +11,9 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,18 +46,41 @@ public final class Brain extends VoiceInteractionService {
     private final AudioDeviceCallback sound = new AudioDeviceCallback() {
         private boolean first = true;
 
-        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] l) {
-            boolean was = first;
-            first = false;
-            if (was) return;
+        private boolean on(AudioDeviceInfo[] l) {
             for (AudioDeviceInfo d : l) {
                 int t = d.getType();
                 if (d.isSink() && (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_USB_HEADSET
-                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
-                    Native.event("headphones");
-                    return;
-                }
+                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLE_HEADSET)) return true;
             }
+            return false;
+        }
+
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] l) {
+            boolean was = first;
+            first = false;
+            if (!was && on(l)) Native.event("headphones");
+        }
+
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] l) {
+            if (on(l) && !on(getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS))) Native.event("headphones_off");
+        }
+    };
+    /** Wi-Fi comes and goes: is this home? (wits.rs) */
+    private final ConnectivityManager.NetworkCallback net = new ConnectivityManager.NetworkCallback() {
+        private String was = "";
+
+        private void now(String s) {
+            if (s.equals(was)) return;
+            was = s;
+            Native.event(s);
+        }
+
+        @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) {
+            now(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi" : "mobile");
+        }
+
+        @Override public void onLost(Network n) {
+            now("offline");
         }
     };
     /** the user allows or forbids the floating window */
@@ -75,6 +101,7 @@ public final class Brain extends VoiceInteractionService {
         f.addAction(Intent.ACTION_BATTERY_LOW);
         registerReceiver(power, f);
         getSystemService(AudioManager.class).registerAudioDeviceCallback(sound, MAIN);
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(net, MAIN);
         Reach.tidy(this);
         Native.event("start");
         getSystemService(AppOpsManager.class).startWatchingMode(
@@ -100,6 +127,7 @@ public final class Brain extends VoiceInteractionService {
         me = null;
         unregisterReceiver(power);
         getSystemService(AudioManager.class).unregisterAudioDeviceCallback(sound);
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(net);
         Stay.set(this, false);
         getSystemService(AppOpsManager.class).stopWatchingMode(allowed);
         if (talks) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);

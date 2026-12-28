@@ -48,7 +48,8 @@ public final class Ring extends NotificationListenerService {
         try {
             String app = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(n.getPackageName(), 0)).toString();
             return new JSONObject().put("app", app).put("title", title).put("text", t.length() > 400 ? t.substring(0, 400) + "…" : t)
-                    .put("minutes_ago", (System.currentTimeMillis() - n.getPostTime()) / 60000).put("can_reply", answer(x) != null);
+                    .put("minutes_ago", (System.currentTimeMillis() - n.getPostTime()) / 60000).put("can_reply", answer(x) != null)
+                    .put("kind", x.category == null ? "" : x.category);
         } catch (Exception e) {
             return null;
         }

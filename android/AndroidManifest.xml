@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- given over adb only: to switch Reach on and off -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- which apps are used, to guess the next one: only when the user allows it in the settings -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- to open an app by its name -->

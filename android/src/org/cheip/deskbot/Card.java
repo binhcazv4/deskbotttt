@@ -171,6 +171,7 @@ final class Card {
         running = null;
         box.removeAllViews();
         head(j.optString("place"), j.optString("title"), GREY);
+        boolean write = j.optBoolean("write");
         boolean secret = j.optBoolean("secret"), edit = j.optBoolean("edit"), hold = j.optBoolean("hold");
         JSONArray opts = j.optJSONArray("opts");
         boolean choose = opts != null && opts.length() > 0;
@@ -183,6 +184,14 @@ final class Card {
         if (secret) {
             Field e = field("", true);
             row.addView(pill("Huỷ", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
+            row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
+            type(e);
+        } else if (write) {
+            Field e = field("", false);
+            e.setHint("Hỏi gì, nhờ gì, hay \"nhắc t 15h…\"");
+            e.setHintTextColor(GREY);
+            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            row.addView(pill("Thôi", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
             row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
             type(e);
         } else if (choose) {

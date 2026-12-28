@@ -71,6 +71,11 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> 
                 if v["state"] == "start" {
                     (heard, answered) = (0, false);
                 }
+                // (typed: it answers at once)
+                if v["state"] == "detect" {
+                    log.lock().unwrap().push(format!("typed {}", w("text")));
+                    answer(&mut ws, how, &w("text"))?;
+                }
             }
             Message::Binary(b) => {
                 if dec.decode(&b, &mut pcm)? != 960 {
@@ -82,31 +87,36 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> 
                 }
                 *left.lock().unwrap() -= 1;
                 answered = true;
-                let mut say = |v: Value| ws.send(Message::text(v.to_string()));
-                say(json!({"type": "stt", "text": "mở nhạc đi"}))?;
-                say(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}}))?;
-                say(json!({"type": "llm", "emotion": "happy", "text": "🙂"}))?;
-                if how.slow {
-                    std::thread::sleep(Duration::from_millis(900));
-                }
-                say(json!({"type": "tts", "state": "start"}))?;
-                let mut enc = opus::Encoder::at(24000)?;
-                let mut n = 0;
-                for text in ["Haha, có ngay đây!", "Nhạc lên rồi nè, muốn đổi bài thì cứ nói t nghe, hoặc chạm vào mặt t một cái là t dừng lại ngay."] {
-                    ws.send(Message::text(json!({"type": "tts", "state": "sentence_start", "text": text}).to_string()))?;
-                    for _ in 0..how.frames {
-                        // syllables: four in a second
-                        let f: Vec<i16> = (0..1440).map(|k| (n + k) as f32 / 24000.0).map(|t| ((t * 1300.0).sin() * 9000.0 * (t * 12.6).sin().max(0.0)) as i16).collect();
-                        n += 1440;
-                        ws.send(Message::binary(enc.encode(&f)?))?;
-                        if how.slow {
-                            std::thread::sleep(Duration::from_millis(57));
-                        }
-                    }
-                }
-                ws.send(Message::text(json!({"type": "tts", "state": "stop"}).to_string()))?;
+                answer(&mut ws, how, "mở nhạc đi")?;
             }
             _ => {}
         }
     }
+}
+
+fn answer(ws: &mut tungstenite::WebSocket<std::net::TcpStream>, how: Manner, to: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut say = |v: Value| ws.send(Message::text(v.to_string()));
+    say(json!({"type": "stt", "text": to}))?;
+    say(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}}))?;
+    say(json!({"type": "llm", "emotion": "happy", "text": "🙂"}))?;
+    if how.slow {
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    say(json!({"type": "tts", "state": "start"}))?;
+    let mut enc = opus::Encoder::at(24000)?;
+    let mut n = 0;
+    for text in ["Haha, có ngay đây!", "Nhạc lên rồi nè, muốn đổi bài thì cứ nói t nghe, hoặc chạm vào mặt t một cái là t dừng lại ngay."] {
+        ws.send(Message::text(json!({"type": "tts", "state": "sentence_start", "text": text}).to_string()))?;
+        for _ in 0..how.frames {
+            // syllables: four in a second
+            let f: Vec<i16> = (0..1440).map(|k| (n + k) as f32 / 24000.0).map(|t| ((t * 1300.0).sin() * 9000.0 * (t * 12.6).sin().max(0.0)) as i16).collect();
+            n += 1440;
+            ws.send(Message::binary(enc.encode(&f)?))?;
+            if how.slow {
+                std::thread::sleep(Duration::from_millis(57));
+            }
+        }
+    }
+    ws.send(Message::text(json!({"type": "tts", "state": "stop"}).to_string()))?;
+    Ok(())
 }

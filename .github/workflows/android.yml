@@ -35,6 +35,20 @@ jobs:
           name: try-mock
           path: android/native/target/debug/examples/mock
 
+  # the phone's own instructions (goo.rs, four at a time) run for real here
+  test-arm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/native
+          key: ace6-test-arm
+          cache-on-failure: true
+      - run: cargo test --manifest-path android/native/Cargo.toml --lib -- goo:: wet:: goo_films:: island::
+
   build:
     runs-on: ubuntu-24.04
     steps:

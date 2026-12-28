@@ -20,6 +20,9 @@ pub mod zoo;
 pub mod island;
 pub mod life;
 pub mod mdns;
+pub mod mind;
+#[allow(dead_code)]
+pub mod moon;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod opus;
@@ -36,9 +39,17 @@ pub mod phone;
 pub mod place;
 pub mod react;
 pub mod ssh;
+#[allow(dead_code)]
+pub mod sums;
 pub mod tools;
+/// (what people type, and when they mean; the same files as in the computer's island)
+#[allow(dead_code)]
+pub mod vi;
 pub mod voice;
 pub mod web;
+#[allow(dead_code)]
+pub mod when;
+pub mod wits;
 
 #[cfg(any(target_os = "android", looked_at))]
 mod audio;
@@ -58,7 +69,7 @@ mod sys;
 mod native {
     use crate::face::{send, Cmd, Way};
     use crate::island::Place;
-    use crate::{act, claude, conf, device, face, java, place, sys, tools};
+    use crate::{act, claude, conf, device, face, java, place, sys, tools, wits};
     use jni::objects::{JClass, JObject, JString};
     use jni::sys::{jboolean, jfloat, jint, jstring};
     use jni::JNIEnv;
@@ -104,10 +115,17 @@ mod native {
 
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_screen(_: JNIEnv, _: JClass, on: jboolean) {
-        act::LIT.store(on != 0, std::sync::atomic::Ordering::Relaxed);
+        let was = act::LIT.swap(on != 0, std::sync::atomic::Ordering::Relaxed);
         send(Cmd::Screen(on != 0));
         if on != 0 {
             claude::lit();
+        }
+        match (was, on != 0) {
+            (true, false) => wits::shut(),
+            (false, true) => {
+                let _ = std::thread::Builder::new().name("wits".into()).spawn(wits::open);
+            }
+            _ => {}
         }
     }
 
@@ -133,7 +151,7 @@ mod native {
     }
 
     /// for tests and for android/pair, over adb: "way auto|gpu|off", "life 0..2 seed",
-    /// "conf name [value]", "key" (the public one), "reach", "tool name {..}", "stat"
+    /// "conf name [value]", "key" (the public one), "reach", "tool name {..}", "event name", "write [text]", "stat"
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_test(mut env: JNIEnv, _: JClass, s: JString) -> jstring {
         let s = java::text(&mut env, &s);
@@ -169,12 +187,23 @@ mod native {
                 tools::handle(&m, |r| sys::log(&format!("tool: {}", r["result"]))).map_or("asked; the answer is in the log".into(), |r| r["result"].to_string())
             }
             (Some("heard"), _) => crate::voice::heard(),
+            // (as if it had happened: "event headphones", "event notice {..}")
+            (Some("event"), Some(_)) => {
+                let e = s.trim_start().strip_prefix("event").unwrap_or("").trim().to_string();
+                let _ = std::thread::Builder::new().name("event".into()).spawn(move || crate::notes::event(&e));
+                "ok".into()
+            }
+            (Some("write"), t) => {
+                let t = t.map(|t| std::iter::once(t).chain(w).collect::<Vec<_>>().join(" "));
+                let _ = std::thread::Builder::new().name("write".into()).spawn(move || t.map_or_else(wits::write, |t| wits::typed(&t)));
+                "ok".into()
+            }
             (Some("stat"), _) => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 send(Cmd::Stat(tx));
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_else(|_| "no answer from the face".into())
             }
-            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, heard, stat".into(),
+            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, event name, write [text], heard, stat".into(),
         };
         env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }

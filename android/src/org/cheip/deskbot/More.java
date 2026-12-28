@@ -1,6 +1,10 @@
 package org.cheip.deskbot;
 
+import android.app.AlarmManager;
+import android.app.AppOpsManager;
 import android.app.SearchManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentUris;
@@ -10,6 +14,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Process;
 import android.provider.CalendarContract;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
 import android.provider.MediaStore;
@@ -66,9 +71,95 @@ final class More {
                 return Reach.go(c, j);
             case "notices":
                 return Ring.go(c, j);
+            case "next_alarm": {
+                AlarmManager.AlarmClockInfo a = c.getSystemService(AlarmManager.class).getNextAlarmClock();
+                // (our own reminders are no alarm that wakes anybody)
+                if (a == null || a.getShowIntent() != null && c.getPackageName().equals(a.getShowIntent().getCreatorPackage())) return 0L;
+                return a.getTriggerTime();
+            }
+            case "usage":
+                return usage(c, j.getLong("from"), j.getLong("to"));
+            case "opened":
+                return opened(c, j.getJSONArray("after"), j.getLong("within"));
             default:
                 return null;
         }
+    }
+
+    // ---- which apps, and when (the user allows it in the settings: Main.java) ----
+
+    static boolean mayWatch(Context c) {
+        return c.getSystemService(AppOpsManager.class).checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.getPackageName())
+                == AppOpsManager.MODE_ALLOWED;
+    }
+
+    private static UsageStatsManager watch(Context c) {
+        if (!mayWatch(c)) throw new SecurityException("chưa có quyền xem app nào đang dùng: mở app DeskBot để cấp");
+        return c.getSystemService(UsageStatsManager.class);
+    }
+
+    /** null: the launcher, the system, ourselves, a bank */
+    private static String label(Context c, String pkg, String home) {
+        PackageManager m = c.getPackageManager();
+        if (pkg.equals(home) || pkg.equals(c.getPackageName()) || Reach.closed(pkg) || m.getLaunchIntentForPackage(pkg) == null) return null;
+        try {
+            return m.getApplicationLabel(m.getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    private static String home(Context c) {
+        android.content.pm.ResolveInfo i = c.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+        return i == null ? "" : i.activityInfo.packageName;
+    }
+
+    /** counted from what came to the front and left it: the system's own sums are for whole days */
+    private static JSONObject usage(Context c, long from, long to) throws Exception {
+        UsageEvents l = watch(c).queryEvents(from, to);
+        UsageEvents.Event e = new UsageEvents.Event();
+        java.util.HashMap<String, Long> sum = new java.util.HashMap<>();
+        String front = null;
+        long since = 0;
+        while (l != null && l.getNextEvent(e)) {
+            int t = e.getEventType();
+            boolean in = t == UsageEvents.Event.ACTIVITY_RESUMED;
+            boolean out = t == UsageEvents.Event.ACTIVITY_PAUSED && e.getPackageName().equals(front) || t == UsageEvents.Event.SCREEN_NON_INTERACTIVE;
+            if (!in && !out) continue;
+            if (front != null) sum.merge(front, e.getTimeStamp() - since, Long::sum);
+            front = in ? e.getPackageName() : null;
+            since = e.getTimeStamp();
+        }
+        if (front != null) sum.merge(front, to - since, Long::sum);
+        String home = home(c);
+        long all = 0;
+        ArrayList<java.util.Map.Entry<String, Long>> best = new ArrayList<>(sum.entrySet());
+        best.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+        JSONArray r = new JSONArray();
+        for (java.util.Map.Entry<String, Long> x : best) {
+            String name = label(c, x.getKey(), home);
+            if (name == null) continue;
+            all += x.getValue();
+            if (r.length() < 8 && x.getValue() >= 60_000) r.put(new JSONObject().put("app", name).put("minutes", x.getValue() / 60_000));
+        }
+        return new JSONObject().put("total", all / 60_000).put("apps", r);
+    }
+
+    /** the first app that was opened within so long after each of these times */
+    private static JSONObject opened(Context c, JSONArray after, long within) throws Exception {
+        UsageStatsManager m = watch(c);
+        String home = home(c);
+        JSONArray r = new JSONArray();
+        for (int i = 0; i < after.length(); i++) {
+            long t = after.getLong(i);
+            UsageEvents l = m.queryEvents(t, t + within);
+            UsageEvents.Event e = new UsageEvents.Event();
+            String name = null;
+            while (name == null && l != null && l.getNextEvent(e))
+                if (e.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) name = label(c, e.getPackageName(), home);
+            r.put(name == null ? "" : name);
+        }
+        return new JSONObject().put("apps", r);
     }
 
     private static JSONObject people(Context c, String name) throws Exception {

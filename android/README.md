@@ -1,12 +1,12 @@
 # DeskBot cho OnePlus Ace 6
 
-Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
+Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện, chạm hai cái để gõ thay vì nói, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
 
 Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi hệ thống Android. Không dùng Gradle, quyền trợ năng chỉ tự bật trong lúc bấm hộ.
 
 ## Mắt
 
-Mắt thường không có con ngươi. Có 198 biểu cảm (`native/src/feel.rs`): 130 kiểu giữ nguyên dáng, 56 kiểu có động tác riêng (`clips.rs`: khinh bỉ, chửi bậy, nổ tung, đuổi ruồi, giả chết...), 12 kiểu mắt nổi tiếng có màu và chảy được từ dạng này sang dạng khác (`sigil.rs`: Sharingan, Rinnegan, Lục Nhãn...). Cái nào hiện ra do `react.rs` chọn: theo từ trong câu, theo cảm xúc của câu trả lời, theo câu người dùng vừa nói, không lặp lại trong 14 lần gần nhất, câu dài thì đổi mặt giữa câu.
+Mắt thường không có con ngươi. Có 421 biểu cảm (`native/src/feel.rs`): 130 kiểu giữ nguyên dáng, 56 kiểu có động tác riêng (`clips.rs`: khinh bỉ, chửi bậy, nổ tung, đuổi ruồi, giả chết...), 12 kiểu mắt nổi tiếng có màu và chảy được từ dạng này sang dạng khác (`sigil.rs`: Sharingan, Rinnegan, Lục Nhãn...), 223 cảnh diễn vẽ bằng nét (`signs.rs` ký hiệu, `shows.rs` cảnh nhỏ, `acts.rs` trò: pháo hoa, né búa, đếm cừu, hít đất, đĩa bay...). Cái nào hiện ra do `react.rs` chọn: theo từ trong câu, theo cảm xúc của câu trả lời, theo câu người dùng vừa nói, không lặp lại trong 14 lần gần nhất, câu dài thì đổi mặt giữa câu.
 
 Cài đặt đổi bằng lời hoặc `test conf`:
 
@@ -16,9 +16,11 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | `hears` 0-20 | lúc nghe: 0 ngẫu nhiên (mặc định), 5 chăm chú, 6 nhún nhảy, 7 dịu, 8 hờn dỗi, 9 buồn ngủ, 10 vểnh tai, 11 hút tiếng, 12 gợn sóng, 13 chống cằm, 14 dí sát, 15 bắp rang, 16 thám tử, 17 ghi chép, 18 tai nghe, 19 phán xét, 20 hai đứa; 1-4 là kiểu cũ |
 | `skin` | hoá thân: `auto` (mặc định, lúc rảnh tự biến vài giây như một cảm xúc) hoặc `none` |
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
+| `hints` 0-2 | tự để ý rồi nhắc bằng chữ, không ra tiếng (mặc định 1, nhiều nhất 10 lần một ngày), xem "Tự để ý" |
+| `voice` 0-1 | trả lời ra tiếng (1) hay chỉ hiện chữ (0); câu gõ thì luôn chỉ hiện chữ |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
-| `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: vài phút một trò, vẫn nhỏ) |
+| `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: một hai phút một trò, vẫn nhỏ; 2: liên tục) |
 | `dark_talk` 0-1 | tắt màn hình vẫn nói chuyện tiếp (mặc định 1) |
 | `city` | nơi ở, cho thời tiết |
 | `tell_apps` | app nào có thông báo thì báo ngay |
@@ -29,9 +31,9 @@ Nó là thú cưng (`pet.rs`): vuốt chậm thì thích, chạm liên tục 4 l
 
 **Lúc không làm gì nó luôn nhỏ.** Trò lúc rảnh (`island.rs`, `Trick`) diễn ngay ở cỡ nhỏ: nháy đôi, nháy một mắt, một nét mặt, mắt hiếm, lặn vào mép rồi hé một mắt, bò dọc mép, thả một giọt rồi hút lại, tách một đứa con. Có app toàn màn hình thì thôi. Nó chỉ to ra khi được gọi, bị chạm hoặc có việc cần báo (và khi `mutter` bật).
 
-**Hoá thân** (`skins.rs`): mèo, chó, Venom, Among Us, ma Boo, slime, cáo chín đuôi, thỏ, ếch, cú, bạch tuộc, rồng con, Vô Diện, Kirby. Thân luôn đen, mắt trắng, chỉ thêm tai, đuôi, miệng và vài chấm màu. Nó tan thành vũng rồi mọc lại thành con mới. Là một kiểu cảm xúc chứ không phải bộ đồ: tự chọn theo tâm trạng, hiện 6-10 giây rồi trở lại hai con mắt; chọc quá thì thành Venom 7 giây; "biến thành mèo đi" thì 12 giây. Lúc nghĩ vẫn là hai giọt nước như cũ.
+**Hoá thân** (`skins.rs`): mèo, chó, Venom, Among Us, ma Boo, slime, cáo chín đuôi, thỏ, ếch, cú, bạch tuộc, rồng con, Vô Diện, Kirby, và 28 con tự nghĩ ra (`zoo.rs`: thú, cây cỏ, tinh linh nhỏ). Thân luôn đen, mắt trắng, chỉ thêm tai, đuôi, miệng và vài chấm màu. Nó tan thành vũng rồi mọc lại thành con mới. Là một kiểu cảm xúc chứ không phải bộ đồ: tự chọn theo tâm trạng, hiện 6-10 giây rồi trở lại hai con mắt; chọc quá thì thành Venom 7 giây; "biến thành mèo đi" thì 12 giây. Lúc nghĩ vẫn là hai giọt nước như cũ.
 
-**Chất lỏng** (`drips.rs`): đổi dáng, bị ném, bị kéo khỏi mép đều để lại giọt nước, giọt tự chạy về nhập lại; kéo ra khỏi mép thì dính thành sợi rồi đứt, đập vào mép thì bẹp và bắn nước.
+**Chất lỏng** (`drips.rs`): đổi dáng, bị ném, bị kéo khỏi mép đều để lại giọt nước, giọt tự chạy về nhập lại; thân là chất lỏng mô phỏng thật bằng hạt (`goo.rs`, tính bốn hạt một lúc bằng NEON); kéo ra khỏi mép thì dính thành sợi rồi đứt, đập vào mép thì bẹp và bắn nước.
 
 Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho hệ thống hiển thị, nên không vẽ khung nào. Lúc nghe, nói hoặc bị kéo thì GPU vẽ trực tiếp. Xong 10 giây thì trả lại bộ nhớ GPU.
 
@@ -41,10 +43,30 @@ Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có kh
 
 `test heard` cho xem những câu cuối máy chủ nghe được, độ to, độ ồn và việc DeskBot đã làm. Chỉ nằm trong bộ nhớ.
 
+## Tự để ý
+
+`wits.rs`, không có gì chạy ngầm: nó chỉ được hỏi lúc mở khoá, lúc có chuyện (cắm sạc, tai nghe, Wi-Fi, thông báo) và lúc mặt đang thức sẵn. Mọi thứ học được nằm trong máy.
+
+- **Buổi sáng**, lần mở khoá đầu: ngủ được bao lâu, lịch, nhắc việc, thời tiết, có mưa thì nhắc áo mưa.
+- **Sắp tới hẹn** trong lịch: nhắc, có địa điểm thì chạm một cái là chỉ đường.
+- **Tin nhắn có hẹn giờ** ("mai 8h cà phê nhé"): chạm một cái là đặt nhắc.
+- **Vắng lâu mới mở máy**: ai gọi nhỡ, ai nhắn.
+- **Đêm**: pin yếu mà chưa cắm sạc, thức khuya mà báo thức sắp réo, mọi hôm có đặt báo thức mà hôm nay quên; ban ngày thì dán mắt 1 tiếng rưỡi liền.
+- **Thói quen**: việc nhờ nó ba hôm cùng giờ, hoặc cứ sau một sự kiện lại nhờ, thì nó xin từ nay tự làm (vẫn hiện thẻ cho xem trước). Nếu cho quyền "xem app nào hay dùng" trong app DeskBot thì cắm tai nghe, về nhà, cắm sạc là nó mời mở đúng app hay mở; ba lần không thèm thì thôi hai tuần.
+- **Về nhà** (nhận ra bằng khoá SSH của máy ở nhà): máy tính đang tắt thì mời bật.
+
+Bong bóng ghi "chạm t" thì chạm là làm; không chạm thì tự biến mất.
+
+**Trí nhớ** (`mind.rs`): bảo nó nhớ gì thì nó nhớ mãi, lần nói chuyện nào cũng biết. Mật khẩu, số thẻ... thì chỉ nằm trong máy, hỏi lại thì hiện lên màn hình chứ không gửi cho máy chủ giọng nói.
+
+**Gõ**: nhắc việc và phép tính thì điện thoại tự làm, không cần mạng; còn lại gửi cho AI, trả lời bằng chữ, không ra tiếng.
+
 ## Việc trên điện thoại
 
+- **Tóm tắt ngày** (`self.brief`), **tính cho đúng** (`self.exact`: phép tính, đổi đơn vị, âm lịch, đếm ngày), **dùng máy bao lâu** (`self.phone.usage`).
+
 - **Internet** (`web.rs`): tìm qua Bing RSS (dự phòng Wikipedia), đọc trang, thời tiết Open-Meteo, tin Google News. Không cần khoá. Không mở địa chỉ trong mạng nhà.
-- **Ghi chú, nhắc việc, tự động** (`notes.rs`): nằm trên điện thoại. Android đánh thức app đúng lúc cần, không có gì chạy ngầm. Việc tự động được xem và chạm một lần lúc tạo.
+- **Ghi chú, nhắc việc, tự động** (`notes.rs`): nằm trên điện thoại. Giờ nói sao cũng hiểu ("thứ sáu tuần sau 7h tối"). Android đánh thức app đúng lúc cần, không có gì chạy ngầm. Việc tự động chạy theo giờ hoặc theo sự kiện (cắm/rút sạc, tai nghe, pin yếu, mở khoá buổi sáng, về nhà, có thông báo của ai đó), được xem và chạm một lần lúc tạo.
 - **Công tắc, danh bạ, gọi, SMS, lịch, thông báo, bấm hộ** (`phone.rs`, `More.java`, `Ring.java`, `Reach.java`). Gọi, nhắn, trả lời và mọi nút kiểu gửi/mua/xoá đều phải chạm xác nhận.
 - **Quyền trợ năng** (`Reach.java`) chỉ bật lúc đang bấm hộ, 25 giây sau tự tắt. Không đọc, không bấm trong app ngân hàng, ví, mật khẩu, hộp thoại xin quyền; không gõ vào ô mật khẩu.
 - **ADB** (`Adb.java`): app nối vào adbd của chính máy (cổng 5555) bằng khoá nằm trong kho khoá của Android. Lần đầu bấm "Nối gỡ lỗi" trong app rồi chọn "Luôn cho phép". Sau khi khởi động lại, app bật gỡ lỗi không dây một lát để mở lại cổng rồi tắt.
@@ -86,6 +108,8 @@ Lần đầu trên điện thoại: chọn DeskBot làm trợ lý mặc định 
 
 ```sh
 cd android/native && cargo test        # có cả thử với sshd thật, bỏ qua nếu máy không có
+adb shell dumpsys activity service org.cheip.deskbot/.Brain test event headphones   # như thể vừa có chuyện đó
+adb shell dumpsys activity service org.cheip.deskbot/.Brain test write 12*3         # như thể vừa gõ
 adb shell dumpsys activity service org.cheip.deskbot/.Brain              # trạng thái
 adb shell dumpsys activity service org.cheip.deskbot/.Brain face SPEAKING
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2

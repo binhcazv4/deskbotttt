@@ -18,7 +18,7 @@ import android.widget.TextView;
 /** What DeskBot still needs from the user, and nothing else. */
 public final class Main extends Activity {
     private TextView text;
-    private Button assistant, over, mic, debug, more, notices;
+    private Button assistant, over, mic, debug, more, notices, watch;
     /** only for what is asked of it; nothing else needs them */
     private static final String[] MORE = {Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS,
             Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR, Manifest.permission.POST_NOTIFICATIONS};
@@ -56,6 +56,16 @@ public final class Main extends Activity {
         notices.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
                 Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, new ComponentName(this, Ring.class).flattenToString())));
         l.addView(notices);
+        watch = new Button(this);
+        watch.setText("Cho xem app nào hay dùng (để đoán ý, chỉ nằm trong máy)");
+        watch.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+            } catch (android.content.ActivityNotFoundException e) {
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+            }
+        });
+        l.addView(watch);
         debug = new Button(this);
         debug.setText("Nối gỡ lỗi (để bấm hộ, đổi Wi-Fi, độ sáng…)");
         debug.setOnClickListener(v -> join());
@@ -98,9 +108,10 @@ public final class Main extends Activity {
         more.setVisibility(all ? View.GONE : View.VISIBLE);
         notices.setVisibility(getSystemService(android.app.NotificationManager.class)
                 .isNotificationListenerAccessGranted(new ComponentName(this, Ring.class)) ? View.GONE : View.VISIBLE);
+        watch.setVisibility(More.mayWatch(this) ? View.GONE : View.VISIBLE);
         debug.setVisibility(Adb.mayWrite(this) ? View.GONE : View.VISIBLE);
         text.setText(on && hears && floats
-                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nGiữ yên: nói tới khi thả.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
+                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nChạm hai cái: gõ thay vì nói.\nGiữ yên: nói tới khi thả.\nBong bóng ghi \"chạm t\": chạm là nó làm.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
                 : "DeskBot còn cần:");
     }
 

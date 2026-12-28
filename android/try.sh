@@ -52,6 +52,29 @@ fits() { # the live layer is as small as the head: Android gives other apps no t
 	echo "        (live: ${l:-} ${t:-} ${r:-} ${b:-}, pad: ${pl:-} ${pt:-} ${pr:-} ${pb:-})"; is "$1" 0
 }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
+# the cards (Card.java)
+tool() { adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
+card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
+wait_card() { for _ in $(seq "${2:-60}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
+asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
+press() { # what stands on it, how long
+	local p w; p=$(card | grep -oE "\[$1\] -?[0-9]+ -?[0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
+	# (where the window is: over a keyboard it is moved without being told)
+	adb shell dumpsys window windows > $O/windows.txt
+	w=$(awk '/Window #.*DeskBot card}/ {on = 1} on && match($0, / frame=\[[0-9]+,[0-9]+/) {print substr($0, RSTART + 8, RLENGTH - 8); exit}' $O/windows.txt | tr , ' ')
+	read -r px py wx wy <<<"$p $w"
+	[ -n "$wy" ] || { is "there is a button $1" 0; return; }
+	p="$((px + wx)) $((py + wy))"
+	if [ -n "${2:-}" ]; then adb shell input swipe $p $p "$2"; else adb shell input tap $p; fi
+}
+keys() { # the keyboard comes by itself
+	for _ in $(seq 25); do
+		adb shell dumpsys window windows > $O/windows.txt
+		awk '/Window #/ {on = /InputMethod}/} on && /isVisible=true/ {f = 1} END {exit !f}' $O/windows.txt && { is "$1" 1; sleep 0.7; return; }
+		sleep 0.3
+	done
+	is "$1" 0
+}
 IFS=x read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 X=$((W - 12)) Y=$((H * 58 / 100))
 
@@ -140,10 +163,14 @@ adb shell input swipe $X $Y $X $Y 6000 & SW=$!
 soon "a finger that stays: it listens" "mood Listen" 15; wait $SW
 soon "let go: it thinks" "mood (Think|Show)"
 say face @STOP; wait_for "mood Idle"
+say test write "mai thứ mấy"; soon "typed: it answers" "mood Speak.*words true"; pic 16-typed
+adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
+grep -q "$A" $O/focus.txt && is "and is only read" 0 || is "and is only read" 1
+wait_for "mood Idle" 60
 # (it reads what it was sent only when its own sentence is over)
 for _ in $(seq 50); do grep -qx "listen stop manual" $O/mock.txt && break; sleep 0.4; done
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
-for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do
+for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "typed mai thứ mấy" "mcp"; do
 	grep -qx "$l" $O/mock.txt && is "the server heard: $l" 1 || is "the server heard: $l" 0
 done
 grep -E "DeskBot.*(mic|speaker|talk|ws):" $O/log.txt | sed 's/^.*DeskBot *([ 0-9]*): /        /'
@@ -204,28 +231,6 @@ done
 adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/        /' $O/state.txt
 [ "$(grep -c ": ok" $O/state.txt)" = 3 ] && is "it reaches all three" 1 || is "it reaches all three" 0
 
-tool() { adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
-card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
-wait_card() { for _ in $(seq "${2:-60}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
-asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
-press() { # what stands on it, how long
-	local p w; p=$(card | grep -oE "\[$1\] -?[0-9]+ -?[0-9]+" | head -1 | grep -oE "[0-9]+ [0-9]+$")
-	# (where the window is: over a keyboard it is moved without being told)
-	adb shell dumpsys window windows > $O/windows.txt
-	w=$(awk '/Window #.*DeskBot card}/ {on = 1} on && match($0, / frame=\[[0-9]+,[0-9]+/) {print substr($0, RSTART + 8, RLENGTH - 8); exit}' $O/windows.txt | tr , ' ')
-	read -r px py wx wy <<<"$p $w"
-	[ -n "$wy" ] || { is "there is a button $1" 0; return; }
-	p="$((px + wx)) $((py + wy))"
-	if [ -n "${2:-}" ]; then adb shell input swipe $p $p "$2"; else adb shell input tap $p; fi
-}
-keys() { # the keyboard comes by itself
-	for _ in $(seq 25); do
-		adb shell dumpsys window windows > $O/windows.txt
-		awk '/Window #/ {on = /InputMethod}/} on && /isVisible=true/ {f = 1} END {exit !f}' $O/windows.txt && { is "$1" 1; sleep 0.7; return; }
-		sleep 0.3
-	done
-	is "$1" 0
-}
 N=0
 says() { # name, what the tool answers
 	local n
@@ -281,12 +286,26 @@ tool self.phone.app '{"action":"open","name":"settings"}'; says "it opens an app
 top | grep -qi settings && is "it is there" 1 || { is "it is there" 0; top; }
 tool self.phone.app '{"action":"home"}'; says "home" "ok"; sleep 1; top | grep -qi settings && is "and home" 0 || is "and home" 1
 tool self.phone.alarm '{"action":"timer","seconds":300,"label":"trà"}'; says "a timer" "timer_seconds"; sleep 1; pic 29-timer
-adb shell input keyevent HOME; adb shell input keyevent SLEEP; sleep 1
+adb shell input keyevent HOME; sleep 1
+say test write; asks "a field to ask in" "field.*Gửi"; keys "with a keyboard"; adb shell input text "'12*3+6'"; sleep 0.5; pic 29b-typed; press Gửi
+wait_for "mood Speak.*words true" 30; check "a sum needs nobody else" "mood Speak, feeling attentive.*words true"; pic 29c-sum
+tool self.memory '{"action":"remember","text":"xe để ở tầng B2"}'; says "it keeps what it is told" "remembered"
+tool self.memory '{"action":"recall","text":"xe để đâu"}'; says "and knows it again" "tầng B2"
+tool self.brief '{}'; says "the day in one piece" "battery"
+wait_for "mood Idle" 40
+adb shell input keyevent SLEEP; sleep 1
 shell v50s "uname"; says "locked: nothing runs" "khoá"; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 1
 wait_card "no card" 40; check "no card is left" "no card"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 else
+# what it offers
+say "test event notice '{\"app\":\"Zalo\",\"title\":\"Lan\",\"text\":\"mai 8h cà phê nhé\",\"can_reply\":true}'"
+soon "a date in a message: it offers to remind" "mood Speak, feeling curious.*offers [1-9]"; pic 12-offer; sleep 1; settled
+adb shell input tap $X $Y; soon "a touch takes it" "mood Speak, feeling attentive.*words true, offers 0"; pic 12b-taken
+wait_for "mood Idle" 40
+adb shell "input tap $X $Y; input tap $X $Y"; asks "two taps: a field to type in" "field.*Gửi"; pic 12c-write
+press Thôi; wait_card "no card" 20; check "and away with it" "no card"; say face @STOP; wait_for "mood Idle"
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
 sleep 1

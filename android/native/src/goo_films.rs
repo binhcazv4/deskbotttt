@@ -4,6 +4,11 @@
 use super::*;
 use std::f32::consts::{PI, TAU};
 
+/// a height as the films keep it
+fn byte(v: f32, most: f32) -> u8 {
+    (128.5 + v / (2.0 * most) * 127.0).clamp(1.0, 255.0) as u8
+}
+
 /// one unit of a film (half the body's height) in the pixels it is made with
 const K: f32 = 40.0;
 const MANY: usize = 1500;

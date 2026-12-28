@@ -11,8 +11,10 @@ const KEYS: &[(&str, &str, &str, &str)] = &[
     ("skin", "auto", "hoá thân (vẫn màu đen, thêm tai, đuôi, miệng) là một kiểu cảm xúc, hiện vài giây rồi thôi: auto lúc rảnh tự biến, none không tự biến. Muốn xem một con thì bảo nó \"biến thành mèo đi\", không cần đổi cài đặt", "auto|none"),
     ("talks", "0", "mắt lúc nói: 0 ngẫu nhiên mỗi câu trả lời, 1 vươn và hụp theo tiếng, 3 tách ba vạch, 4 khép mở như miệng", "0|1|3|4"),
     ("size", "100", "cái đầu to bao nhiêu phần trăm", "70-160"),
-    ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 nằm im, 1 vừa (vài phút một trò, vẫn nhỏ), 2 nhiều", "0-2"),
+    ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 nằm im, 1 vừa (một hai phút một trò, vẫn nhỏ), 2 liên tục", "0-2"),
     ("sass", "3", "độ láo của nét mặt: 0 hiền, 1, 2, 3 láo hết cỡ", "0-3"),
+    ("hints", "1", "tự để ý rồi nhắc bằng chữ, không ra tiếng: tóm tắt buổi sáng, sắp tới hẹn, cuộc gọi nhỡ, pin yếu lúc đi ngủ, thức khuya, dán mắt lâu, mưa, tin nhắn có hẹn giờ, app hay mở, việc hay nhờ (chạm vào bong bóng là làm). 0 không, 1 vừa (nhiều nhất 10 lần một ngày), 2 nhiều", "0-2"),
+    ("voice", "1", "trả lời: 1 nói ra tiếng, 0 chỉ hiện chữ (câu gõ thì luôn chỉ hiện chữ)", "0-1"),
     ("mutter", "0", "tự nói bằng chữ lúc rảnh, ngày 2-4 lần, không ra tiếng: 1 có, 0 không", "0-1"),
     ("dark_talk", "1", "tắt màn hình thì vẫn nói chuyện tiếp: 1 có, 0 không", "0-1"),
     ("city", "", "nơi người dùng ở, để xem thời tiết", "text"),
@@ -126,7 +128,7 @@ pub fn put_shortcut(name: &str, v: Value) -> Result<(), String> {
     std::fs::write(&new, all.to_string()).and_then(|_| std::fs::rename(new, path)).map_err(|e| e.to_string())
 }
 
-const DOES: [(&str, &str); 10] = [("phone", "Điện thoại"), ("setting", "Công tắc điện thoại"), ("tap", "Bấm trên điện thoại nút"), ("type", "Gõ trên điện thoại"), ("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
+const DOES: [(&str, &str); 12] = [("say", "DeskBot hiện chữ"), ("wake", "Bật máy tính, cách"), ("phone", "Điện thoại"), ("setting", "Công tắc điện thoại"), ("tap", "Bấm trên điện thoại nút"), ("type", "Gõ trên điện thoại"), ("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
 
 /// the steps as the screen shows them, whether one needs a touch, whether one is dangerous
 pub fn steps(v: &Value) -> Result<(String, bool, bool), String> {

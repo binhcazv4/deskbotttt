@@ -5,6 +5,7 @@ use crate::own;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const MOST: u64 = 1_800_000;
@@ -255,12 +256,25 @@ fn sky(code: i64) -> &'static str {
 }
 
 fn weather(place: String, days: u64) -> Result<Value, String> {
+    let (name, w) = forecast(&place, days)?;
+    Ok(told(&name, &w))
+}
+
+/// the last forecast: place, days, when it was asked for, the place's name, what came
+type Kept = (String, u64, i64, String, Value);
+static LAST: Mutex<Option<Kept>> = Mutex::new(None);
+
+fn forecast(place: &str, days: u64) -> Result<(String, Value), String> {
     if place.is_empty() {
         return Err("chưa biết ở đâu: hỏi người dùng ở thành phố nào rồi lưu bằng self.config set city".into());
     }
-    let p = match crate::notes::flat(&place).as_str() {
+    let now = own::now();
+    if let Some(k) = LAST.lock().unwrap().as_ref().filter(|k| k.0 == place && k.1 >= days && (0..1800).contains(&(now - k.2))) {
+        return Ok((k.3.clone(), k.4.clone()));
+    }
+    let p = match crate::notes::flat(place).as_str() {
         "saigon" | "hcm" | "tphcm" | "tphochiminh" | "thanhphohochiminh" | "hochiminh" => "Ho Chi Minh City".to_string(),
-        _ => place.clone(),
+        _ => place.to_string(),
     };
     let g: Value = serde_json::from_str(&get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=5&language=vi&name={}", enc(&p)))?).map_err(|e| e.to_string())?;
     // (the largest of that name, at home before elsewhere)
@@ -271,7 +285,32 @@ fn weather(place: String, days: u64) -> Result<Value, String> {
         at["latitude"], at["longitude"]
     );
     let w: Value = serde_json::from_str(&get(&u)?).map_err(|e| e.to_string())?;
-    Ok(told(at["name"].as_str().unwrap_or(&place), &w))
+    let name = at["name"].as_str().unwrap_or(place).to_string();
+    *LAST.lock().unwrap() = Some((place.into(), days, now, name.clone(), w.clone()));
+    Ok((name, w))
+}
+
+/// the day in short, for whoever looks out of the window
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Sky {
+    pub words: String,
+    pub low: i64,
+    pub high: i64,
+    /// the first hour that is likely wet within the next twelve, how likely
+    pub rain: Option<(u32, i64)>,
+}
+/// None: nobody said where they live, or the network is away
+pub fn sky_today() -> Option<Sky> {
+    let (_, w) = forecast(&own::text("city"), 2).ok()?;
+    Some(short_sky(&w))
+}
+fn short_sky(w: &Value) -> Sky {
+    let n = |v: &Value| v.as_f64().map_or(-1, |v| v.round() as i64);
+    let (d, h) = (&w["daily"], &w["hourly"]);
+    let rain = (0..h["time"].as_array().map_or(0, Vec::len))
+        .map(|k| (h["time"][k].as_str().and_then(|t| t.split('T').nth(1)).and_then(|t| t.split(':').next()).and_then(|t| t.parse().ok()).unwrap_or(0), n(&h["precipitation_probability"][k])))
+        .find(|(_, p)| *p >= 60);
+    Sky { words: sky(n(&d["weather_code"][0])).into(), low: n(&d["temperature_2m_min"][0]), high: n(&d["temperature_2m_max"][0]), rain }
 }
 
 fn told(name: &str, w: &Value) -> Value {

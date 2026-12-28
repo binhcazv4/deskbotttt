@@ -55,6 +55,8 @@ pub struct Ask {
     pub later: bool,
     /// a password for sudo: what is typed goes back as Other
     pub secret: bool,
+    /// only a field to write in: that goes back as Other too
+    pub write: bool,
     pub key: String,
 }
 
@@ -131,7 +133,7 @@ fn show(o: &[Open]) {
             screen(&format!(
                 "@ASK {}",
                 json!({"id": x.id, "place": a.place, "title": a.title, "text": a.text, "note": a.note, "hold": a.hold,
-                    "edit": a.command.is_some(), "many": a.many, "all": a.all, "later": a.later, "secret": a.secret,
+                    "edit": a.command.is_some(), "many": a.many, "all": a.all, "later": a.later, "secret": a.secret, "write": a.write,
                     "opts": a.opts.iter().map(|(l, n)| json!({"label": l, "note": n})).collect::<Vec<_>>()})
             ));
         }
@@ -174,7 +176,7 @@ pub fn answered(line: &str) {
     let text = v["text"].as_str().unwrap_or("").to_string();
     match v["r"].as_str() {
         // exactly what was on the screen, held when it had to be
-        Some("yes") if x.ask.opts.is_empty() && !x.ask.secret && (!x.ask.hold || v["held"].as_bool() == Some(true)) => x.got = Some(Answer::Yes(x.ask.text.clone())),
+        Some("yes") if x.ask.opts.is_empty() && !x.ask.secret && !x.ask.write && (!x.ask.hold || v["held"].as_bool() == Some(true)) => x.got = Some(Answer::Yes(x.ask.text.clone())),
         Some("all") if !x.ask.all.is_empty() => x.got = Some(Answer::All),
         Some("opts") => {
             let n: Vec<usize> = v["n"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).filter(|n| *n < x.ask.opts.len()).collect();
@@ -182,7 +184,7 @@ pub fn answered(line: &str) {
                 x.got = Some(Answer::Opts(n));
             }
         }
-        Some("other") if (x.ask.secret || !x.ask.opts.is_empty()) && !text.trim().is_empty() => x.got = Some(Answer::Other(text)),
+        Some("other") if (x.ask.secret || x.ask.write || !x.ask.opts.is_empty()) && !text.trim().is_empty() => x.got = Some(Answer::Other(text)),
         // changed on the screen: judged again and shown again, never run at once
         Some("edit") if !text.trim().is_empty() => {
             let Some(rules) = x.ask.command else { return };

@@ -35,6 +35,8 @@ pub enum Ev {
     /// one sentence, as long as the finger is there
     Hold,
     Release,
+    /// typed instead of said: the answer is only read
+    Say(String),
     /// away with all of it
     Cancel,
     /// from the microphone: which time it was opened, 60 ms
@@ -68,6 +70,35 @@ pub trait Out {
     fn end(&mut self);
     /// all of it was heard
     fn over(&self) -> bool;
+}
+
+/// The loudspeaker of an answer that is only read: it takes as long as the
+/// words would have, and a little more for the last of them
+struct Hush {
+    rate: u32,
+    n: usize,
+    since: Option<Instant>,
+    ended: bool,
+}
+impl Out for Hush {
+    fn push(&mut self, pcm: &[i16]) {
+        self.since.get_or_insert_with(Instant::now);
+        self.n += pcm.len();
+    }
+    fn end(&mut self) {
+        self.ended = true;
+    }
+    fn over(&self) -> bool {
+        const AFTER: f32 = if cfg!(test) { 0.05 } else { 2.5 };
+        self.ended && self.since.is_none_or(|t| t.elapsed().as_secs_f32() > self.n as f32 / self.rate as f32 + AFTER)
+    }
+}
+
+/// how a talk begins
+enum How {
+    Tap,
+    Hold,
+    Say(String),
 }
 
 /// how long things last
@@ -393,19 +424,19 @@ impl<B: Body> Voice<B> {
 
     pub fn run(&mut self) {
         while let Ok(e) = self.rx.recv() {
-            let mut hold = match e {
-                Ev::Tap => false,
-                Ev::Hold => true,
+            let how = match e {
+                Ev::Tap => How::Tap,
+                Ev::Hold => How::Hold,
+                Ev::Say(t) => How::Say(t),
                 _ => continue,
             };
             // (a server that hangs up at the first word is asked once more)
             for turn in 0..2 {
-                let r = self.talk(hold);
+                let r = self.talk(&how);
                 self.body.mic(0);
                 self.body.focus(false);
                 match r {
-                    Ok(End::Lost(true)) if turn == 0 && !hold => {
-                        hold = false;
+                    Ok(End::Lost(true)) if turn == 0 && !matches!(how, How::Hold) => {
                         conf::set(&[("ws_token", None)]);
                         continue;
                     }
@@ -428,10 +459,16 @@ impl<B: Body> Voice<B> {
         self.body.face("LISTENING");
     }
 
-    fn talk(&mut self, hold: bool) -> Result<End, String> {
+    fn talk(&mut self, how: &How) -> Result<End, String> {
+        let hold = matches!(how, How::Hold);
+        let typed = if let How::Say(t) = how { Some(t.as_str()) } else { None };
         // (first what is seen)
-        self.listen();
-        self.body.focus(true);
+        if typed.is_some() {
+            self.body.face("DANG NGHI");
+        } else {
+            self.listen();
+            self.body.focus(true);
+        }
         let (tx, linked) = channel();
         let ota = home(&self.ota);
         let _ = std::thread::Builder::new().name("connect".into()).spawn(move || {
@@ -468,7 +505,7 @@ impl<B: Body> Voice<B> {
         };
         match link {
             Link::Code(code) => self.wait_for_code(&code),
-            Link::Ready(ws, sid, rate) => self.session(*ws, sid, rate, hold, released, early, agc),
+            Link::Ready(ws, sid, rate) => self.session(*ws, sid, rate, hold, released, early, agc, typed),
         }
     }
 
@@ -498,24 +535,38 @@ impl<B: Body> Voice<B> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, hold: bool, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc) -> Result<End, String> {
+    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, hold: bool, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc, typed: Option<&str>) -> Result<End, String> {
         let mut enc = opus::Encoder::new()?;
         let mut dec = opus::Decoder::new(rate)?;
         let mut pcm = vec![0i16; rate as usize * 12 / 100];
         let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string())).map_err(|e| format!("ws: {e}"));
         let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
+        // (words instead of sound: as if it had heard the word that wakes it)
+        let detect = |ws: &mut Ws, t: &str| {
+            note(format!("gõ: {t}"));
+            send(ws, json!({"type": "listen", "session_id": sid, "state": "detect", "text": t}))
+        };
+        let silent = || crate::own::num("voice") == 0;
+        let mut mute = typed.is_some() || silent();
         patience(&ws, Duration::from_millis(30));
 
         // a tap: a talk, the server hears where a sentence ends. A finger that
         // stays: one sentence
-        let mut talk = !hold;
-        let mut open = !released;
+        let mut talk = !hold && typed.is_none();
+        let mut open = !released && typed.is_none();
         let mut said = early.len();
-        listen(&mut ws, "start", if hold { "manual" } else { "auto" })?;
+        let mut waiting: Option<Instant> = None;
+        match typed {
+            Some(t) => {
+                detect(&mut ws, t)?;
+                said = 1;
+                waiting = Some(Instant::now());
+            }
+            None => listen(&mut ws, "start", if hold { "manual" } else { "auto" })?,
+        }
         for f in early {
             ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
         }
-        let mut waiting: Option<Instant> = None;
         if released {
             listen(&mut ws, "stop", "manual")?;
             waiting = Some(Instant::now());
@@ -533,7 +584,7 @@ impl<B: Body> Voice<B> {
                     let n = dec.decode(&b, &mut pcm)?;
                     if out.is_none() && !done {
                         self.body.mic(0);
-                        out = Some(self.body.speaker(rate)?);
+                        out = Some(self.mouth(rate, mute)?);
                         self.body.face("SPEAKING");
                     }
                     waiting = None;
@@ -578,7 +629,7 @@ impl<B: Body> Voice<B> {
                                 self.feel(beats[0].1);
                                 if out.is_none() {
                                     self.body.mic(0);
-                                    out = Some(self.body.speaker(rate)?);
+                                    out = Some(self.mouth(rate, mute)?);
                                     self.body.face("SPEAKING");
                                 }
                                 for (ms, n) in &beats[1..] {
@@ -677,6 +728,8 @@ impl<B: Body> Voice<B> {
                         open = true;
                         listen(&mut ws, "start", if talk { "auto" } else { "manual" })?;
                         self.listen();
+                        self.body.focus(true);
+                        mute = silent();
                     }
                     Ev::Tap if open => {
                         listen(&mut ws, "stop", "auto")?;
@@ -692,7 +745,24 @@ impl<B: Body> Voice<B> {
                         since = last;
                         self.listen();
                         self.body.focus(true);
+                        mute = silent();
                         listen(&mut ws, "start", if talk { "auto" } else { "manual" })?;
+                    }
+                    Ev::Say(t) => {
+                        if out.is_some() || waiting.is_some() {
+                            send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
+                            // (what still comes of the old answer; the new one says when it starts)
+                            done = true;
+                        } else if open {
+                            listen(&mut ws, "stop", if talk { "auto" } else { "manual" })?;
+                        }
+                        out = None;
+                        self.body.mic(0);
+                        self.body.face("DANG NGHI");
+                        detect(&mut ws, &t)?;
+                        (talk, open, mute) = (false, false, true);
+                        last = Instant::now();
+                        waiting = Some(last);
                     }
                     Ev::Release if open && !talk => {
                         open = false;
@@ -716,6 +786,10 @@ impl<B: Body> Voice<B> {
                 }
             }
         }
+    }
+
+    fn mouth(&self, rate: u32, mute: bool) -> Result<Box<dyn Out>, String> {
+        if mute { Ok(Box::new(Hush { rate, n: 0, since: None, ended: false })) } else { self.body.speaker(rate) }
     }
 
     /// an answer was heard: listen again, or rest
@@ -892,6 +966,39 @@ mod tests {
         tx.send(Ev::Tap).unwrap();
         wait("says so", &d, |l| l.iter().any(|l| l == "ERROR") && l.last().unwrap() == "@TXT Không tới được máy chủ");
         assert_eq!(*d.mic.lock().unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// typed: no microphone, no sound, and the answer stays as long as it takes to say
+    #[test]
+    fn typed() {
+        let dir = std::env::temp_dir().join(format!("deskbot-typed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        let (url, log) = server(0);
+        let (tx, rx) = channel();
+        let d = Doll::default();
+        let times = Times { linger: Duration::from_millis(900), ..TIMES };
+        let mut v = Voice::new(d.clone(), rx, &url, times, 3);
+        std::thread::spawn(move || v.run());
+        tx.send(Ev::Say("mai thứ mấy".into())).unwrap();
+        wait("an answer to read", &d, |l| l.iter().any(|l| l == "@TXT Haha, có ngay đây!") && l.last().unwrap() == "READY");
+        let l = d.lines.lock().unwrap().clone();
+        assert!(l[0] == "DANG NGHI" && !l.iter().any(|x| x == "LISTENING") && l.iter().any(|x| x == "@SAID mai thứ mấy"), "{l:?}");
+        assert!(d.heard.lock().unwrap().is_empty() && *d.mic.lock().unwrap() == 0);
+        // the next one over the same connection
+        d.lines.lock().unwrap().clear();
+        tx.send(Ev::Say("còn mốt".into())).unwrap();
+        wait("the next answer", &d, |l| l.iter().any(|l| l == "@SAID còn mốt") && l.last().unwrap() == "READY");
+        assert_eq!(log.lock().unwrap().iter().filter(|l| l.starts_with("hello")).count(), 1);
+        // told to be quiet: what is said is answered without a sound as well
+        conf::set(&[("voice", Some("0".into()))]);
+        mouth(&d, &tx);
+        d.lines.lock().unwrap().clear();
+        tx.send(Ev::Tap).unwrap();
+        wait("it is heard, and answers in words", &d, |l| l.iter().any(|l| l == "@SAID mở nhạc đi") && l.iter().filter(|l| *l == "LISTENING").count() >= 2);
+        assert!(d.heard.lock().unwrap().is_empty());
+        tx.send(Ev::Cancel).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

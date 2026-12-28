@@ -8,6 +8,8 @@ use std::sync::Mutex;
 const NOTES: &str = "notes.json";
 const AUTOS: &str = "autos.json";
 static ONE: Mutex<()> = Mutex::new(());
+/// when each of those that wait for a message ran last
+static LAST: Mutex<std::collections::BTreeMap<i64, i64>> = Mutex::new(std::collections::BTreeMap::new());
 
 fn load(name: &str) -> Vec<Value> {
     conf::file(name).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -35,8 +37,13 @@ pub fn flat(s: &str) -> String {
 
 // ---- when -----------------------------------------------------------------------
 
-/// "2026-12-25 18:30", "18:30" (the next time it is that late); seconds since 1970
+/// "2026-12-25 18:30", "18:30" (the next time it is that late), or as people
+/// say it ("thứ sáu tuần sau 7h tối"); seconds since 1970
 pub fn when(s: &str, now: i64) -> Result<i64, String> {
+    // (only digits: that was meant to be exact, and is wrong)
+    strict(s, now).or_else(|e| crate::when::when(s, now).filter(|w| s.chars().any(char::is_alphabetic) && !w.guess && w.at > now).map(|w| w.at).ok_or(e))
+}
+fn strict(s: &str, now: i64) -> Result<i64, String> {
     let bad = || "giờ phải là YYYY-MM-DD HH:MM hoặc HH:MM".to_string();
     let s = s.trim().replace('T', " ");
     let (day, clock) = match s.split_once(' ') {
@@ -164,9 +171,39 @@ pub fn note(a: &Value) -> Result<Value, String> {
     Ok(r)
 }
 
+/// one more, from an offer that was taken
+pub fn add(at: i64, text: &str) -> Result<Value, String> {
+    note(&json!({"action": "add", "text": text, "at": own::stamp(at)[..16]}))
+}
+/// what is due in this time
+pub fn between(from: i64, to: i64) -> Vec<(i64, String)> {
+    let _g = ONE.lock().unwrap();
+    load(NOTES).iter().filter_map(|x| Some((x["due"].as_i64().filter(|d| (from..to).contains(d))?, x["text"].as_str()?.to_string()))).collect()
+}
+
 // ---- by itself ----------------------------------------------------------------------
 
-pub const EVENTS: [(&str, &str); 4] = [("charging", "khi cắm sạc"), ("unplugged", "khi rút sạc"), ("battery_low", "khi sắp hết pin"), ("headphones", "khi nối tai nghe")];
+pub const EVENTS: [(&str, &str); 8] = [
+    ("charging", "khi cắm sạc"),
+    ("unplugged", "khi rút sạc"),
+    ("battery_low", "khi sắp hết pin"),
+    ("headphones", "khi nối tai nghe"),
+    ("headphones_off", "khi rút tai nghe"),
+    ("morning", "lần mở khoá đầu tiên buổi sáng"),
+    ("home", "khi về tới nhà"),
+    ("notice", "khi có thông báo"),
+];
+
+/// is there one that does this already?
+pub fn has_auto(what: &str, value: &str) -> bool {
+    load(AUTOS).iter().any(|x| x["shortcut"] == value && what == "shortcut" || x["steps"].as_array().into_iter().flatten().any(|s| s["do"] == what && s["value"] == value))
+}
+/// those that wait for this event
+pub fn ran(e: &str) {
+    for x in load(AUTOS).iter().filter(|x| x["event"] == e && e != "notice") {
+        run(x);
+    }
+}
 
 pub fn auto(a: &Value) -> Result<Value, String> {
     let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
@@ -174,7 +211,7 @@ pub fn auto(a: &Value) -> Result<Value, String> {
     let what = |x: &Value| {
         let w = match x["due"].as_i64() {
             Some(d) => format!("lúc {}{}", &own::clock(d)[6..], x["repeat"].as_array().filter(|d| !d.is_empty()).map_or(" mỗi ngày".into(), |d| format!(", thứ {}", d.iter().map(|d| d.as_u64().map_or(0, |d| d + 1).to_string().replace('8', "CN")).collect::<Vec<_>>().join(" ")))),
-            None => EVENTS.iter().find(|e| x["event"] == e.0).map_or("", |e| e.1).to_string(),
+            None => EVENTS.iter().find(|e| x["event"] == e.0).map_or("", |e| e.1).to_string() + &x["from"].as_str().map_or(String::new(), |f| format!(" của {f}")),
         };
         format!("{}. {}: {w}", x["id"], x["name"].as_str().unwrap_or(""))
     };
@@ -183,6 +220,12 @@ pub fn auto(a: &Value) -> Result<Value, String> {
             let mut x = json!({});
             if let Some(e) = EVENTS.iter().find(|e| e.0 == s("event")) {
                 x["event"] = json!(e.0);
+                if e.0 == "notice" {
+                    if flat(&s("from")).len() < 2 {
+                        return Err("from? (tên app hoặc người, thông báo của ai)".into());
+                    }
+                    x["from"] = json!(s("from").chars().take(60).collect::<String>());
+                }
             } else {
                 x["due"] = json!(when(&s("at"), now).map_err(|e| format!("cần at hoặc event; {e}"))?);
                 x["repeat"] = json!(days(&a["days"]));
@@ -197,6 +240,9 @@ pub fn auto(a: &Value) -> Result<Value, String> {
                 return Err("có bước nguy hiểm: việc đó phải có người giữ nút, không tự chạy được".into());
             }
             x["steps"] = steps;
+            if !s("shortcut").is_empty() {
+                x["shortcut"] = json!(s("shortcut"));
+            }
             x["name"] = json!(if s("name").is_empty() { s("shortcut") } else { s("name") }.chars().take(60).collect::<String>());
             x["id"] = json!(next_id(&load(AUTOS)));
             act::confirm("Tự động", &what(&x), &text, "từ nay tự chạy, không hỏi lại", false)?;
@@ -277,6 +323,19 @@ pub fn event(e: &str) {
         let told = own::text("tell_apps").split(',').map(flat).any(|a| !a.is_empty() && app.contains(&a));
         if told && !own::quiet() {
             say(&format!("{} · {}: {}", v["app"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["text"].as_str().unwrap_or("").chars().take(160).collect::<String>()));
+        } else {
+            crate::wits::message(&v);
+        }
+        let from = format!("{app} {}", flat(v["title"].as_str().unwrap_or("")));
+        for x in load(AUTOS).iter().filter(|x| x["event"] == "notice" && x["from"].as_str().is_some_and(|f| from.contains(&flat(f)))) {
+            // (twenty messages in a row are one)
+            let id = x["id"].as_i64().unwrap_or(0);
+            let mut last = LAST.lock().unwrap();
+            let old = last.insert(id, now);
+            drop(last);
+            if old.is_none_or(|t| now - t > 60) {
+                run(x);
+            }
         }
         return;
     }
@@ -285,8 +344,8 @@ pub fn event(e: &str) {
             h.face("@SHOW delicious");
         }
     }
-    for x in load(AUTOS).iter().filter(|x| x["event"] == e) {
-        run(x);
+    if !matches!(e, "start" | "clock") {
+        crate::wits::happened(e);
     }
     if matches!(e, "start" | "clock") {
         for x in due(NOTES, now) {
@@ -322,6 +381,8 @@ mod tests {
         for bad in ["", "25:00", "18", "2026-13-01 10:00", "mai", "2026-12-25"] {
             assert!(when(bad, t).is_err(), "{bad}");
         }
+        assert_eq!(own::stamp(when("thứ sáu tuần sau 7h tối", t).unwrap()), "2027-01-01 19:00, thứ sáu");
+        assert_eq!(when("10 phút nữa", t).unwrap(), t + 600);
         assert_eq!(own::stamp(after(t, &[], t)), "2026-12-26 18:30, thứ bảy");
         assert_eq!(own::stamp(after(t, &[1, 7], t)), "2026-12-27 18:30, chủ nhật");
         // it was off for a while
@@ -368,6 +429,14 @@ mod tests {
         assert!(auto(&json!({"action": "list"})).unwrap().to_string().contains("đi ngủ"));
         auto(&json!({"action": "delete", "name": "di ngu"})).unwrap();
         assert!(load(AUTOS).is_empty());
+        // for a message it must be said whose
+        assert!(auto(&json!({"action": "add", "event": "notice", "steps": [{"do": "say", "value": "Mẹ nhắn kìa"}]})).unwrap_err().contains("from"));
+        let t = std::thread::spawn(|| auto(&json!({"action": "add", "name": "mẹ nhắn", "event": "notice", "from": "Mẹ", "steps": [{"do": "say", "value": "Mẹ nhắn kìa"}]})));
+        let (id, a) = act::tests::wait_open();
+        assert!(a.title.contains("khi có thông báo của Mẹ") && a.text.contains("Mẹ nhắn kìa"), "{} {}", a.title, a.text);
+        act::tests::touch(json!({"id": id, "r": "yes"}));
+        t.join().unwrap().unwrap();
+        assert!(has_auto("say", "Mẹ nhắn kìa") && !has_auto("say", "x"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

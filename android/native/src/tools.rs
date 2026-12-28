@@ -108,6 +108,8 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
         "self.phone.media" => h.act(&json!({"a": "media", "do": a["action"]})),
         "self.phone.torch" => h.act(&json!({"a": "torch", "on": a["on"]})),
         "self.phone.last_result" => Ok(json!({"last": *act::LAST.lock().unwrap()})),
+        "self.memory" => crate::mind::call(a),
+        "self.exact" => crate::wits::exact(a),
         _ => return None,
     })
 }
@@ -345,6 +347,12 @@ pub fn steps(v: &Value) -> Vec<Value> {
             "phone" => phone::shell(val),
             "tap" => screen("tap", ("to", val)).map(|_| json!("ok")),
             "type" => screen("type", ("text", val)).map(|_| json!("ok")),
+            "say" => {
+                // (the day in short, or just these words)
+                let t = if matches!(crate::notes::flat(val).as_str(), "brief" | "tomtat" | "tomtatngay") { crate::wits::day() } else { val.to_string() };
+                hands().map(|h| h.face(&format!("@NOTE {}", t.replace('\n', " ")))).map(|_| json!("ok"))
+            }
+            "wake" => place::wake(),
             "pc_app" => PC.say(&format!("open {}", word(val, " ", 80))).map(|o| json!(o)),
             d => place::find(d).ok_or("bước lạ".into()).and_then(|p| p.run(val)),
         };
@@ -391,10 +399,15 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
             hands()?.act(&match s("action").as_str() {
                 "list" => json!({"a": "apps"}),
                 "home" => json!({"a": "home"}),
-                _ => json!({"a": "open", "name": s("name")}),
+                _ => {
+                    let r = hands()?.act(&json!({"a": "open", "name": s("name")}))?;
+                    crate::wits::did("open_app", r["opened"].as_str().unwrap_or(""));
+                    return Ok(r);
+                }
             })
         }
         "self.web" => web::call(a),
+        "self.brief" => crate::wits::brief(),
         "self.note" => notes::note(a),
         "self.automation" => {
             act::unlocked()?;
@@ -423,7 +436,7 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
         "self.shortcut" => {
             let n: String = s("name").chars().filter(|c| !c.is_control()).take(60).collect();
             match s("action").as_str() {
-                "run" => shortcut(&n),
+                "run" => shortcut(&n).inspect(|r| crate::wits::did("shortcut", r["done"].as_str().unwrap_or(""))),
                 "teach" => {
                     if n.is_empty() {
                         return Err("name?".into());
@@ -505,12 +518,18 @@ fn list() -> Vec<Value> {
             "self.shortcut",
             &format!("Lệnh tắt do người dùng dạy: khi họ nói đúng cụm đó thì gọi run. Đang có: {}. teach: lưu cụm mới với các bước.", if cuts.is_empty() { "chưa có" } else { &cuts }),
             json!({"action": one(&["run", "teach", "list", "forget"]), "name": st("cụm người dùng nói"), "steps": {"type": "array", "description": "các bước theo thứ tự", "items": {"type": "object", "properties": {
-                "do": {"type": "string", "enum": ["open_app", "setting", "tap", "type", "phone", "pc", "v50s", "j2", "claude", "pc_app"], "description": "open_app/pc_app: mở app trên điện thoại/máy tính; setting: công tắc điện thoại, ví dụ wifi off (như self.phone.setting); tap: bấm nút có chữ đó trong app đang mở; type: gõ vào ô đang chọn; phone: lệnh shell Android; pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code"},
+                "do": {"type": "string", "enum": ["open_app", "setting", "say", "tap", "type", "phone", "pc", "v50s", "j2", "claude", "pc_app", "wake"], "description": "say: DeskBot hiện dòng chữ đó (value \"brief\": tóm tắt ngày); wake: bật máy tính (value: wol); open_app/pc_app: mở app trên điện thoại/máy tính; setting: công tắc điện thoại, ví dụ wifi off (như self.phone.setting); tap: bấm nút có chữ đó trong app đang mở; type: gõ vào ô đang chọn; phone: lệnh shell Android; pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code"},
                 "value": st("lệnh, lời nhắn cho Claude, hoặc tên app"), "project": st("dự án, cho claude")}, "required": ["do", "value"]}}}),
             &["action"],
         ),
     ];
     v.extend(phone::list());
+    let facts = crate::mind::along();
+    v.extend([
+        t("self.memory", &format!("Trí nhớ lâu dài của DeskBot về người dùng, còn mãi qua các lần nói chuyện. remember: khi họ bảo nhớ, hoặc tự kể một điều đáng nhớ về họ (tên người thân, sở thích, dị ứng, chỗ để đồ, ngày kỷ niệm, thói quen), ghi một câu ngắn, đủ ý; recall: tìm theo text trước khi nói \"không biết\"; forget. Đang nhớ: {}.", if facts.is_empty() { "chưa có gì" } else { &facts }), json!({"action": one(&["remember", "recall", "forget"]), "text": st("điều cần nhớ, hoặc từ để tìm"), "id": {"type": "integer"}}), &["action"]),
+        t("self.brief", "Tóm tắt ngày trong một lần gọi: lịch hôm nay và mai, nhắc việc, thời tiết, tin chưa đọc theo người, cuộc gọi nhỡ, pin, báo thức, ngày âm. Dùng khi hỏi \"hôm nay có gì\", \"có gì mới không\", chào buổi sáng.", json!({}), &[]),
+        t("self.exact", "Tính cho đúng, đừng tự nhẩm. calc: phép tính, phần trăm, đổi đơn vị trong text (12% của 350000; 5 dặm ra km); to_lunar: ngày âm của date (trống: hôm nay); to_solar: ngày dương sắp tới của day/month âm lịch (Tết: 1/1, rằm tháng 8: 15/8); until: còn bao nhiêu ngày tới date.", json!({"what": one(&["calc", "to_lunar", "to_solar", "until"]), "text": st("phép tính"), "date": st("YYYY-MM-DD"), "day": {"type": "integer"}, "month": {"type": "integer"}}), &["what"]),
+    ]);
     let others: Vec<&str> = [&place::V50S, &place::J2].into_iter().filter(|p| p.known()).map(|p| p.id).collect();
     if !others.is_empty() {
         v.push(t("self.machine.shell", &format!("Chạy một lệnh bash bất kỳ (root) trên máy khác của người dùng: v50s (LG V50S, Arch Linux), j2 (Galaxy J2 Prime, Arch Linux). {touch}"), json!({"machine": one(&others), "command": st("lệnh bash")}), &["machine", "command"]));

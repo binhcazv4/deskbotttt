@@ -16,7 +16,7 @@ use crate::pet::{self, Deed, Pet};
 use crate::react::{self, React, Wish};
 use crate::skins::{self, Skin};
 use crate::voice::Ev;
-use crate::{conf, device, java, own, sys::*, tools};
+use crate::{conf, device, java, own, sys::*, tools, wits};
 use jni::objects::GlobalRef;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -31,6 +31,8 @@ const NEVER: i64 = i64::MAX;
 /// the GPU's context stays this long after the last thing it drew
 const LINGER: i64 = 10_000 * MS;
 /// a small feeling at rest lasts so long
+/// how a line of the news begins that one touch may take
+const OFFER: char = '\u{2}';
 const WHILE: i64 = 2_000 * MS;
 /// the resting pictures are made anew, with other feelings, after so long
 const STALE: i64 = 600_000 * MS;
@@ -273,8 +275,13 @@ struct Face {
     /// told not to turn into anything; or by itself, until then
     told: Option<Skin>,
     undress: i64,
-    /// when it was tapped
+    /// when it was tapped; twice quickly: it is typed to, then
     taps: VecDeque<i64>,
+    type_at: i64,
+    /// what the bubble offers (wits.rs), since when: a tap takes it
+    offer: Option<(u64, i64)>,
+    /// since when somebody looks
+    lit_at: i64,
     stat: Stat,
 }
 
@@ -327,6 +334,9 @@ fn run() {
         told: told(),
         undress: NEVER,
         taps: VecDeque::new(),
+        type_at: NEVER,
+        offer: None,
+        lit_at: t,
         stat: Stat::default(),
     };
     f.life.lively = own::num("lively") as u8;
@@ -361,7 +371,7 @@ impl Face {
         let life = if self.living() { self.life.due() } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
         let dressed = if self.finger.is_none() && !self.island.carried() { self.undress } else { NEVER };
-        [dressed, self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
+        [dressed, self.type_at, self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
     }
 
     /// the next thing it does by itself while it is small
@@ -408,7 +418,7 @@ impl Face {
     fn state(&self) -> String {
         let p = &self.island.place;
         format!(
-            "way {:?}, mood {:?}, feeling {}, as {:?}, hears {:?}, plays {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}",
+            "way {:?}, mood {:?}, feeling {}, as {:?}, hears {:?}, plays {:?}, gpu {}, view {}, pictures {:?}, book {}, frames {}, plays {}, changes {}, gpu ready in {:.1} ms, first frame in {:.1} ms, book in {:.1} ms, at the {} {:.0} of {:.0}, words {}, offers {}",
             self.way,
             self.island.mood,
             FEELS[self.island.feel].name,
@@ -429,6 +439,7 @@ impl Face {
             p.y,
             p.h,
             self.words.is_some(),
+            self.offer.map_or(0, |o| o.0),
         )
     }
 
@@ -804,6 +815,7 @@ impl Face {
         if java::full() {
             return;
         }
+        wits::awake((now() - self.lit_at) / 1_000_000_000);
         let (t, p, m) = (own::now(), phone(), self.mind());
         if !own::quiet() && own::num("mutter") == 1 && t - conf::get("mutter_at").and_then(|s| s.parse().ok()).unwrap_or(0) > 16_000 {
             let (words, face) = self.luck.mutters(m, !p.charging && p.battery > 0 && p.battery <= 15, p.hour);
@@ -1102,6 +1114,7 @@ impl Face {
     // ---- the words in the bubble --------------------------------------------------
 
     fn say(&mut self, text: &str) {
+        self.offer = None;
         self.page_at = NEVER;
         self.more.clear();
         let text = text.trim();
@@ -1178,8 +1191,17 @@ impl Face {
             self.going.clear();
             self.gl = None;
         }
+        if t >= self.type_at {
+            self.type_at = NEVER;
+            device::tell(Ev::Cancel);
+            let _ = std::thread::Builder::new().name("write".into()).spawn(wits::write);
+        }
         if t >= self.calm_at {
             self.calm_at = NEVER;
+            if let Some((n, _)) = self.offer.take() {
+                // (it was there long enough, and nobody wanted it)
+                let _ = std::thread::Builder::new().name("wits".into()).spawn(move || wits::passed(n));
+            }
             self.mood(Mood::Idle);
             if self.lit && self.root.is_some() {
                 if let Some(n) = self.news.pop_front() {
@@ -1240,8 +1262,9 @@ impl Face {
             }
         }
         if t >= self.page_at {
-            let more = std::mem::take(&mut self.more);
+            let (more, offer) = (std::mem::take(&mut self.more), self.offer);
             self.say(&more);
+            self.offer = offer;
         }
         if self.living() {
             if let Some(e) = self.life.next(t) {
@@ -1373,9 +1396,10 @@ impl Face {
         } else if s == "@STOP" {
             // (a call, another app that talks)
             device::tell(Ev::Cancel);
-        } else if let Some(t) = arg("@NOTE ") {
+        } else if let Some(t) = arg("@NOTE ").map(String::from).or_else(|| arg("@OFFER ").map(|t| format!("{OFFER}{t}"))) {
             // news, said without a voice; in the dark it waits
-            if !self.lit || self.root.is_none() {
+            let t = t.as_str();
+            if !self.lit || self.root.is_none() || t.starts_with(OFFER) && java::full() {
                 self.news.push_back(t.into());
                 self.news.truncate(6);
             } else if self.island.mood == Mood::Idle || self.calm_at != NEVER {
@@ -1459,10 +1483,18 @@ impl Face {
     }
 
     fn news_now(&mut self, t: &str) {
+        let offer = t.strip_prefix(OFFER).and_then(|t| t.split_once(' ')).and_then(|(n, t)| Some((n.parse().ok()?, t)));
+        // (it waited too long for somebody to look)
+        if offer.is_some_and(|o| !wits::fresh(o.0)) {
+            return self.any_news();
+        }
+        let t = offer.map_or(t, |o| o.1);
         self.mood(Mood::Speak);
-        self.island.feel = feel::find("attentive").unwrap_or(0);
+        self.island.feel = feel::find(if offer.is_some() { "curious" } else { "attentive" }).unwrap_or(0);
         self.say(t);
-        self.calm_at = now() + (t.chars().count() as i64 * 75).clamp(4000, 15_000) * MS;
+        self.offer = offer.map(|o| (o.0, now()));
+        // (what may be touched stays a little longer)
+        self.calm_at = now() + ((t.chars().count() as i64 * 75).clamp(4000, 15_000) + if offer.is_some() { 3500 } else { 0 }) * MS;
     }
 
     // ---- the finger ----------------------------------------------------------------
@@ -1531,8 +1563,21 @@ impl Face {
 
     /// a tap: a talk begins or ends. Tap after tap: it is being poked
     fn tap(&mut self, t: i64) {
+        // (what it offers, once it could be read)
+        if let Some((n, _)) = self.offer.filter(|o| self.words.is_some() && t - o.1 > 700 * MS) {
+            self.offer = None;
+            self.taps.clear();
+            java::buzz();
+            self.close_words();
+            self.calm_at = NEVER;
+            self.mood(Mood::Idle);
+            self.show(feel::find("proud").unwrap_or(0), 1.6);
+            let _ = std::thread::Builder::new().name("wits".into()).spawn(move || wits::take(n));
+            return;
+        }
         self.taps.push_back(t);
         self.taps.retain(|x| t - x < 1900 * MS);
+        self.type_at = if self.taps.len() == 2 && t - self.taps[0] < 380 * MS { t + 400 * MS } else { NEVER };
         if self.taps.len() < 4 {
             return device::tell(Ev::Tap);
         }
@@ -1623,7 +1668,9 @@ impl Face {
             return;
         }
         self.lit = on;
+        self.type_at = NEVER;
         if on {
+            self.lit_at = now();
             self.dawn();
             self.life.restart(now());
             if self.pics != Pics::On {

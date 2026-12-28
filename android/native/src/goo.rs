@@ -680,9 +680,6 @@ pub struct Field {
     /// where there is something: left, top, right, bottom
     pub used: [f32; 4],
 }
-fn byte(v: f32, most: f32) -> u8 {
-    (128.5 + v / (2.0 * most) * 127.0).clamp(1.0, 255.0) as u8
-}
 impl Field {
     /// at a place, smoothly
     pub fn more(&self, p: V) -> f32 {

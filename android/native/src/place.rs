@@ -248,6 +248,21 @@ impl Place {
         }
     }
 }
+/// Is this the network at home: one of the machines answers at its address
+/// there, and is the one it should be
+pub fn at_home() -> bool {
+    let near = |a: &&str| {
+        let ip = a.split(':').next().unwrap_or("");
+        ip.ends_with(".local") || ip.parse::<std::net::Ipv4Addr>().is_ok_and(|i| i.is_private())
+    };
+    let Ok(key) = key() else { return false };
+    all().into_iter().filter(|p| p.known()).any(|p| {
+        let (Some(at), Some(host)) = (p.get("at"), p.get("host").and_then(|h| host_key(&h))) else { return false };
+        let at = at.split_whitespace().filter(near).collect::<Vec<_>>().join(" ");
+        let user = p.get("user").unwrap_or("root".into());
+        dial(&at).any(|(tcp, _)| Ssh::open(tcp, &user, &key, &host).map(|s| s.close()).is_ok())
+    })
+}
 /// how a command of ours is known
 const MARK: &str = "DESKBOT_FROM_PHONE=1";
 
