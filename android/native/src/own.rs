@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 const KEYS: &[(&str, &str, &str, &str)] = &[
     ("random", "1", "ngẫu nhiên: kiểu nghe, thức dậy, đi ngủ, lúc chờ, mắt của ngày, mắt hiếm, trò lúc rảnh, tự hoá thân, phản ứng khi bị chọc. 1 có, 0 không", "0-1"),
     ("hears", "0", "mắt lúc nghe: 0 ngẫu nhiên theo tâm trạng, 1 giọt nước rung, 2 đổi xanh, 3 tròn to nở theo giọng, 4 nghiêng đầu, 5 chăm chú (nhún theo từng tiếng, đổi bên nghiêng), 6 nhún nhảy, 7 dịu, 8 hờn dỗi (nhìn đi chỗ khác), 9 buồn ngủ, 10 vểnh tai, 11 hút tiếng, 12 gợn sóng, 13 chống cằm, 14 dí sát, 15 ăn bắp rang hóng chuyện, 16 thám tử cầm kính lúp, 17 ghi chép, 18 đeo tai nghe, 19 phán xét, 20 hai đứa cùng nghe", "0-20"),
-    ("skin", "auto", "hoá thân (vẫn màu đen, thêm tai, đuôi, miệng): auto tự biến lúc rảnh rồi thôi; tên một con thì giữ mãi; none không bao giờ. venom, amongus (Among Us), boo (ma Boo), noface (Vô Diện)", "auto|none|cat|dog|venom|amongus|boo|slime|fox|rabbit|frog|owl|octopus|dragon|noface|kirby"),
+    ("skin", "auto", "hoá thân (vẫn màu đen, thêm tai, đuôi, miệng) là một kiểu cảm xúc, hiện vài giây rồi thôi: auto lúc rảnh tự biến, none không tự biến. Muốn xem một con thì bảo nó \"biến thành mèo đi\", không cần đổi cài đặt", "auto|none"),
     ("talks", "0", "mắt lúc nói: 0 ngẫu nhiên mỗi câu trả lời, 1 vươn và hụp theo tiếng, 3 tách ba vạch, 4 khép mở như miệng", "0|1|3|4"),
     ("size", "100", "cái đầu to bao nhiêu phần trăm", "70-160"),
     ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 nằm im, 1 vừa (vài phút một trò, vẫn nhỏ), 2 nhiều", "0-2"),

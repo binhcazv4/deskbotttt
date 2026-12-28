@@ -268,7 +268,7 @@ struct Face {
     later: Option<(i64, usize, f32)>,
     /// the next small trick, soon after another: this one, or any
     soon: Option<(i64, Option<Trick>)>,
-    /// what it is told to be dressed as; or by itself, until then
+    /// told not to turn into anything; or by itself, until then
     told: Option<Skin>,
     undress: i64,
     /// when it was tapped
@@ -357,12 +357,13 @@ impl Face {
     fn due(&self) -> i64 {
         let life = if self.living() { self.life.due() } else { NEVER };
         let going = self.going.iter().map(|g| g.0).min().unwrap_or(NEVER);
-        [self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
+        let dressed = if self.finger.is_none() && !self.island.carried() { self.undress } else { NEVER };
+        [dressed, self.hide_book, self.drop_gl, self.calm_at, self.feel_end, self.sway_at, self.hold_at, self.grab_at, self.page_at, self.wait_at, self.beats.front().map_or(NEVER, |b| b.0), self.later.map_or(NEVER, |l| l.0), self.small_at(), life, going].into_iter().min().unwrap_or(NEVER)
     }
 
     /// the next thing it does by itself while it is small
     fn small_at(&self) -> i64 {
-        if self.living() && self.at_rest() { self.undress.min(self.soon.map_or(NEVER, |s| s.0)) } else { NEVER }
+        if self.living() && self.at_rest() { self.soon.map_or(NEVER, |s| s.0) } else { NEVER }
     }
 
     fn cmd(&mut self, c: Cmd) {
@@ -827,7 +828,7 @@ impl Face {
             }
             2 => {
                 let s = self.luck.skin(m, self.pet.close);
-                let secs = 180 + i64::from(self.luck.dice(200));
+                let secs = 6 + i64::from(self.luck.dice(5));
                 return self.become_(s, secs);
             }
             3 => Trick::Dive,
@@ -857,7 +858,7 @@ impl Face {
             self.tick();
         }
     }
-    /// It turns into that, for so many seconds
+    /// It turns into that, for so many seconds: one more way to feel
     fn become_(&mut self, s: Skin, secs: i64) {
         self.undress = if s == Skin::No { NEVER } else { now() + secs * 1000 * MS };
         self.turn(s);
@@ -1077,7 +1078,8 @@ impl Face {
             self.tick();
         } else {
             self.last = 0;
-            if self.way == Way::Auto && self.at_rest() && self.feel_end == NEVER && self.island.look == (0.0, 0.0) {
+            if self.way == Way::Auto && self.at_rest() && self.feel_end == NEVER && self.island.look == (0.0, 0.0) && self.undress == NEVER {
+                // (no pictures of a costume: it is off again in a moment)
                 self.rest();
             }
         }
@@ -1204,10 +1206,12 @@ impl Face {
             self.later = None;
             self.show(n, secs);
         }
+        // (also in the middle of a talk: it is a feeling, not what it is from now on)
+        if t >= self.undress && self.finger.is_none() && !self.island.carried() {
+            self.become_(Skin::No, 0);
+        }
         if t >= self.small_at() {
-            if t >= self.undress {
-                self.become_(Skin::No, 0);
-            } else if let Some((_, what)) = self.soon.take() {
+            if let Some((_, what)) = self.soon.take() {
                 match what {
                     Some(w) => self.trick(w),
                     None => {
@@ -1317,12 +1321,8 @@ impl Face {
             let d = React::deed(t);
             self.deed(d);
             if let Some(s) = skins::wanted(t) {
-                // (it stays so until it is told otherwise)
-                conf::set(&[("skin", (s != Skin::No).then(|| s.spec().name.into()))]);
-                self.outfit();
-                if self.told.is_none() {
-                    self.become_(Skin::No, 0);
-                }
+                // (long enough to be seen while it answers)
+                self.become_(s, 12);
             } else if let Some(w) = react::wanted(t) {
                 let n = match w {
                     Wish::Face(n) => n,
@@ -1514,7 +1514,7 @@ impl Face {
         device::tell(Ev::Cancel);
         let n = self.deed(Deed::Poke);
         if self.random && self.told.is_none() && self.pet.poked == 5 {
-            self.become_(Skin::Venom, 120);
+            self.become_(Skin::Venom, 7);
         }
         self.later = Some((t + 260 * MS, n, long(n)));
     }
@@ -1649,12 +1649,9 @@ fn phone() -> pet::Phone {
     pet::Phone { hour: own::hour(), battery: b.0, charging: b.1 }
 }
 
-/// what it is told to be: nothing told, by itself
+/// "none": never by itself. (Once a name could stand here, and it stayed that.)
 fn told() -> Option<Skin> {
-    match own::text("skin").as_str() {
-        "auto" => None,
-        n => Some(Skin::named(n).unwrap_or_default()),
-    }
+    (own::text("skin") == "none").then_some(Skin::No)
 }
 
 /// how they hear and talk

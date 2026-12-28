@@ -14,7 +14,7 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 |---|---|
 | `random` 0-1 | cho sự ngẫu nhiên có tiếng nói (mặc định 1), xem dưới |
 | `hears` 0-20 | lúc nghe: 0 ngẫu nhiên (mặc định), 5 chăm chú, 6 nhún nhảy, 7 dịu, 8 hờn dỗi, 9 buồn ngủ, 10 vểnh tai, 11 hút tiếng, 12 gợn sóng, 13 chống cằm, 14 dí sát, 15 bắp rang, 16 thám tử, 17 ghi chép, 18 tai nghe, 19 phán xét, 20 hai đứa; 1-4 là kiểu cũ |
-| `skin` | hoá thân: `auto` (mặc định, tự biến lúc rảnh vài phút), `none`, hoặc tên một con để giữ mãi |
+| `skin` | hoá thân: `auto` (mặc định, lúc rảnh tự biến vài giây như một cảm xúc) hoặc `none` |
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
@@ -29,7 +29,7 @@ Nó là thú cưng (`pet.rs`): vuốt chậm thì thích, chạm liên tục 4 l
 
 **Lúc không làm gì nó luôn nhỏ.** Trò lúc rảnh (`island.rs`, `Trick`) diễn ngay ở cỡ nhỏ: nháy đôi, nháy một mắt, một nét mặt, mắt hiếm, lặn vào mép rồi hé một mắt, bò dọc mép, thả một giọt rồi hút lại, tách một đứa con. Có app toàn màn hình thì thôi. Nó chỉ to ra khi được gọi, bị chạm hoặc có việc cần báo (và khi `mutter` bật).
 
-**Hoá thân** (`skins.rs`): mèo, chó, Venom, Among Us, ma Boo, slime, cáo chín đuôi, thỏ, ếch, cú, bạch tuộc, rồng con, Vô Diện, Kirby. Thân luôn đen, mắt trắng, chỉ thêm tai, đuôi, miệng và vài chấm màu. Nó tan thành vũng rồi mọc lại thành con mới. Tự chọn theo tâm trạng, giữ 3-6 phút; chọc quá thì thành Venom; "biến thành mèo đi" thì giữ tới khi nói "về bình thường đi". Lúc nghĩ vẫn là hai giọt nước như cũ.
+**Hoá thân** (`skins.rs`): mèo, chó, Venom, Among Us, ma Boo, slime, cáo chín đuôi, thỏ, ếch, cú, bạch tuộc, rồng con, Vô Diện, Kirby. Thân luôn đen, mắt trắng, chỉ thêm tai, đuôi, miệng và vài chấm màu. Nó tan thành vũng rồi mọc lại thành con mới. Là một kiểu cảm xúc chứ không phải bộ đồ: tự chọn theo tâm trạng, hiện 6-10 giây rồi trở lại hai con mắt; chọc quá thì thành Venom 7 giây; "biến thành mèo đi" thì 12 giây. Lúc nghĩ vẫn là hai giọt nước như cũ.
 
 **Chất lỏng** (`drips.rs`): đổi dáng, bị ném, bị kéo khỏi mép đều để lại giọt nước, giọt tự chạy về nhập lại; kéo ra khỏi mép thì dính thành sợi rồi đứt, đập vào mép thì bẹp và bắn nước.
 
