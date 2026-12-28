@@ -5,7 +5,7 @@
 use crate::act::{self, LIT};
 use crate::guard::redact;
 use crate::place::{self, Place, PC};
-use crate::{claude, conf, notes, own, phone, web};
+use crate::{chat, claude, conf, eye, notes, own, phone, web};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
@@ -35,10 +35,7 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
     let ok = |r: Value| Some(json!({"jsonrpc": "2.0", "id": id, "result": r}));
     match m["method"].as_str()? {
         "initialize" => {
-            let v = &m["params"]["capabilities"]["vision"];
-            if let Some(url) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
-                *VISION.lock().unwrap() = Some((url.to_string(), v["token"].as_str().unwrap_or("").to_string()));
-            }
+            eye::told(&m["params"]["capabilities"]["vision"]);
             ok(json!({"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "deskbot-android", "version": env!("CARGO_PKG_VERSION")}}))
         }
         "ping" => ok(json!({})),
@@ -57,9 +54,11 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
                 return ok(wrap(r));
             }
             let asked = redact(&format!("{name} {}", a.to_string().chars().take(120).collect::<String>()));
+            // (a picture is aimed at, sent and looked at)
+            let eyes = matches!(name.as_str(), "self.camera.take_photo" | "self.phone.shown" | "self.pc.look") || name == "self.phone.screen" && a["action"] == "look";
             act::busy(match name.as_str() {
                 "self.web" => "web",
-                "self.phone.screen" | "self.pc.look" | "self.pc.windows" => "look",
+                "self.phone.screen" | "self.pc.look" | "self.pc.windows" | "self.phone.shown" => "look",
                 _ => "work",
             });
             let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
@@ -68,7 +67,7 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
                     let _ = tx.send(call(&name, &a));
                 });
                 // (the server does not wait for ever: a touch may take longer)
-                let soon = conf::get("soon").and_then(|s| s.parse().ok()).unwrap_or(SOON);
+                let soon = conf::get("soon").and_then(|s| s.parse().ok()).unwrap_or(if eyes { 26 } else { SOON });
                 let r = rx.recv_timeout(Duration::from_secs(soon)).unwrap_or_else(|_| {
                     Ok(json!({"pending": true, "note": "Chưa xong: đang chờ người dùng chạm trên màn hình, hoặc lệnh còn chạy. Kết quả sẽ hiện trên màn hình. Nói ngắn điều đó, đừng gọi lại; hỏi kết quả thì dùng self.phone.last_result."}))
                 });
@@ -83,6 +82,18 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
 }
 /// seconds before "not done yet"
 const SOON: u64 = 12;
+
+/// what it was told to remember, and what was said in the talks before
+fn memory(a: &Value) -> Result<Value, String> {
+    if a["action"] == "forget_talks" {
+        return chat::forget();
+    }
+    let mut r = crate::mind::call(a)?;
+    if a["action"] == "recall" {
+        r["talks"] = json!(chat::find(a["text"].as_str().unwrap_or("")));
+    }
+    Ok(r)
+}
 
 /// the same for a sentence that was typed (orders.rs)
 pub fn run(name: &str, a: &Value) -> Result<Value, String> {
@@ -113,7 +124,8 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
         "self.phone.media" => h.act(&json!({"a": "media", "do": a["action"]})),
         "self.phone.torch" => h.act(&json!({"a": "torch", "on": a["on"]})),
         "self.phone.last_result" => Ok(json!({"last": *act::LAST.lock().unwrap()})),
-        "self.memory" => crate::mind::call(a),
+        "self.memory" => memory(a),
+        "self.role" => crate::roles::call(a),
         "self.exact" => crate::wits::exact(a),
         _ => return None,
     })
@@ -121,37 +133,14 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
 
 // ---- the computer ----------------------------------------------------------------
 
-/// The server's image explainer (initialize.capabilities.vision): url, token
-static VISION: Mutex<Option<(String, String)>> = Mutex::new(None);
-
-pub fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
-    let (url, token) = VISION.lock().unwrap().clone().ok_or("no vision")?;
-    let (mac, uid) = crate::voice::identity();
-    let b = "----deskbot7MA4YWxkTrZu0gW";
-    let mut body = Vec::with_capacity(jpeg.len() + 512);
-    body.extend_from_slice(format!("--{b}\r\nContent-Disposition: form-data; name=\"question\"\r\n\r\n{question}\r\n").as_bytes());
-    body.extend_from_slice(format!("--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"screen.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").as_bytes());
-    body.extend_from_slice(jpeg);
-    body.extend_from_slice(format!("\r\n--{b}--\r\n").as_bytes());
-    let mut r = ureq::post(&url).timeout(Duration::from_secs(30)).set("Device-Id", &mac).set("Client-Id", &uid).set("Content-Type", &format!("multipart/form-data; boundary={b}"));
-    if !token.is_empty() {
-        r = r.set("Authorization", &format!("Bearer {}", token.strip_prefix("Bearer ").unwrap_or(&token)));
-    }
-    let v: Value = r.send_bytes(&body).map_err(|e| format!("vision: {e}"))?.into_json().map_err(|e| format!("vision: {e}"))?;
-    if v["success"].as_bool() == Some(false) {
-        return Err(format!("vision: {}", v["message"]));
-    }
-    Ok(v["text"].as_str().map(String::from).unwrap_or_else(|| v.to_string()))
-}
-
 /// What is on the computer's screen: the server's vision model when it has
 /// one, the screen's text when the computer can read it, and the windows
 fn look(question: &str) -> Result<Value, String> {
     let mut r = json!({"windows": PC.say("windows")?});
     let q = if question.is_empty() { "Mô tả ngắn gọn màn hình máy tính này: đang mở gì, có lỗi hay thông báo gì quan trọng." } else { question };
-    if VISION.lock().unwrap().is_some() {
+    if eye::sees() {
         let shot = PC.raw("screen", b"", 20).and_then(|(j, c)| if c == 0 && !j.is_empty() { Ok(j) } else { Err("không chụp được màn hình máy tính".into()) });
-        match shot.and_then(|j| explain(&j, q)) {
+        match shot.and_then(|j| eye::explain(&j, q)) {
             Ok(t) => {
                 r["screen"] = json!(t);
                 return Ok(r);
@@ -536,9 +525,11 @@ fn list() -> Vec<Value> {
         ),
     ];
     v.extend(phone::list());
-    let facts = crate::mind::along();
+    v.extend(eye::list());
+    v.push(crate::roles::list());
+    let (facts, last) = (crate::mind::along(), chat::along());
     v.extend([
-        t("self.memory", &format!("Trí nhớ lâu dài của DeskBot về người dùng, còn mãi qua các lần nói chuyện. remember: khi họ bảo nhớ, hoặc tự kể một điều đáng nhớ về họ (tên người thân, sở thích, dị ứng, chỗ để đồ, ngày kỷ niệm, thói quen), ghi một câu ngắn, đủ ý; recall: tìm theo text trước khi nói \"không biết\"; forget. Đang nhớ: {}.", if facts.is_empty() { "chưa có gì" } else { &facts }), json!({"action": one(&["remember", "recall", "forget"]), "text": st("điều cần nhớ, hoặc từ để tìm"), "id": {"type": "integer"}}), &["action"]),
+        t("self.memory", &format!("Trí nhớ lâu dài của DeskBot về người dùng, còn mãi qua các lần nói chuyện. remember: khi họ bảo nhớ, hoặc tự kể một điều đáng nhớ về họ (tên người thân, sở thích, dị ứng, chỗ để đồ, ngày kỷ niệm, thói quen), ghi một câu ngắn, đủ ý; recall: tìm theo text trong đó và trong các lần nói chuyện trước, làm trước khi nói \"không biết\" hay \"không nhớ\"; forget; forget_talks: xoá hết các lần nói chuyện. Đang nhớ: {}.{}", if facts.is_empty() { "chưa có gì" } else { &facts }, if last.is_empty() { String::new() } else { format!(" Lần nói chuyện trước, để nối tiếp cho tự nhiên, đừng tự nhắc lại: {last}.") }), json!({"action": one(&["remember", "recall", "forget", "forget_talks"]), "text": st("điều cần nhớ, hoặc từ để tìm"), "id": {"type": "integer"}}), &["action"]),
         t("self.brief", "Tóm tắt ngày trong một lần gọi: lịch hôm nay và mai, nhắc việc, thời tiết, tin chưa đọc theo người, cuộc gọi nhỡ, pin, báo thức, ngày âm. Dùng khi hỏi \"hôm nay có gì\", \"có gì mới không\", chào buổi sáng.", json!({}), &[]),
         t("self.exact", "Tính cho đúng, đừng tự nhẩm. calc: phép tính, phần trăm, đổi đơn vị trong text (12% của 350000; 5 dặm ra km); to_lunar: ngày âm của date (trống: hôm nay); to_solar: ngày dương sắp tới của day/month âm lịch (Tết: 1/1, rằm tháng 8: 15/8); until: còn bao nhiêu ngày tới date.", json!({"what": one(&["calc", "to_lunar", "to_solar", "until"]), "text": st("phép tính"), "date": st("YYYY-MM-DD"), "day": {"type": "integer"}, "month": {"type": "integer"}}), &["what"]),
     ]);

@@ -3,7 +3,7 @@ use crate::face::{self, Cmd};
 use crate::place::PC;
 use crate::ssh::Next;
 use crate::voice::{Body, Ev, Out, Voice, OTA, TIMES};
-use crate::{act, audio, claude, java, own, sys, tools};
+use crate::{act, audio, claude, eye, java, own, sys, tools};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
@@ -37,6 +37,9 @@ pub fn start() {
     let _ = act::SEEN.set(java::seen);
     let _ = own::CHANGED.set(|| face::send(Cmd::Conf));
     let _ = tools::HANDS.set(Box::new(java::Hands));
+    let _ = act::PEN.set(|to| tell(to.map_or(Ev::Cancel, Ev::Write)));
+    let _ = act::TALK.set(|s| tell(Ev::Anew(s.into())));
+    let _ = eye::ASK.set(crate::voice::greet);
     let _ = claude::TELL.set(claude::Tell { note: |s| line(&format!("@NOTE {}", s.replace('\n', " "))), aloud });
     let _ = std::thread::Builder::new().name("voice".into()).spawn(move || Voice::new(Phone(tx), rx, OTA, TIMES, sys::now() as u32).run());
 }
@@ -61,6 +64,9 @@ impl Body for Phone {
     }
     fn speaker(&self, rate: u32) -> Result<Box<dyn Out>, String> {
         Ok(Box::new(speaker(rate)?))
+    }
+    fn way(&self) -> String {
+        java::way()
     }
     fn focus(&self, on: bool) {
         java::focus(on);

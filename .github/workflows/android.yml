@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [look, hands, talk, cards]
+        part: [look, hands, talk, cards, eyes]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -140,7 +140,7 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back ${{ matrix.part == 'eyes' && 'emulated' || 'none' }} -camera-front none
           script: android/try.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()

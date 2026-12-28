@@ -3,8 +3,9 @@
 # start, stay, look right (try.sh look), can it be touched and carried, and does
 # everything else on the screen still work (try.sh hands), does it hear and talk
 # (try.sh talk, with a pretend server: a build for the emulator knows no other), does it ask before it
-# does something on a machine (try.sh cards, this computer plays all of them)?
-# Four parts, so that they can run at the same time. Pictures and logs go to
+# does something on a machine (try.sh cards, this computer plays all of them), does
+# it look through the camera and at what another app shares (try.sh eyes)?
+# Five parts, so that they can run at the same time. Pictures and logs go to
 # android/out/try.
 set -u
 cd "$(dirname "$0")"
@@ -100,6 +101,9 @@ MOCK=
 if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!; fi
 voice() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 1 200 >> $O/mock.txt 2>&1 & MOCK=$!; }
 [ $PART = hands ] && voice
+# (what it understands, what it does before it answers)
+eyes() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 "$1" 25 "$2" "${3:-}" >> $O/mock.txt 2>&1 & MOCK=$!; sleep 1; }
+[ $PART = eyes ] && eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"cái gì đây"}}'
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 wait_for "island" 60
@@ -186,6 +190,71 @@ done
 grep -E "DeskBot.*(mic|speaker|talk|ws):" $O/log.txt | sed 's/^.*DeskBot *([ 0-9]*): /        /'
 grep -q "mic: heard after" $O/log.txt && is "sound from the microphone" 1 || is "sound from the microphone" 0
 grep -q "speaker: open" $O/log.txt && is "a loudspeaker" 1 || is "a loudspeaker" 0
+adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
+
+elif [ $PART = eyes ]; then
+one_network
+heard() { # name, a line of the pretend server, how often
+	for _ in $(seq 60); do [ "$(grep -cE "$2" $O/mock.txt)" -ge "${3:-1}" ] && { is "$1" 1; return; }; sleep 0.5; done
+	sort $O/mock.txt | uniq -c > $O/state.txt; is "$1" 0
+}
+finder() { for _ in $(seq 60); do top | grep -qE "/.Look|GrantPermissions" && return; sleep 0.3; done; return 1; }
+# the first time the phone asks whether it may; that question is the system's own
+adb shell input tap $X $Y
+finder && sleep 2; pic 30-may; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+AT=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')
+read -r a b c d <<<"$AT"
+[ -n "${d:-}" ] && is "the phone asks before the camera opens" 1 || is "the phone asks before the camera opens" 0
+[ -n "${d:-}" ] && adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+adb shell dumpsys package $A | grep -q "android.permission.CAMERA: granted=true" && is "and the user allows it" 1 || { is "and the user allows it" 0; adb shell pm grant $A android.permission.CAMERA; }
+sleep 2; pic 31-finder
+heard "the picture is taken by itself, and looked at" "vision jpeg cái gì đây"
+heard "the AI is told what is on it" "used .*cái cốc xanh"
+soon "and it answers" "mood Speak"; pic 32-seen
+top | grep -q "/.Look" && is "the finder is gone" 0 || is "the finder is gone" 1
+for _ in $(seq 20); do adb shell dumpsys media.camera | grep -q "Device 0 is closed" && break; sleep 0.3; done
+adb shell dumpsys media.camera > $O/camera.txt; grep -qE "Client package: $A" $O/camera.txt && is "the camera is closed" 0 || is "the camera is closed" 1
+say face @STOP; wait_for "mood Idle"; sleep 1
+# a touch beside it: no picture
+eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"gì nữa đây"}}'; wait_for "mood Idle"; settled
+adb shell input tap $X $Y; for _ in $(seq 40); do top | grep -q "/.Look" && break; sleep 0.2; done; adb shell input keyevent BACK
+heard "back: it is told that nobody took one" "used .*người dùng không chụp"
+grep -q "gì nữa đây" $O/mock.txt && is "and nothing was sent" 0 || is "and nothing was sent" 1
+say face @STOP; wait_for "mood Idle"; sleep 1
+# another app shares something: words, then a picture
+adb shell am start -a android.intent.action.SEND -t text/plain -n $A/.Share --es android.intent.extra.TEXT "'mai 9h họp với Lan ở quán cà phê'" >/dev/null
+asks "words that are shared: what to do with them" "asks.*Nói chuyện về nó.*Nhắc t.*Ghi lại"; pic 33-words
+press "Ghi lại"; soon "they are written down" "mood Speak.*words true"; wait_for "mood Idle" 40
+tool self.note '{"action":"list"}'; grep -q "họp với Lan" $O/tool.txt || sleep 2; grep -aq "họp với Lan" $O/log.txt $O/tool.txt && is "and there" 1 || is "and there" 0
+eyes 1 "tóm tắt cái này đi" '{"name":"self.phone.shown","arguments":{}}'
+adb shell am start -a android.intent.action.PROCESS_TEXT -t text/plain -n $A/.Share --es android.intent.extra.PROCESS_TEXT "'Cá voi xanh nặng tới 150 tấn'" >/dev/null
+asks "words that were marked" "asks.*Nói chuyện về nó"; press "Nói chuyện về nó"; soon "it listens" "mood (Listen|Think|Show|Speak)"; pic 34-listens
+heard "and the AI reads them when it is asked" "used .*150 tấn"
+say face @STOP; wait_for "mood Idle"; sleep 1
+adb push $O/31-finder.png /sdcard/Pictures/share.png >/dev/null; adb shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1; sleep 1
+ID=$(adb shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='share.png'\"" | grep -oE "_id=[0-9]+" | tail -1 | cut -d= -f2)
+adb shell am start -a android.intent.action.SEND -t image/png -n $A/.Share --grant-read-uri-permission -d "content://media/external/images/media/$ID" --eu android.intent.extra.STREAM "content://media/external/images/media/$ID" 2>&1 | sed 's/^/        /'
+wait_card "Trong ảnh có gì" 30 || { # (this shell may not hand over a picture here: straight to the card then)
+	echo "        (not through Share.java)"; say "test event shared '{\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==\"}'"; }
+asks "a picture that is shared" "asks.*Trong ảnh có gì.*Đọc chữ"; pic 35-picture; press "Đọc chữ trong ảnh"
+heard "it is looked at" "vision jpeg Chép lại"
+asks "what it says, to read and to copy" "asks.*Xong.*Hỏi tiếp.*Chép"; pic 36-answer
+press "Hỏi tiếp"; asks "one more question" "field"; adb shell input text "mau%sgi"; sleep 0.5; press Xong
+heard "about the same picture" "vision jpeg mau gi"; asks "and its answer" "asks.*Chép"; press Chép; wait_for "mood Idle" 40
+wait_card "no card" 20; check "no card is left" "no card"
+# saying instead of typing
+eyes 1 "nhắc t mai 9h mua sữa"
+say test write; asks "a field, and what is easier to touch" "field.*Nhìn giúp t.*Phiên dịch.*Nói.*Gửi"; pic 37-write
+N=$(grep -c "^abort" $O/mock.txt); press Nói; soon "it listens for the field" "mood (Listen|Think)"
+heard "what is said is not answered" "^abort" $((N + 1)); sleep 1; pic 38-said
+press Gửi; soon "it is taken like typed words" "mood Speak.*words true"; pic 39-taken; wait_for "mood Idle" 40
+tool self.note '{"action":"list"}'; sleep 2; grep -aq "mua sữa" $O/log.txt $O/tool.txt && is "and done" 1 || is "and done" 0
+# a talk of another kind
+eyes 1 "bắt đầu đi"
+say test write; asks "the field again" "field.*Phiên dịch"; press "Phiên dịch"; soon "an interpreter" "mood (Listen|Think|Show|Speak).*words true"; pic 40-role
+soon "it answers" "mood Speak"; say face @STOP; wait_for "mood Idle"
+say test write; asks "it can be ended" "field.*Thôi phiên dịch"; press "Thôi phiên dịch hai chiều"; wait_for "mood Idle" 40
+sort $O/mock.txt | uniq -c | sed 's/^/        /'
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = cards ]; then

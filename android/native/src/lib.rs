@@ -9,7 +9,10 @@ pub mod act;
 pub mod book;
 pub mod claude;
 pub mod conf;
+pub mod chat;
 pub mod clips;
+pub mod ears;
+pub mod eye;
 pub mod feast;
 pub mod feel;
 pub mod sigil;
@@ -42,6 +45,7 @@ pub mod pet;
 pub mod phone;
 pub mod place;
 pub mod react;
+pub mod roles;
 pub mod ssh;
 #[allow(dead_code)]
 pub mod sums;

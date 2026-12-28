@@ -1,6 +1,6 @@
 # DeskBot cho OnePlus Ace 6
 
-Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện, chạm hai cái để gõ thay vì nói, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
+Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện (nó đang nói mà chen vào thì nó im và nghe), chạm hai cái để gõ thay vì nói, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
 
 Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi hệ thống Android. Không dùng Gradle, quyền trợ năng chỉ tự bật trong lúc bấm hộ.
 
@@ -18,6 +18,8 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
 | `hints` 0-2 | tự để ý rồi nhắc bằng chữ, không ra tiếng (mặc định 1, nhiều nhất 10 lần một ngày), xem "Tự để ý" |
 | `voice` 0-1 | nói với nó thì nó trả lời ra tiếng (1) hay chỉ hiện chữ (0) |
+| `cut` 0-1 | nó đang nói mà người dùng nói chen thì im và nghe (mặc định 1); 0: chỉ ngắt được bằng cách chạm |
+| `recap` 0-1 | nhớ mấy câu cuối của lần nói chuyện trước (mặc định 1), chỉ nằm trong máy |
 | `stay` 1-6 | chữ trong bong bóng ở lại lâu gấp mấy lần (mặc định 1) |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
@@ -40,9 +42,23 @@ Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho h�
 
 ## Nghe
 
-Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có khử ồn và khử tiếng loa của máy. Đổi bằng cài đặt `mic`: `clean` (mặc định) hoặc `raw`. Micro đóng trong lúc DeskBot nói; muốn ngắt lời thì chạm. Nơi ồn thì giữ ngón tay để nói rồi thả.
+Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có khử ồn và khử tiếng loa của máy. Đổi bằng cài đặt `mic`: `clean` (mặc định) hoặc `raw`. Nơi ồn thì giữ ngón tay để nói rồi thả.
+
+**Nói chen** (`ears.rs`): đang nói thì micro vẫn mở, nhưng không gửi gì đi. Máy học xem tiếng loa lọt vào micro bao nhiêu (học lại khi đổi âm lượng hay tai nghe), nghe thấy ai nói to hơn mức đó thì nhỏ tiếng trước, người ta nói tiếp thì im hẳn và gửi luôn từ chữ đầu tiên. Lỡ nhầm (không ai nói, hoặc nghe lại chính lời mình) thì lần sau khó tính hơn. Chạm vẫn ngắt được như cũ.
+
+**Tạm biệt**: "thôi t đi ngủ đây", "ok cảm ơn" thì nó chào rồi nghỉ, không chờ nghe tiếp.
 
 `test heard` cho xem những câu cuối máy chủ nghe được, độ to, độ ồn và việc DeskBot đã làm. Chỉ nằm trong bộ nhớ.
+
+## Dùng máy chủ giọng nói cho hết
+
+Máy chủ (xiaozhi.me, dòng máy và ngôn ngữ do người dùng chọn trên đó) cho nghe, nghĩ, nói và nhìn. Ở đây dùng thêm:
+
+- **Mắt** (`eye.rs`, `Look.java`): "nhìn cái này đi", "đọc hộ t tờ này", "dịch cái menu": khung ngắm nhỏ hiện lên, rõ nét và tay yên thì tự chụp, chạm thì chụp ngay, chạm ra ngoài thì thôi. Lần đầu Android hỏi quyền camera. Ảnh gửi có mã hoá, không lưu lại. Nhìn màn hình điện thoại và màn hình máy tính cũng đi đường này.
+- **Chia sẻ** (`Share.java`): trong app bất kỳ bấm Chia sẻ rồi chọn DeskBot (ảnh hoặc chữ), hoặc bôi đen chữ rồi chọn "Hỏi DeskBot": nói chuyện về nó, đọc chữ, dịch, giải bài, ghi lại, đặt nhắc, đưa sang máy tính. Nó nhớ thứ đó 30 phút cho câu hỏi sau. Chữ chỉ được đưa cho AI khi người dùng hỏi tới bằng giọng.
+- **Đổi kiểu nói chuyện** (`roles.rs`): phiên dịch hai chiều, luyện tiếng Anh, từ vựng, kể chuyện, ru ngủ, đố vui, nối từ, đoán ý nghĩ, nhập vai, cà khịa, tranh luận, phỏng vấn thử, nghe tâm sự, đứng bếp, giảng bài, bói vui. Nói ("luyện tiếng Anh với t"), gõ, hoặc chạm nút dưới ô gõ; "thôi" thì trở lại như cũ, bỏ đó 40 phút cũng tự hết.
+- **Nhớ lần trước** (`chat.rs`): vài câu cuối của lần nói chuyện trước đi kèm lần sau (dưới 2 ngày, không khi máy đang khoá, không có mật khẩu hay số thẻ); hỏi "hôm bữa t nói gì về..." thì nó tìm lại trong 80 câu gần nhất. "Xoá hết các lần nói chuyện đi" là xoá.
+- **Nói thay vì gõ**: nút "Nói" cạnh ô gõ, nói câu nào chữ hiện câu đó; lúc này AI không trả lời và không dùng được công cụ nào.
 
 ## Tự để ý
 
@@ -60,7 +76,7 @@ Bong bóng ghi "chạm t" thì chạm là làm; không chạm thì tự biến m
 
 **Trí nhớ** (`mind.rs`): bảo nó nhớ gì thì nó nhớ mãi, lần nói chuyện nào cũng biết. Mật khẩu, số thẻ... thì chỉ nằm trong máy, hỏi lại thì hiện lên màn hình chứ không gửi cho máy chủ giọng nói.
 
-**Gõ** (`orders.rs`): chạm đúp vào nó rồi gõ. Điện thoại tự hiểu tại chỗ, không cần mạng, trả lời bằng chữ, không ra tiếng: "nhắc t 15h họp", "hẹn giờ 5 phút luộc trứng", "mở zalo", "bật đèn pin", "tắt wifi", "độ sáng 40", "gọi mẹ", "nhắn mẹ là con về muộn", "nghe bài lạc trôi", "chỉ đường tới hồ gươm", "nhớ xe để tầng B2" rồi "xe để đâu", "mai mưa không", "có gì mới", "15% của 230k"... Nhiều việc một câu: "tắt wifi rồi mở zalo". Hẹn làm: "30 phút nữa dừng nhạc", "23h tắt wifi". Làm một lúc rồi thôi: "im lặng 1 tiếng", "nghe nhạc 30 phút". Theo việc xảy ra: "khi cắm sạc thì bật tiết kiệm pin", "khi về nhà nhắc t tưới cây" (chỉ lần tới; "mỗi khi" thì lần nào cũng vậy). Lặp lại: "nhắc t mỗi 2 tiếng uống nước" (khuya thì im), "nhắc t ngày 5 hàng tháng đóng tiền nhà", "báo thức 6h từ thứ hai đến thứ sáu". Bắt đầu bằng "máy tính" thì câu đó được giao cho `island` trên PC ("máy tính tắt tiếng"). Câu nào không hiểu thì hỏi Claude trên PC qua SSH (`island think`, dùng gói Claude của chính chủ máy); Claude không có công cụ nào, muốn làm gì thì chỉ được trả về một câu lệnh như trên. Máy chủ giọng nói không nhận chữ gõ.
+**Gõ** (`orders.rs`): chạm đúp vào nó rồi gõ. Điện thoại tự hiểu tại chỗ, không cần mạng, trả lời bằng chữ, không ra tiếng: "nhắc t 15h họp", "hẹn giờ 5 phút luộc trứng", "mở zalo", "bật đèn pin", "tắt wifi", "độ sáng 40", "gọi mẹ", "nhắn mẹ là con về muộn", "nghe bài lạc trôi", "chỉ đường tới hồ gươm", "nhớ xe để tầng B2" rồi "xe để đâu", "dịch cái này" (mở camera), "màn hình này báo lỗi gì", "kể chuyện ma", "mai mưa không", "có gì mới", "15% của 230k"... Nhiều việc một câu: "tắt wifi rồi mở zalo". Hẹn làm: "30 phút nữa dừng nhạc", "23h tắt wifi". Làm một lúc rồi thôi: "im lặng 1 tiếng", "nghe nhạc 30 phút". Theo việc xảy ra: "khi cắm sạc thì bật tiết kiệm pin", "khi về nhà nhắc t tưới cây" (chỉ lần tới; "mỗi khi" thì lần nào cũng vậy). Lặp lại: "nhắc t mỗi 2 tiếng uống nước" (khuya thì im), "nhắc t ngày 5 hàng tháng đóng tiền nhà", "báo thức 6h từ thứ hai đến thứ sáu". Bắt đầu bằng "máy tính" thì câu đó được giao cho `island` trên PC ("máy tính tắt tiếng"). Câu nào không hiểu thì hỏi Claude trên PC qua SSH (`island think`, dùng gói Claude của chính chủ máy); Claude không có công cụ nào, muốn làm gì thì chỉ được trả về một câu lệnh như trên. Máy chủ giọng nói không nhận chữ gõ.
 
 ## Việc trên điện thoại
 
@@ -117,7 +133,7 @@ adb shell dumpsys activity service org.cheip.deskbot/.Brain face SPEAKING
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2
 ```
 
-`android/try.sh look|hands|talk|cards` chỉ chạy trên máy ảo. Máy chủ giọng nói trong bài thử là giả (`native/src/mock.rs`), không bao giờ gọi máy chủ thật.
+`android/try.sh look|hands|talk|cards|eyes` chỉ chạy trên máy ảo. Máy chủ giọng nói trong bài thử là giả (`native/src/mock.rs`), không bao giờ gọi máy chủ thật.
 
 ## Điều cần biết về ColorOS
 

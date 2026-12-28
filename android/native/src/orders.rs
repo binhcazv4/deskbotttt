@@ -10,7 +10,7 @@
 use crate::act::{self, Answer, Ask};
 use crate::place::PC;
 use crate::when::{self, clock_of, length, rest, Every, Text};
-use crate::{feast, mind, moon, notes, own, react, skins, ssh, sums, tools, vi, web, wits};
+use crate::{feast, mind, moon, notes, own, react, roles, skins, ssh, sums, tools, vi, web, wits};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -53,6 +53,10 @@ pub enum Order {
     Remind(i64, String, Every),
     /// once, at that time, these steps, as it was said
     Once(i64, Value, String),
+    /// its eyes: "back", "front" (the camera), "screen"; the question
+    See(&'static str, String),
+    /// another kind of talk (roles.rs), and its detail; none: as always again
+    Be(Option<(&'static str, String)>),
     /// when this happens (notes::EVENTS), a ring with these words; only the next time?
     Waits(&'static str, String, bool),
     Many(Vec<Order>),
@@ -749,6 +753,24 @@ fn one(s: &str, now: i64) -> Option<Order> {
     if (skins::wanted(s).is_some() || react::wanted(s).is_some()) && t.b.len() < k + 11 {
         return Some(Order::Face(s.into()));
     }
+    if let Some(r) = roles::asked(s).filter(|_| t.b.len() < k + 14) {
+        return Some(Order::Be(r));
+    }
+
+    // ---- its eyes (not a sentence that brings along what is to be read)
+    let look = at(&["nhìn giúp", "nhìn giùm", "nhìn", "ngó", "soi", "đọc", "dịch", "xem", "coi", "giải", "tóm tắt", "đếm"]).is_some();
+    if t.b.len() < k + 11 && !s.contains(':') {
+        if some(&["màn hình"]) && (look || asks) {
+            return Some(Order::See("screen", s.into()));
+        }
+        if whole(&["nhìn t đi", "nhìn t nè", "nhìn mặt t đi", "nhìn mặt t nè", "nhìn t coi", "t đẹp không", "t mặc vầy được chưa", "t mặc vậy được chưa", "t mặc vầy được không"]) {
+            return Some(Order::See("front", s.into()));
+        }
+        const THINGS: [&str; 22] = ["cái này", "tờ này", "chữ này", "chỗ này", "món này", "cây này", "con này", "hình này", "ảnh này", "tấm này", "bảng này", "biển này", "menu này", "hoá đơn này", "bài này", "câu này", "đoạn này", "thuốc này", "hộp này", "gói này", "sách này", "giấy này"];
+        if look && some(&THINGS) || whole(&["cái gì đây", "gì đây", "đây là gì", "đây là cái gì", "cây gì đây", "con gì đây", "món gì đây", "cái này là gì", "cái này là cái gì", "nhìn đi", "nhìn giúp t", "nhìn giúp t đi", "soi đi", "mở mắt ra nhìn"]) {
+            return Some(Order::See("back", s.into()));
+        }
+    }
 
     // ---- apps, last: "mở" is the beginning of much
     if whole(&["về màn hình chính", "màn hình chính", "về home", "home"]) {
@@ -833,7 +855,7 @@ fn tell(a: About) -> String {
             }
             Err(e) => e,
         },
-        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
+        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, dịch cái này, kể chuyện ma, phiên dịch tiếng Anh, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
     }
 }
 
@@ -907,6 +929,16 @@ fn run(o: Order) -> String {
             Err(e) => format!("Không được: {e}"),
         },
         Order::There(s) => there(&s).unwrap_or_else(|e| format!("Không được: {e}")),
+        // (words it was given are nothing for its eyes)
+        Order::See(side, q) => crate::eye::typed(side, &q).map_or(String::new(), |t| hard(&format!("{q}\n\nĐoạn chữ người dùng đưa:\n{t}"))),
+        Order::Be(Some((id, x))) => match roles::start(id, &x) {
+            Ok(t) => {
+                act::talk(&t);
+                String::new()
+            }
+            Err(e) => format!("Không được: {e}"),
+        },
+        Order::Be(None) => roles::call(&json!({"action": "stop"})).map_or("".into(), |v| v["stopped"].as_str().map_or("Có đang làm gì đâu mà thôi".into(), |r| format!("Thôi {r}. T lại là t"))),
     }
 }
 
@@ -943,7 +975,7 @@ fn rules(now: i64) -> String {
     format!(
         "Bạn là DeskBot, một con mắt nhỏ sống ở mép màn hình điện thoại Android của người dùng. Xưng \"t\", gọi người dùng là \"m\"{}. Trả lời bằng tiếng Việt, thật ngắn: tối đa 3 câu, dưới 280 ký tự, không xuống dòng, không markdown, không emoji. Không biết chắc thì nói là không chắc.\n\
 Bạn không có công cụ nào. Nhưng nếu người dùng muốn điện thoại làm một trong các việc sau thì chỉ trả về đúng một dòng bắt đầu bằng \"{ORDER} \" rồi một câu theo mẫu:\n\
-nhắc t <lúc nào> <việc> | khi về nhà nhắc t <việc> | báo thức <giờ> | hẹn giờ <bao lâu> | ghi lại <nội dung> | nhớ <điều cần nhớ> | mở <tên app> | tìm <từ khoá> | youtube <từ khoá> | nghe <bài hát> | chỉ đường tới <nơi> | gọi <ai> | nhắn <ai> là <nội dung> | bật đèn pin | tắt đèn pin | âm lượng <0-100> | độ sáng <0-100> | bật/tắt wifi, bluetooth, không làm phiền, nền tối, tiết kiệm pin | bài sau | dừng nhạc | biến thành <con vật> | làm mặt <vui, buồn, giận, ngầu, ngại...> | máy tính <câu lệnh cho máy tính>\n\
+nhắc t <lúc nào> <việc> | khi về nhà nhắc t <việc> | báo thức <giờ> | hẹn giờ <bao lâu> | ghi lại <nội dung> | nhớ <điều cần nhớ> | mở <tên app> | tìm <từ khoá> | youtube <từ khoá> | nghe <bài hát> | chỉ đường tới <nơi> | gọi <ai> | nhắn <ai> là <nội dung> | bật đèn pin | tắt đèn pin | âm lượng <0-100> | độ sáng <0-100> | bật/tắt wifi, bluetooth, không làm phiền, nền tối, tiết kiệm pin | bài sau | dừng nhạc | nhìn cái này | phiên dịch <tiếng nước nào> | kể chuyện <loại> | đố vui | biến thành <con vật> | làm mặt <vui, buồn, giận, ngầu, ngại...> | máy tính <câu lệnh cho máy tính>\n\
 Nhiều việc thì nối bằng \" rồi \". Làm một lúc rồi thôi thì thêm bao lâu (\"im lặng 1 tiếng\", \"nghe nhạc 30 phút\"). Hẹn để tự làm thì thêm giờ (\"30 phút nữa dừng nhạc\") hay \"khi cắm sạc thì …\" (cắm sạc, rút sạc, pin đầy, hết pin, cắm tai nghe, rút tai nghe, ngủ dậy, về nhà).\n\
 Thời gian trong câu lệnh viết kiểu \"10 phút nữa\", \"15h30\", \"mai 8h\", \"thứ sáu 9h\", \"mỗi ngày 7h\", \"mỗi 2 tiếng\". Những việc khác thì trả lời bằng lời.\n\
 Bây giờ là {}:{:02}, {} {}/{}/{}.{pin}{}",
@@ -1026,11 +1058,26 @@ fn known(s: &str) -> Option<String> {
     mind::best(s).or_else(|| notes::best(s))
 }
 
-/// the field to type in; it waits for a touch like any other card
+/// The field to type in; it waits for a touch like any other card. Under it
+/// what is easier to touch than to say: its eyes, another kind of talk
 pub fn write() {
-    let a = Ask { place: "DeskBot".into(), title: "Gõ cho t".into(), write: true, ..Default::default() };
-    if let Answer::Other(t) = act::ask(a, Some(Duration::from_secs(600))) {
-        wits::typed(t.trim());
+    let on = roles::now();
+    let mut l = vec![("Nhìn giúp t".to_string(), Order::See("give", String::new()))];
+    if let Some((r, _)) = &on {
+        l.insert(0, (format!("Thôi {}", r.vi), Order::Be(None)));
+    }
+    l.extend(roles::CHIPS.iter().filter(|c| on.as_ref().is_none_or(|o| o.0.id != c.0)).map(|c| (c.1.to_string(), Order::Be(Some((c.0, String::new()))))));
+    let opts = l.iter().map(|x| (x.0.clone(), String::new())).collect();
+    let a = Ask { place: "DeskBot".into(), title: "Gõ cho t".into(), write: true, opts, ..Default::default() };
+    match act::ask(a, Some(Duration::from_secs(600))) {
+        Answer::Other(t) => wits::typed(t.trim()),
+        Answer::Opts(n) => {
+            let a = run(l.swap_remove(n[0]).1);
+            if !a.is_empty() {
+                say(&a);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1125,6 +1172,13 @@ mod tests {
             ("xem hẹn", other(Order::Tell(About::Plans))),
             ("nay t dùng máy bao lâu", other(Order::Tell(About::Usage))),
             ("m làm được gì", other(Order::Tell(About::Help))),
+            ("dịch cái này giúp t", other(Order::See("back", "dịch cái này giúp t".into()))),
+            ("cai gi day", other(Order::See("back", "cai gi day".into()))),
+            ("màn hình này báo lỗi gì vậy", other(Order::See("screen", "màn hình này báo lỗi gì vậy".into()))),
+            ("nhìn t nè", other(Order::See("front", "nhìn t nè".into()))),
+            ("kể chuyện ma đi", other(Order::Be(Some(("story", "ma".into()))))),
+            ("phiên dịch tiếng Hàn", other(Order::Be(Some(("interpreter", "tiếng Hàn".into()))))),
+            ("thôi đố vui", other(Order::Be(None))),
             ("bật máy tính", tool("self.pc.wake", json!({}))),
             ("tắt máy tính", tool("self.pc.shell", json!({"command": "systemctl poweroff"}))),
             ("khoá máy tính", tool("self.pc.shell", json!({"command": "loginctl lock-sessions"}))),

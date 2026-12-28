@@ -450,6 +450,10 @@ pub fn event(e: &str) {
         }
         return;
     }
+    // (another app, by the user's finger: Share.java)
+    if let Some(v) = e.strip_prefix("shared ") {
+        return crate::eye::given(&serde_json::from_str(v).unwrap_or_default());
+    }
     if e == "charging" {
         if let Some(h) = tools::HANDS.get() {
             h.face("@SHOW delicious");

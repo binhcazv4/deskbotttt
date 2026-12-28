@@ -100,10 +100,9 @@ fn screen(a: &Value) -> Result<Value, String> {
     let what = s("action");
     match what.as_str() {
         "look" => {
-            let v = go("shot", json!({}))?;
-            let j = crate::ssh::unb64(v["jpeg"].as_str().unwrap_or("")).ok_or("không chụp được")?;
+            let j = crate::eye::screen()?;
             let q = if s("question").is_empty() { "Mô tả ngắn gọn màn hình điện thoại này: đang ở app nào, có gì quan trọng.".into() } else { s("question") };
-            tools::explain(&j, &q).map(|t| json!({"screen": t}))
+            crate::eye::explain(&j, &q).map(|t| json!({"screen": t}))
         }
         "tap" | "hold" => {
             let f = go("find", json!({}))?;
@@ -267,6 +266,8 @@ pub fn call(name: &str, a: &Value) -> Option<Result<Value, String>> {
         "self.phone.notifications" => open(&|| notices(a)),
         "self.phone.screen" => open(&|| screen(a)),
         "self.phone.shell" => open(&|| shell(&act::allow(HERE, "Chạy lệnh", &s("command"), Rules::Phone)?)),
+        "self.camera.take_photo" => open(&|| crate::eye::camera(a)),
+        "self.phone.shown" => open(&|| crate::eye::ask_shown(a)),
         "self.pc.handoff" => open(&|| hand_over(a)),
         _ => None,
     }

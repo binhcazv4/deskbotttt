@@ -135,6 +135,11 @@ final class Native {
         return Brain.volume(to);
     }
 
+    /** where an answer sounds, and how loud it is there: another echo each time */
+    static int way() {
+        return Brain.way();
+    }
+
     /** percent, less than nothing while it is charged */
     static int battery() {
         return Brain.battery();

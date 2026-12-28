@@ -54,6 +54,8 @@ final class Hands {
                         .setClassName(i.activityInfo.packageName, i.activityInfo.name));
                 return new JSONObject().put("opened", i.loadLabel(c.getPackageManager()).toString());
             }
+            case "camera":
+                return Look.shoot(c, j);
             case "home":
                 start(c, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
                 return "ok";

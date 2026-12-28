@@ -7,6 +7,7 @@ use crate::guard::{classify, redact, Level};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,10 @@ pub struct Ask {
     pub secret: bool,
     /// only a field to write in: that goes back as Other too
     pub write: bool,
+    /// other words on its buttons; `more`: one that opens a field
+    pub yes: String,
+    pub no: String,
+    pub more: String,
     pub key: String,
 }
 
@@ -133,7 +138,7 @@ fn show(o: &[Open]) {
             screen(&format!(
                 "@ASK {}",
                 json!({"id": x.id, "place": a.place, "title": a.title, "text": a.text, "note": a.note, "hold": a.hold,
-                    "edit": a.command.is_some(), "many": a.many, "all": a.all, "later": a.later, "secret": a.secret, "write": a.write,
+                    "edit": a.command.is_some(), "many": a.many, "all": a.all, "later": a.later, "secret": a.secret, "write": a.write, "yes": a.yes, "no": a.no, "more": a.more,
                     "opts": a.opts.iter().map(|(l, n)| json!({"label": l, "note": n})).collect::<Vec<_>>()})
             ));
         }
@@ -167,9 +172,63 @@ pub fn ask(a: Ask, limit: Option<Duration>) -> Answer {
     }
 }
 
+// ---- speaking instead of typing ----
+
+/// listen, and send what is said there, sentence by sentence; nobody there: stop
+pub static PEN: OnceLock<fn(Option<Sender<String>>)> = OnceLock::new();
+/// begin a talk, with a line about it
+pub static TALK: OnceLock<fn(&str)> = OnceLock::new();
+pub fn talk(say: &str) {
+    if let Some(t) = TALK.get() {
+        t(say);
+    }
+}
+/// the card that is being told what to write
+static WRITES: Mutex<String> = Mutex::new(String::new());
+
+/// what is said goes into the field of that card, until nobody says anything
+fn write_down(id: String) {
+    let Some(pen) = PEN.get() else { return };
+    let (tx, rx) = channel();
+    *WRITES.lock().unwrap() = id.clone();
+    pen(Some(tx));
+    screen(&format!("@PEN {}", json!({"id": id, "on": true})));
+    for s in rx {
+        if *WRITES.lock().unwrap() != id {
+            return;
+        }
+        screen(&format!("@PEN {}", json!({"id": id, "on": true, "text": s})));
+    }
+    let mut w = WRITES.lock().unwrap();
+    if *w == id {
+        w.clear();
+        screen(&format!("@PEN {}", json!({"id": id, "on": false})));
+    }
+}
+/// enough: the card is gone, or the finger says so
+fn hush() {
+    if !std::mem::take(&mut *WRITES.lock().unwrap()).is_empty() {
+        if let Some(pen) = PEN.get() {
+            pen(None);
+        }
+    }
+}
+
 /// what was touched, from the screen: {"id": .., "r": "yes", "held": true}
 pub fn answered(line: &str) {
     let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+    match v["r"].as_str() {
+        Some("speak") => {
+            let id = v["id"].as_str().unwrap_or("").to_string();
+            let _ = std::thread::Builder::new().name("pen".into()).spawn(move || write_down(id));
+            return;
+        }
+        Some("hush") => {
+            hush();
+            return screen(&format!("@PEN {}", json!({"id": v["id"], "on": false})));
+        }
+        _ => hush(),
+    }
     let (m, c) = &OPEN;
     let mut g = m.lock().unwrap();
     let Some(x) = g.iter_mut().find(|x| Some(x.id.as_str()) == v["id"].as_str() && x.got.is_none()) else { return };
@@ -184,7 +243,7 @@ pub fn answered(line: &str) {
                 x.got = Some(Answer::Opts(n));
             }
         }
-        Some("other") if (x.ask.secret || x.ask.write || !x.ask.opts.is_empty()) && !text.trim().is_empty() => x.got = Some(Answer::Other(text)),
+        Some("other") if (x.ask.secret || x.ask.write || !x.ask.opts.is_empty() || !x.ask.more.is_empty()) && !text.trim().is_empty() => x.got = Some(Answer::Other(text)),
         // changed on the screen: judged again and shown again, never run at once
         Some("edit") if !text.trim().is_empty() => {
             let Some(rules) = x.ask.command else { return };

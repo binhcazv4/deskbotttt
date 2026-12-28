@@ -114,6 +114,11 @@ impl crate::tools::Hands for Hands {
     }
 }
 
+/// where an answer sounds, and how loud it is there
+pub fn way() -> String {
+    with(|env, c| env.call_static_method(c, "way", "()I", &[])?.i()).unwrap_or(0).to_string()
+}
+
 /// is the screen on and unlocked, now?
 pub fn seen() -> bool {
     with(|env, c| env.call_static_method(c, "seen", "()Z", &[])?.z()).unwrap_or(false)

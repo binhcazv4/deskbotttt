@@ -177,6 +177,10 @@ struct Shared {
     /// enough, be quiet at once
     hush: AtomicBool,
     over: AtomicBool,
+    /// how loud is what is heard right now, an f32
+    loud: AtomicU32,
+    /// quieter: somebody may be talking
+    duck: AtomicBool,
 }
 
 pub struct Speaker(Arc<Shared>);
@@ -187,7 +191,7 @@ impl Speaker {
         let t = Instant::now();
         let s = Stream::open(false, rate).map_err(|e| format!("loa: {}", text(e)))?;
         log(&format!("speaker: open in {} ms", t.elapsed().as_millis()));
-        let shared = Arc::new(Shared { flow: Mutex::new(Flow::new(rate)), news: Condvar::new(), hush: AtomicBool::new(false), over: AtomicBool::new(false) });
+        let shared = Arc::new(Shared { flow: Mutex::new(Flow::new(rate)), news: Condvar::new(), hush: AtomicBool::new(false), over: AtomicBool::new(false), loud: AtomicU32::new(0), duck: AtomicBool::new(false) });
         let mine = shared.clone();
         std::thread::Builder::new()
             .name("speaker".into())
@@ -213,6 +217,12 @@ impl Out for Speaker {
     fn over(&self) -> bool {
         self.0.over.load(Ordering::Acquire)
     }
+    fn loud(&self) -> f32 {
+        f32::from_bits(self.0.loud.load(Ordering::Relaxed))
+    }
+    fn duck(&mut self, on: bool) {
+        self.0.duck.store(on, Ordering::Relaxed);
+    }
 }
 impl Drop for Speaker {
     fn drop(&mut self) {
@@ -229,14 +239,16 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
     let (mut sent, mut lost) = (0i64, 0);
     // how loud each block is, and where it ends: the eyes move when it is
     // heard, not when it is written
-    let mut blocks: VecDeque<(i64, i32)> = VecDeque::new();
-    let eyes = |out: &Option<Stream>, b: &mut VecDeque<(i64, i32)>| {
+    let mut blocks: VecDeque<(i64, i32, f32)> = VecDeque::new();
+    let mut gain = 1f32;
+    let eyes = |out: &Option<Stream>, b: &mut VecDeque<(i64, i32, f32)>| {
         let at = out.as_ref().map_or(i64::MAX, |o| o.heard());
         while b.len() > 1 && b[0].0 <= at {
             b.pop_front();
         }
         if let Some(b) = b.front() {
             loud(b.1);
+            s.loud.store(if b.0 > at { b.2 } else { 0.0 }.to_bits(), Ordering::Relaxed);
         }
     };
     loop {
@@ -251,6 +263,16 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
                 }
             }
         };
+        // (not from one sample to the next: that would crack)
+        let want = if s.duck.load(Ordering::Relaxed) { 0.3 } else { 1.0 };
+        if n > 0 && (gain, want) != (1.0, 1.0) {
+            let step = (want - gain) / n as f32;
+            for x in &mut buf[..n] {
+                gain += step;
+                *x = (*x as f32 * gain) as i16;
+            }
+            gain = want;
+        }
         let mut at = 0;
         while at < n && !s.hush.load(Ordering::Acquire) {
             let r = match &out {
@@ -277,7 +299,7 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
         }
         if n > 0 {
             sent += n as i64;
-            blocks.push_back((sent, level(&buf[..n])));
+            blocks.push_back((sent, level(&buf[..n]), crate::ears::rms(&buf[..n])));
         }
         eyes(&out, &mut blocks);
     }

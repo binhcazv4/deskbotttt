@@ -11,7 +11,7 @@ use tungstenite::Message;
 pub type Log = Arc<Mutex<Vec<String>>>;
 
 /// how it answers
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Manner {
     /// it wants a code typed in so many times first
     pub codes: usize,
@@ -21,41 +21,65 @@ pub struct Manner {
     pub frames: usize,
     /// thinks a while, and talks as fast as it is heard
     pub slow: bool,
+    /// what it understands, whatever is said (nothing: "mở nhạc đi")
+    pub text: &'static str,
+    /// a tool it uses before it answers: {"name": .., "arguments": ..}
+    pub call: Option<&'static str>,
 }
 
 /// Its WebSocket is at `ws`. After eight frames of sound it answers with two
 /// sentences
 pub fn serve(http: TcpListener, sock: TcpListener, ws: String, how: Manner) -> Log {
+    let log = Log::default();
+    let l = log.clone();
+    let eyes = format!("{}/vision/explain", ws.replacen("ws://", "http://", 1).trim_end_matches('/').rsplit_once(':').map_or(String::new(), |h| format!("{}:{}", h.0, http.local_addr().unwrap().port())));
     std::thread::spawn(move || {
-        for (n, s) in http.incoming().enumerate() {
+        let mut n = 0;
+        for s in http.incoming() {
             let Ok(mut s) = s else { continue };
-            let (mut b, mut got) = ([0u8; 4096], String::new());
-            while !got.contains("\"board\"") {
+            // all of it: the head says how much there is
+            let (mut b, mut all) = ([0u8; 4096], Vec::new());
+            let got = loop {
                 match s.read(&mut b) {
-                    Ok(n) if n > 0 => got += &String::from_utf8_lossy(&b[..n]),
-                    _ => break,
+                    Ok(k) if k > 0 => all.extend_from_slice(&b[..k]),
+                    _ => break String::from_utf8_lossy(&all).into_owned(),
                 }
+                let t = String::from_utf8_lossy(&all).into_owned();
+                let long = t.to_lowercase().split("content-length: ").nth(1).and_then(|l| l.split("\r\n").next()?.trim().parse::<usize>().ok()).unwrap_or(0);
+                if all.windows(4).position(|w| w == b"\r\n\r\n").is_some_and(|h| all.len() >= h + 4 + long) {
+                    break t;
+                }
+            };
+            if got.starts_with("POST /vision/explain") {
+                let q = got.split("name=\"question\"\r\n\r\n").nth(1).and_then(|q| q.split("\r\n").next()).unwrap_or("").to_string();
+                let jpeg = all.windows(3).any(|w| w == [0xff, 0xd8, 0xff]);
+                let may = got.contains("Bearer v0");
+                l.lock().unwrap().push(format!("vision {} {q}", if jpeg { "jpeg" } else { "nothing" }));
+                let (code, j) = if may { ("200 OK", json!({"success": true, "text": "Một cái cốc xanh trên bàn gỗ."})) } else { ("401 Unauthorized", json!({"success": false})) };
+                let j = j.to_string();
+                let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());
+                continue;
             }
+            n += 1;
             let known = got.to_lowercase().contains("device-id: 02:");
-            let j = if !known || n < how.codes { json!({"activation": {"code": "123456", "message": "xiaozhi.me"}}) } else { json!({"websocket": {"url": ws, "token": "t0"}}) }.to_string();
+            let j = if !known || n <= how.codes { json!({"activation": {"code": "123456", "message": "xiaozhi.me"}}) } else { json!({"websocket": {"url": ws, "token": "t0"}}) }.to_string();
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());
         }
     });
-    let log = Log::default();
     let l = log.clone();
     let left = Arc::new(Mutex::new(how.answers));
     std::thread::spawn(move || {
         for s in sock.incoming().flatten() {
-            let (l, left) = (l.clone(), left.clone());
+            let (l, left, eyes) = (l.clone(), left.clone(), eyes.clone());
             std::thread::spawn(move || {
-                let _ = talk(s, &l, how, &left);
+                let _ = talk(s, &l, how, &left, &eyes);
             });
         }
     });
     log
 }
 
-fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> Result<(), Box<dyn std::error::Error>> {
+fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>, eyes: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut ws = tungstenite::accept(s).map_err(|e| e.to_string())?;
     let (mut heard, mut answered, mut dec) = (0, false, opus::Decoder::new(16000)?);
     let mut pcm = vec![0i16; 1920];
@@ -67,6 +91,9 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> 
                 log.lock().unwrap().push(format!("{} {} {}", w("type"), w("state"), w("mode")).trim().to_string());
                 if v["type"] == "hello" {
                     ws.send(Message::text(json!({"type": "hello", "transport": "websocket", "session_id": "s1", "audio_params": {"sample_rate": 24000}}).to_string()))?;
+                    if v["features"]["mcp"] == true {
+                        ws.send(Message::text(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {"vision": {"url": eyes, "token": "v0"}}}}}).to_string()))?;
+                    }
                 }
                 if v["state"] == "start" {
                     (heard, answered) = (0, false);
@@ -82,8 +109,20 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>) -> 
                 }
                 *left.lock().unwrap() -= 1;
                 answered = true;
+                ws.send(Message::text(json!({"type": "stt", "text": if how.text.is_empty() { "mở nhạc đi" } else { how.text }}).to_string()))?;
+                if let Some(c) = how.call.and_then(|c| serde_json::from_str::<Value>(c).ok()) {
+                    ws.send(Message::text(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": c}}).to_string()))?;
+                    loop {
+                        if let Message::Text(t) = ws.read()? {
+                            let v: Value = serde_json::from_str(&t)?;
+                            if v["payload"]["id"] == 8 {
+                                log.lock().unwrap().push(format!("used {}", v["payload"]["result"]["content"][0]["text"].as_str().unwrap_or("")));
+                                break;
+                            }
+                        }
+                    }
+                }
                 let mut say = |v: Value| ws.send(Message::text(v.to_string()));
-                say(json!({"type": "stt", "text": "mở nhạc đi"}))?;
                 say(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}}))?;
                 say(json!({"type": "llm", "emotion": "happy", "text": "🙂"}))?;
                 if how.slow {

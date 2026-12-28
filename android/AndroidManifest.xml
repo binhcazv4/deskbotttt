@@ -31,7 +31,10 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <!-- which apps are used, to guess the next one: only when the user allows it in the settings -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- to look at what is in front of the phone: asked for the first time it is told to (Look.java) -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- to open an app by its name -->
     <queries>
@@ -111,6 +114,36 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- the finder: there for a few seconds, only when it is told to look -->
+        <activity
+            android:name=".Look"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTask"
+            android:process=":ui"
+            android:screenOrientation="portrait"
+            android:taskAffinity=""
+            android:theme="@style/Clear" />
+        <activity
+            android:name=".Share"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Clear">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter android:label="Hỏi DeskBot">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
     </application>

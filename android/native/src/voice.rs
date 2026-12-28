@@ -3,12 +3,13 @@
 //!
 //! There is a connection only while there is something to say. A touch opens the
 //! microphone at once; what is said meanwhile waits until the server is there.
+use crate::ears::{self, Ears, Heard};
 use crate::react::React;
-use crate::{conf, opus};
+use crate::{chat, conf, opus, roles};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
@@ -35,6 +36,11 @@ pub enum Ev {
     /// one sentence, as long as the finger is there
     Hold,
     Release,
+    /// only write down what is said: it goes there, nothing answers it
+    Write(Sender<String>),
+    /// a talk that knows what is new (another role, something to look at): not
+    /// over the connection that is still there. A line about it
+    Anew(String),
     /// away with all of it
     Cancel,
     /// from the microphone: which time it was opened, 60 ms
@@ -52,6 +58,10 @@ pub trait Body {
     /// open the microphone, its frames come as Ev::Mic with this number; 0: close it
     fn mic(&self, n: u32);
     fn speaker(&self, rate: u32) -> Result<Box<dyn Out>, String>;
+    /// where the sound goes to and how loud: another echo each time
+    fn way(&self) -> String {
+        String::new()
+    }
     /// others are quiet meanwhile
     fn focus(&self, on: bool);
     /// a message of the server's tools; what comes later comes as Ev::Reply
@@ -68,6 +78,12 @@ pub trait Out {
     fn end(&mut self);
     /// all of it was heard
     fn over(&self) -> bool;
+    /// how loud is what is heard right now (as ears::rms)
+    fn loud(&self) -> f32 {
+        0.0
+    }
+    /// quieter: somebody may be talking
+    fn duck(&mut self, _on: bool) {}
 }
 
 /// The loudspeaker of an answer that is only read (setting `voice` 0): it
@@ -311,7 +327,8 @@ fn net(e: &str) -> String {
     if l.contains("dns") || l.contains("resolve") || l.contains("lookup") || l.contains("unreachable") { "không có mạng".into() } else { "không tới được máy chủ".into() }
 }
 
-fn open(url: &str, token: &str) -> Result<Link, String> {
+/// `hands`: it may use the tools
+fn open(url: &str, token: &str, hands: bool) -> Result<Link, String> {
     let (mac, uid) = identity();
     let mut req = url.into_client_request().map_err(|e| e.to_string())?;
     let host = req.uri().host().unwrap_or("").to_string();
@@ -338,7 +355,7 @@ fn open(url: &str, token: &str) -> Result<Link, String> {
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(8)));
     let (mut ws, _) = tungstenite::client_tls(req, tcp).map_err(|e| format!("ws: {e}"))?;
     ws.send(Message::text(
-        json!({"type": "hello", "version": 1, "transport": "websocket", "features": {"mcp": true},
+        json!({"type": "hello", "version": 1, "transport": "websocket", "features": {"mcp": hands},
             "audio_params": {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}})
         .to_string(),
     ))
@@ -360,19 +377,19 @@ fn open(url: &str, token: &str) -> Result<Link, String> {
 
 /// A network that came a moment ago is not ready at once, and one that went a
 /// moment ago comes back: once more then. (What is said meanwhile is kept)
-fn connect(ota: &str) -> Result<Link, String> {
-    let r = there(ota);
+fn connect(ota: &str, hands: bool) -> Result<Link, String> {
+    let r = there(ota, hands);
     if r.is_err() && crate::place::steady(Duration::from_secs(6)).is_ok_and(|t| t < Duration::from_secs(8)) {
         std::thread::sleep(Duration::from_millis(900));
-        return there(ota);
+        return there(ota, hands);
     }
     r
 }
 /// Straight there with what the server said last time; asks again when that
 /// does not work any more
-fn there(ota: &str) -> Result<Link, String> {
+fn there(ota: &str, hands: bool) -> Result<Link, String> {
     if let (Some(url), Some(token), true) = (conf::get("ws_url"), conf::get("ws_token"), conf::get("ws_from").as_deref() == Some(ota)) {
-        if let Ok(l) = open(&url, &token) {
+        if let Ok(l) = open(&url, &token, hands) {
             return Ok(l);
         }
     }
@@ -380,9 +397,36 @@ fn there(ota: &str) -> Result<Link, String> {
         Err(code) => Ok(Link::Code(code)),
         Ok((url, token)) => {
             keep(ota, &url, &token);
-            open(&url, &token)
+            open(&url, &token, hands)
         }
     }
+}
+
+/// A moment on the line without a talk, for what the server tells everybody who
+/// calls: where pictures go to (eye.rs)
+pub fn greet() -> Result<(), String> {
+    let Link::Ready(mut ws, sid, _) = connect(&home(OTA), true)? else { return Err("chưa ghép với xiaozhi.me: chạm vào t một cái".into()) };
+    patience(&ws, Duration::from_millis(200));
+    let (end, mut told) = (Instant::now() + Duration::from_secs(6), false);
+    while !told && Instant::now() < end {
+        match ws.read() {
+            Ok(Message::Text(t)) => {
+                let m: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                if m["type"] == "mcp" {
+                    told = m["payload"]["method"] == "initialize";
+                    if let Some(p) = crate::tools::handle(&m["payload"], |_| {}) {
+                        let _ = ws.send(Message::text(json!({"session_id": sid, "type": "mcp", "payload": p}).to_string()));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e) => return Err(format!("ws: {e}")),
+        }
+    }
+    let _ = ws.close(None);
+    let _ = ws.flush();
+    if told { Ok(()) } else { Err("máy chủ không cho mắt".into()) }
 }
 
 fn keep(ota: &str, url: &str, token: &str) {
@@ -408,6 +452,30 @@ pub struct Voice<B: Body> {
     times: Times,
     /// the number of the microphone's last opening
     n: u32,
+    /// it is open
+    on: bool,
+    ears: Ears,
+    /// this question, and what it said to it so far
+    asked: String,
+    answer: String,
+    /// the user said goodbye
+    bye: bool,
+    /// where what is written down goes to
+    pen: Option<Sender<String>>,
+    /// shown when it begins to listen
+    hint: String,
+    /// what came while something else was still going on
+    later: Option<Ev>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// sentence by sentence, until nobody says anything
+    Talk,
+    /// one sentence, as long as the finger is there
+    Hold,
+    /// what is said is only written down
+    Write,
 }
 
 /// why a session ends
@@ -420,24 +488,35 @@ enum End {
 
 impl<B: Body> Voice<B> {
     pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
-        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0 }
+        let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(2.6);
+        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, pen: None, hint: String::new(), later: None }
     }
 
     pub fn run(&mut self) {
-        while let Ok(e) = self.rx.recv() {
-            let mut hold = match e {
-                Ev::Tap => false,
-                Ev::Hold => true,
+        while let Ok(e) = self.later.take().map_or_else(|| self.rx.recv(), Ok) {
+            self.pen = None;
+            let how = match e {
+                Ev::Tap => How::Talk,
+                Ev::Anew(s) => {
+                    self.hint = s;
+                    How::Talk
+                }
+                Ev::Hold => How::Hold,
+                Ev::Write(to) => {
+                    self.pen = Some(to);
+                    How::Write
+                }
                 _ => continue,
             };
             // (a server that hangs up at the first word is asked once more)
             for turn in 0..2 {
-                let r = self.talk(hold);
-                self.body.mic(0);
+                self.bye = false;
+                let r = self.talk(how);
+                self.shut();
                 self.body.focus(false);
+                self.diary();
                 match r {
-                    Ok(End::Lost(true)) if turn == 0 && !hold => {
-                        hold = false;
+                    Ok(End::Lost(true)) if turn == 0 && how != How::Hold => {
                         conf::set(&[("ws_token", None)]);
                         continue;
                     }
@@ -450,24 +529,51 @@ impl<B: Body> Voice<B> {
                 }
                 break;
             }
+            self.pen = None;
             self.body.rest();
         }
     }
 
+    /// (it may be open already: for whoever talks over an answer)
     fn listen(&mut self) {
-        self.n += 1;
-        self.body.mic(self.n);
+        if !self.on {
+            self.n += 1;
+            self.on = true;
+            self.body.mic(self.n);
+        }
         self.body.face("LISTENING");
     }
+    fn shut(&mut self) {
+        self.on = false;
+        self.body.mic(0);
+    }
+    /// what was talked about, for the next time (not in the way of the sound)
+    fn diary(&mut self) {
+        let (u, b) = (std::mem::take(&mut self.asked), std::mem::take(&mut self.answer));
+        if !u.is_empty() && !b.is_empty() {
+            let write = move || chat::said(&u, &b);
+            if cfg!(test) {
+                write();
+            } else {
+                let _ = std::thread::Builder::new().name("diary".into()).spawn(write);
+            }
+        }
+    }
 
-    fn talk(&mut self, hold: bool) -> Result<End, String> {
+    fn talk(&mut self, how: How) -> Result<End, String> {
+        let hold = how == How::Hold;
         // (first what is seen)
+        self.on = false;
         self.listen();
+        let hint = std::mem::take(&mut self.hint);
+        if !hint.is_empty() {
+            self.body.face(&format!("@TXT {hint}"));
+        }
         self.body.focus(true);
         let (tx, linked) = channel();
         let ota = home(&self.ota);
         let _ = std::thread::Builder::new().name("connect".into()).spawn(move || {
-            let _ = tx.send(connect(&ota));
+            let _ = tx.send(connect(&ota, how != How::Write));
         });
         let mut early: VecDeque<Vec<i16>> = VecDeque::new();
         let mut agc = Agc::default();
@@ -489,9 +595,13 @@ impl<B: Body> Voice<B> {
                 }
                 Ok(Ev::Deaf(n, e)) if n == self.n => return Err(e),
                 Ok(Ev::Tap | Ev::Cancel) => return Ok(End::Over),
+                Ok(e @ (Ev::Write(_) | Ev::Anew(_))) => {
+                    self.later = Some(e);
+                    return Ok(End::Over);
+                }
                 Ok(Ev::Release) if hold => {
                     released = true;
-                    self.body.mic(0);
+                    self.shut();
                     self.body.face("DANG NGHI");
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(End::Over),
@@ -500,13 +610,13 @@ impl<B: Body> Voice<B> {
         };
         match link {
             Link::Code(code) => self.wait_for_code(&code),
-            Link::Ready(ws, sid, rate) => self.session(*ws, sid, rate, hold, released, early, agc),
+            Link::Ready(ws, sid, rate) => self.session(*ws, sid, rate, how, released, early, agc),
         }
     }
 
     /// the user types the code on the server's page; then it knows us
     fn wait_for_code(&mut self, code: &str) -> Result<End, String> {
-        self.body.mic(0);
+        self.shut();
         self.body.focus(false);
         self.body.face(&format!("MA {code}"));
         let until = Instant::now() + Duration::from_secs(300);
@@ -530,7 +640,8 @@ impl<B: Body> Voice<B> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, hold: bool, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc) -> Result<End, String> {
+    fn session(&mut self, mut ws: Ws, sid: String, rate: u32, how: How, released: bool, early: VecDeque<Vec<i16>>, mut agc: Agc) -> Result<End, String> {
+        let hold = how == How::Hold;
         let mut enc = opus::Encoder::new()?;
         let mut dec = opus::Decoder::new(rate)?;
         let mut pcm = vec![0i16; rate as usize * 12 / 100];
@@ -558,17 +669,25 @@ impl<B: Body> Voice<B> {
         // the last time something was said, by whom ever
         let mut last = Instant::now();
         let mut since = last;
-        let mut done = false;
-        // the loudest of this sentence
+        // since when nobody wants the rest of this answer: what is still on its
+        // way is not heard, until the next sentence is understood
+        let mut enough: Option<Instant> = None;
+        // the loudest of this sentence; all of it, as the microphone heard it
         let mut loud = 0;
+        let mut voice = (0f32, 0f32);
+        // the server's turn: nobody else is listened to
+        let mut turn = false;
+        // it stopped for somebody who talked over it: what it was saying
+        let mut cut: Option<String> = None;
+        let mut quiet = self.patience(how);
+        // sentences written down; frames that are only the room's echo
+        let (mut wrote, mut tail) = (0, 0);
         loop {
             match ws.read() {
                 Ok(Message::Binary(b)) => {
                     let n = dec.decode(&b, &mut pcm)?;
-                    if out.is_none() && !done {
-                        self.body.mic(0);
-                        out = Some(self.mouth(rate)?);
-                        self.body.face("SPEAKING");
+                    if out.is_none() && enough.is_none() {
+                        out = Some(self.begin(rate, talk)?);
                     }
                     waiting = None;
                     last = Instant::now();
@@ -584,14 +703,44 @@ impl<B: Body> Voice<B> {
                     last = Instant::now();
                     match (m["type"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or("")) {
                         ("stt", _) => {
-                            // (it hears nothing while it thinks and talks: it would hear itself)
+                            let t = m["text"].as_str().unwrap_or("").replace(['\n', '\r'], " ");
+                            note(format!("nghe: {t} (to {loud}, ồn {:.0}, tăng {:.1})", agc.floor, agc.gain));
+                            loud = 0;
+                            // (written down: that was all it had to do. Or it heard itself)
+                            let mine = cut.take().map(|own| chat::echo(&t, &own));
+                            if let Some(mine) = mine {
+                                self.judge(!mine);
+                            }
+                            if how == How::Write || mine == Some(true) {
+                                if how == How::Write && !t.trim().is_empty() {
+                                    wrote += 1;
+                                    if self.pen.as_ref().is_none_or(|p| p.send(t.trim().into()).is_err()) {
+                                        return Ok(End::Over);
+                                    }
+                                    quiet = self.times.quiet.min(Duration::from_secs(5));
+                                }
+                                send(&mut ws, json!({"type": "abort", "session_id": sid}))?;
+                                listen(&mut ws, "start", "auto")?;
+                                (enough, turn) = (Some(last), false);
+                                continue;
+                            }
+                            enough = None;
+                            if voice.1 > 4.0 {
+                                self.ears.known(voice.0 / voice.1);
+                            }
+                            voice = (0.0, 0.0);
+                            self.diary();
+                            self.bye = chat::bye(&t);
+                            roles::goes_on();
+                            // (it does not listen while it thinks)
                             waiting = Some(last);
-                            self.body.mic(0);
+                            if !(talk && cuts()) {
+                                self.shut();
+                            }
                             self.body.face("DANG NGHI");
                             self.text(&m);
-                            self.body.face(&format!("@SAID {}", m["text"].as_str().unwrap_or("").replace(['\n', '\r'], " ")));
-                            note(format!("nghe: {} (to {loud}, ồn {:.0}, tăng {:.1})", m["text"].as_str().unwrap_or(""), agc.floor, agc.gain));
-                            loud = 0;
+                            self.body.face(&format!("@SAID {t}"));
+                            self.asked = t;
                         }
                         ("llm", _) => {
                             if let Some(e) = m["emotion"].as_str() {
@@ -601,23 +750,31 @@ impl<B: Body> Voice<B> {
                                 self.feel(n);
                             }
                         }
+                        // (nothing is answered to what is only written down)
+                        ("tts", _) if how == How::Write => {}
                         ("tts", "start") => {
+                            if enough.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+                                continue;
+                            }
+                            enough = None;
                             waiting = None;
-                            done = false;
-                            self.body.mic(0);
+                            turn = true;
+                            if !(talk && cuts()) {
+                                self.shut();
+                            }
                         }
                         ("tts", "sentence_start") => {
-                            if done {
+                            if enough.is_some() {
                                 continue;
                             }
                             if let Some(s) = m["text"].as_str() {
                                 let beats = self.react.beats(s);
                                 self.feel(beats[0].1);
                                 if out.is_none() {
-                                    self.body.mic(0);
-                                    out = Some(self.mouth(rate)?);
-                                    self.body.face("SPEAKING");
+                                    out = Some(self.begin(rate, talk)?);
                                 }
+                                self.answer += s.trim();
+                                self.answer.push(' ');
                                 for (ms, n) in &beats[1..] {
                                     self.body.face(&format!("@EMO+ {ms} {}", crate::feel::FEELS[*n].name));
                                 }
@@ -626,12 +783,14 @@ impl<B: Body> Voice<B> {
                         }
                         ("tts", "stop") => {
                             waiting = None;
+                            turn = false;
                             match &mut out {
                                 Some(o) => o.end(),
-                                None if !done => self.next(&mut ws, talk, &listen)?,
+                                None if enough.is_none() => self.next(&mut ws, talk, &listen)?,
                                 None => {}
                             }
                         }
+                        ("mcp", _) if how == How::Write => {}
                         ("mcp", _) => {
                             // (what a tool does takes its time, and so does what it says to that)
                             waiting = waiting.map(|_| last);
@@ -641,32 +800,77 @@ impl<B: Body> Voice<B> {
                         }
                         ("goodbye", _) => return Ok(End::Lost(false)),
                         ("alert", _) => self.text(&m),
+                        // (a voice message from the server: its words)
+                        ("notify", _) => {
+                            let t: Vec<&str> = m["subtitles"].as_array().into_iter().flatten().filter_map(|s| s["text"].as_str()).collect();
+                            if !t.is_empty() {
+                                self.body.face(&format!("@NOTE {}", t.join(" ").replace(['\n', '\r'], " ")));
+                            }
+                        }
                         _ => {}
                     }
                 }
-                Ok(Message::Close(_)) if !open && waiting.is_none() && out.is_none() => return Ok(End::Over),
-                Ok(Message::Close(_)) => return Ok(End::Lost(true)),
+                Ok(Message::Close(_)) => {
+                    let mut rest = self.bye || wrote > 0 || !open && waiting.is_none() && out.is_none();
+                    // (its last words are still to be heard)
+                    if let Some(o) = &mut out {
+                        o.end();
+                        while !o.over() {
+                            match self.rx.recv_timeout(Duration::from_millis(30)) {
+                                Ok(Ev::Tap | Ev::Hold) => {
+                                    rest = false;
+                                    break;
+                                }
+                                Ok(Ev::Cancel) | Err(RecvTimeoutError::Disconnected) => {
+                                    rest = true;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    return Ok(if rest { End::Over } else { End::Lost(true) });
+                }
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
                 Err(e) => {
                     self.body.log(&format!("ws: {e}"));
                     // (while nobody talks it may go)
-                    return if !open && waiting.is_none() && out.is_none() { Ok(End::Over) } else if said == 0 { Ok(End::Lost(true)) } else { Err("mất kết nối giữa chừng".into()) };
+                    return if self.bye || wrote > 0 || !open && waiting.is_none() && out.is_none() { Ok(End::Over) } else if said == 0 { Ok(End::Lost(true)) } else { Err("mất kết nối giữa chừng".into()) };
                 }
             }
             if out.as_ref().is_some_and(|o| o.over()) {
                 out = None;
                 last = Instant::now();
                 since = last;
+                self.diary();
+                quiet = self.patience(how);
+                talk &= !self.bye;
                 open = talk;
                 self.next(&mut ws, talk, &listen)?;
+                // (somebody began before it was through; else the first moment
+                // is its own voice, still in the room)
+                if self.on && self.ears.begun() {
+                    for mut f in self.ears.take() {
+                        agc.process(&mut f);
+                        ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                    }
+                } else if self.on {
+                    tail = 3;
+                }
             }
             if waiting.is_some_and(|t| t.elapsed() > self.times.answer) {
                 return Err("chờ mãi không thấy trả lời".into());
             }
             // nobody there any more: the microphone first, the connection later
-            if open && talk && out.is_none() && waiting.is_none() && (last.elapsed() > self.times.quiet || since.elapsed() > self.times.open) {
+            if open && talk && out.is_none() && waiting.is_none() && !turn && (last.elapsed() > quiet || since.elapsed() > self.times.open.max(quiet)) {
+                if cut.take().is_some() {
+                    self.judge(false);
+                }
                 listen(&mut ws, "stop", "auto")?;
+                if how == How::Write {
+                    return Ok(End::Over);
+                }
                 (talk, open) = (false, false);
                 self.stop();
                 last = Instant::now();
@@ -684,29 +888,66 @@ impl<B: Body> Voice<B> {
                 };
                 match e {
                     Ev::Mic(n, mut f) if n == self.n && open => {
-                        if out.is_some() || waiting.is_some() {
+                        if let Some(o) = out.as_mut().filter(|_| talk && self.on) {
+                            let h = self.ears.hear(&f, o.loud());
+                            o.duck(h != Heard::Nobody);
+                            if h != Heard::Somebody {
+                                continue;
+                            }
+                            // let them talk: it was heard from the first word on
+                            note(format!("bị nói chen (biên {:.1})", self.ears.margin()));
+                            out = None;
+                            (enough, turn, waiting) = (Some(Instant::now()), false, None);
+                            last = Instant::now();
+                            since = last;
+                            cut = Some(self.answer.clone());
+                            self.diary();
+                            send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "wake_word_detected"}))?;
+                            listen(&mut ws, "start", "auto")?;
+                            self.body.face("LISTENING");
+                            for mut f in self.ears.take() {
+                                agc.process(&mut f);
+                                ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
+                            }
                             continue;
                         }
+                        if out.is_some() || waiting.is_some() || turn {
+                            continue;
+                        }
+                        if tail > 0 {
+                            tail -= 1;
+                            continue;
+                        }
+                        let raw = ears::rms(&f);
                         agc.process(&mut f);
                         let l = level(&f);
                         self.body.face(&format!("@LVL {l}"));
                         if agc.speech {
                             last = Instant::now();
                             loud = loud.max(l);
+                            voice = (voice.0 + raw, voice.1 + 1.0);
                         }
                         ws.send(Message::binary(enc.encode(&f)?)).map_err(|e| format!("ws: {e}"))?;
                         said += 1;
                     }
+                    // (while it is not its turn it can do without)
+                    Ev::Deaf(n, _) if n == self.n && open && (out.is_some() || waiting.is_some() || turn) => self.on = false,
                     Ev::Deaf(n, e) if n == self.n && open => return Err(e),
+                    e @ (Ev::Write(_) | Ev::Anew(_)) => {
+                        self.later = Some(e);
+                        return Ok(End::Over);
+                    }
+                    Ev::Tap | Ev::Hold | Ev::Cancel if how == How::Write => return Ok(End::Over),
                     Ev::Reply(s, p) if s == sid => {
                         waiting = waiting.map(|_| Instant::now());
                         send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
                     }
-                    Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() => {
+                    Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() || turn => {
                         // enough of this answer
                         out = None;
-                        done = true;
+                        (enough, turn) = (Some(Instant::now()), false);
                         waiting = None;
+                        self.diary();
                         last = Instant::now();
                         since = last;
                         send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
@@ -733,7 +974,7 @@ impl<B: Body> Voice<B> {
                     }
                     Ev::Release if open && !talk => {
                         open = false;
-                        self.body.mic(0);
+                        self.shut();
                         listen(&mut ws, "stop", "manual")?;
                         self.body.face("DANG NGHI");
                         waiting = Some(Instant::now());
@@ -743,7 +984,7 @@ impl<B: Body> Voice<B> {
                             send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
                         }
                         out = None;
-                        done = true;
+                        (enough, turn) = (Some(Instant::now()), false);
                         waiting = None;
                         (talk, open) = (false, false);
                         last = Instant::now();
@@ -752,6 +993,35 @@ impl<B: Body> Voice<B> {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// it begins to talk; the microphone stays, for whoever talks over it
+    fn begin(&mut self, rate: u32, talk: bool) -> Result<Box<dyn Out>, String> {
+        if talk && cuts() {
+            self.ears.begin(&self.body.way());
+            if !self.on {
+                self.n += 1;
+                self.on = true;
+                self.body.mic(self.n);
+            }
+        } else {
+            self.shut();
+        }
+        let o = self.mouth(rate)?;
+        self.body.face("SPEAKING");
+        Ok(o)
+    }
+    /// it stopped for somebody: was there one
+    fn judge(&mut self, right: bool) {
+        self.ears.judged(right);
+        conf::set(&[("cut_margin", Some(format!("{:.2}", self.ears.margin())))]);
+    }
+    /// how long nobody has to say anything: a role may want more of it
+    fn patience(&self, how: How) -> Duration {
+        match roles::now() {
+            Some((r, _)) if how == How::Talk => self.times.quiet.max(Duration::from_secs(r.quiet)),
+            _ => self.times.quiet,
         }
     }
 
@@ -772,7 +1042,7 @@ impl<B: Body> Voice<B> {
 
     /// quiet; the connection may stay a while
     fn stop(&mut self) {
-        self.body.mic(0);
+        self.shut();
         self.body.focus(false);
         self.body.face("READY");
     }
@@ -788,6 +1058,11 @@ impl<B: Body> Voice<B> {
             }
         }
     }
+}
+
+/// who talks over it is listened to
+fn cuts() -> bool {
+    crate::own::num("cut") == 1
 }
 
 fn upper(s: &str) -> String {
@@ -807,6 +1082,39 @@ mod tests {
         lines: Arc<Mutex<Vec<String>>>,
         heard: Arc<Mutex<Vec<i16>>>,
         mic: Arc<Mutex<u32>>,
+        /// how loud the user is; none: as loud as ever
+        user: Arc<Mutex<Option<f32>>>,
+        /// it takes its time to say something (five times as fast as in life,
+        /// like `mouth`), and the microphone hears it
+        room: Option<Arc<Mutex<f32>>>,
+    }
+    struct Loud(usize, Option<Instant>, bool, Arc<Mutex<f32>>);
+    impl Loud {
+        fn plays(&self) -> bool {
+            self.1.is_some_and(|t| t.elapsed().as_millis() * 5 < self.0 as u128 / 24)
+        }
+    }
+    impl Out for Loud {
+        fn push(&mut self, p: &[i16]) {
+            self.1.get_or_insert_with(Instant::now);
+            self.0 += p.len();
+        }
+        fn end(&mut self) {
+            self.2 = true;
+        }
+        fn over(&self) -> bool {
+            self.2 && !self.plays()
+        }
+        fn loud(&self) -> f32 {
+            let l = if self.plays() { 3000.0 } else { 0.0 };
+            *self.3.lock().unwrap() = l;
+            l
+        }
+    }
+    impl Drop for Loud {
+        fn drop(&mut self) {
+            *self.3.lock().unwrap() = 0.0;
+        }
     }
     struct Ear(Arc<Mutex<Vec<i16>>>, Flow, bool);
     impl Out for Ear {
@@ -831,7 +1139,10 @@ mod tests {
             *self.mic.lock().unwrap() = n;
         }
         fn speaker(&self, rate: u32) -> Result<Box<dyn Out>, String> {
-            Ok(Box::new(Ear(self.heard.clone(), Flow::new(rate), false)))
+            Ok(match &self.room {
+                Some(r) => Box::new(Loud(0, None, false, r.clone())),
+                None => Box::new(Ear(self.heard.clone(), Flow::new(rate), false)),
+            })
         }
         fn focus(&self, _: bool) {}
         fn mcp(&self, m: &Value, _: &str) -> Option<Value> {
@@ -841,9 +1152,12 @@ mod tests {
     }
 
     fn server(codes: usize) -> (String, crate::mock::Log) {
+        serve(crate::mock::Manner { codes, answers: 9, frames: 5, ..Default::default() })
+    }
+    fn serve(how: crate::mock::Manner) -> (String, crate::mock::Log) {
         let (http, sock) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
         let (url, ws) = (format!("http://{}/ota/", http.local_addr().unwrap()), format!("ws://{}/", sock.local_addr().unwrap()));
-        (url, crate::mock::serve(http, sock, ws, crate::mock::Manner { codes, answers: 9, frames: 5, slow: false }))
+        (url, crate::mock::serve(http, sock, ws, how))
     }
 
     fn wait(what: &str, d: &Doll, f: impl Fn(&[String]) -> bool) {
@@ -863,7 +1177,10 @@ mod tests {
         std::thread::spawn(move || loop {
             let n = *d.mic.lock().unwrap();
             if n > 0 {
-                let f = (0..FRAME).map(|k| ((k as f32 * 0.11).sin() * 5000.0) as i16).collect();
+                // (a tenth of what the loudspeaker says comes back)
+                let room = d.room.as_ref().map_or(0.0, |r| *r.lock().unwrap()) * 0.14;
+                let loud = d.user.lock().unwrap().unwrap_or(5000.0);
+                let f = (0..FRAME).map(|k| ((k as f32 * 0.11).sin() * loud + (k as f32 * 0.17).sin() * room) as i16).collect();
                 if tx.send(Ev::Mic(n, f)).is_err() {
                     return;
                 }
@@ -918,6 +1235,123 @@ mod tests {
         let said = log.lock().unwrap().clone();
         assert!(said.contains(&"listen start manual".into()) && !said.contains(&"listen start auto".into()), "{said:?}");
         assert_eq!(*d.mic.lock().unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// a room with a loudspeaker and somebody who may talk any time
+    fn room(name: &str, how: crate::mock::Manner) -> (Doll, Sender<Ev>, crate::mock::Log, std::path::PathBuf, std::sync::MutexGuard<'static, ()>) {
+        let dir = std::env::temp_dir().join(format!("deskbot-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let one = conf::alone(dir.to_str().unwrap());
+        conf::set(&[("random", Some("0".into()))]);
+        let (url, log) = serve(how);
+        let (tx, rx) = channel();
+        let d = Doll { room: Some(Arc::default()), ..Default::default() };
+        mouth(&d, &tx);
+        let times = Times { quiet: Duration::from_millis(900), linger: Duration::from_millis(500), answer: Duration::from_secs(3), open: Duration::from_secs(9), again: Duration::from_millis(150) };
+        let mut v = Voice::new(d.clone(), rx, &url, times, 3);
+        std::thread::spawn(move || v.run());
+        (d, tx, log, dir, one)
+    }
+    fn count(l: &[String], s: &str) -> usize {
+        l.iter().filter(|x| *x == s).count()
+    }
+
+    #[test]
+    fn who_talks_over_it_is_heard() {
+        let (d, tx, log, dir, _one) = room("over", crate::mock::Manner { answers: 2, frames: 45, ..Default::default() });
+        tx.send(Ev::Tap).unwrap();
+        wait("it answers", &d, |l| count(l, "SPEAKING") == 1);
+        *d.user.lock().unwrap() = Some(0.0);
+        // only its own voice in the room: it goes on
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!((count(&d.lines.lock().unwrap(), "LISTENING"), count(&log.lock().unwrap(), "abort")), (1, 0));
+        *d.user.lock().unwrap() = None;
+        wait("it listens at once", &d, |l| count(l, "LISTENING") == 2);
+        *d.user.lock().unwrap() = Some(0.0);
+        // what was said before it noticed is there too: enough for an answer
+        wait("and answers that", &d, |l| count(l, "SPEAKING") == 2);
+        let said = log.lock().unwrap().clone();
+        assert_eq!((count(&said, "abort"), count(&said, "listen start auto"), count(&said, "hello")), (1, 2, 1), "{said:?}");
+        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() < 2.6);
+        wait("then nobody says anything", &d, |l| l.last().unwrap() == "READY");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn its_own_words_are_nobodys() {
+        let (d, tx, log, dir, _one) = room("own", crate::mock::Manner { answers: 2, frames: 45, text: "muốn đổi bài thì cứ nói t nghe", ..Default::default() });
+        tx.send(Ev::Tap).unwrap();
+        wait("it answers", &d, |l| count(l, "SPEAKING") == 1);
+        *d.user.lock().unwrap() = Some(0.0);
+        std::thread::sleep(Duration::from_millis(500));
+        *d.user.lock().unwrap() = None;
+        wait("it was interrupted", &d, |l| count(l, "LISTENING") == 2);
+        *d.user.lock().unwrap() = Some(0.0);
+        wait("by itself: it does not answer that", &d, |l| l.last().unwrap() == "READY");
+        assert_eq!((count(&d.lines.lock().unwrap(), "SPEAKING"), count(&log.lock().unwrap(), "abort")), (1, 2));
+        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() > 3.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn goodbye() {
+        let (d, tx, log, dir, _one) = room("bye", crate::mock::Manner { answers: 3, frames: 10, text: "thôi t đi ngủ đây", ..Default::default() });
+        tx.send(Ev::Tap).unwrap();
+        wait("it answers, and that was it", &d, |l| count(l, "SPEAKING") == 1 && l.last().unwrap() == "READY");
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!((count(&d.lines.lock().unwrap(), "LISTENING"), count(&log.lock().unwrap(), "hello"), *d.mic.lock().unwrap()), (1, 1, 0));
+        // (and it is known the next time)
+        assert!(chat::find("đi ngủ")[0].contains("t đi ngủ đây"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writes_down() {
+        let (d, tx, log, dir, _one) = room("pen", crate::mock::Manner { answers: 2, frames: 10, text: "mai mua sữa nha", ..Default::default() });
+        let (to, pen) = channel();
+        tx.send(Ev::Write(to)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(pen.recv_timeout(Duration::from_secs(5)).unwrap(), "mai mua sữa nha");
+        }
+        // nobody says more: over, and the one who waits for it knows
+        *d.user.lock().unwrap() = Some(0.0);
+        assert!(pen.recv_timeout(Duration::from_secs(5)).is_err());
+        wait("rest", &d, |l| l.last().unwrap() == "READY");
+        let l = d.lines.lock().unwrap().clone();
+        assert!(count(&l, "SPEAKING") == 0 && !l.iter().any(|l| l.starts_with("@SAID") || l.starts_with("@TXT")), "{l:?}");
+        // (it could use nothing meanwhile)
+        let said = log.lock().unwrap().clone();
+        assert!(count(&said, "mcp") == 0 && count(&said, "abort") == 2, "{said:?}");
+        // a talk that is still open makes room for it
+        *d.user.lock().unwrap() = None;
+        tx.send(Ev::Tap).unwrap();
+        wait("listens", &d, |l| count(l, "LISTENING") > 1);
+        let (to, pen) = channel();
+        tx.send(Ev::Write(to)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        tx.send(Ev::Cancel).unwrap();
+        assert!(pen.recv_timeout(Duration::from_secs(5)).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn looks_at_pictures() {
+        let dir = std::env::temp_dir().join(format!("deskbot-eye-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _one = conf::alone(dir.to_str().unwrap());
+        let (url, log) = server(0);
+        conf::set(&[("ota", Some(url))]);
+        let _ = crate::eye::ASK.set(greet);
+        // nobody talks: it asks where pictures go to, and is not heard
+        let j = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+        assert_eq!(crate::eye::explain(&j, "cái gì đây").unwrap(), "Một cái cốc xanh trên bàn gỗ.");
+        // the token it had is no longer known
+        let eyes = |t: &str| json!({"url": format!("http://127.0.0.1:{}/vision/explain", conf::get("ota").unwrap().rsplit(':').next().unwrap().trim_end_matches("/ota/")), "token": t});
+        crate::eye::told(&eyes("old"));
+        assert!(crate::eye::explain(&j, "màu gì").is_ok());
+        let said = log.lock().unwrap().clone();
+        assert!(said.contains(&"vision jpeg cái gì đây".into()) && count(&said, "vision jpeg màu gì") == 2 && !said.iter().any(|s| s.starts_with("listen")), "{said:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

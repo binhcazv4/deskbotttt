@@ -225,6 +225,14 @@ public final class Brain extends VoiceInteractionService {
         return Math.round(a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / top);
     }
 
+    static int way() {
+        Brain b = me;
+        if (b == null) return 0;
+        java.util.List<AudioDeviceInfo> l = b.getSystemService(AudioManager.class).getAudioDevicesForAttributes(
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+        return (l.isEmpty() ? 0 : l.get(0).getType()) * 1000 + volume(-1);
+    }
+
     static int battery() {
         Brain b = me;
         if (b == null) return 0;

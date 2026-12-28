@@ -54,7 +54,7 @@ final class Card {
     private final float d;
     private long since;
 
-    /** "@ASK {..}", "@ASKEND", "@RUN {..}": from any thread */
+    /** "@ASK {..}", "@ASKEND", "@RUN {..}", "@PEN {..}": from any thread */
     static void line(String s) {
         Brain.MAIN.post(() -> {
             try {
@@ -63,6 +63,7 @@ final class Card {
                 if (s.startsWith("@ASK ")) ask(j);
                 else if (s.equals("@ASKEND")) asked();
                 else if (s.startsWith("@RUN ")) run(j);
+                else if (s.startsWith("@PEN ")) pen(j);
             } catch (JSONException | RuntimeException e) {
                 Log.w("DeskBot", "card", e);
                 close(asks);
@@ -166,15 +167,55 @@ final class Card {
         }
     }
 
+    // ---- speaking instead of typing (act.rs) ----
+
+    /** the field that is written to now, the card it belongs to, its button */
+    private Field open;
+    private String asked = "";
+    private TextView speak;
+    private boolean speaks;
+
+    /** {"id": .., "on": .., "text": what was said} */
+    private static void pen(JSONObject j) {
+        Card k = me;
+        if (k == null || !asks || k.open == null || !j.optString("id").equals(k.asked)) return;
+        String t = j.optString("text");
+        if (!t.isEmpty()) {
+            android.text.Editable e = k.open.getText();
+            int at = Math.max(0, k.open.getSelectionEnd());
+            e.insert(at, (at > 0 && !Character.isWhitespace(e.charAt(at - 1)) ? " " : "") + t);
+        }
+        k.hears(j.optBoolean("on"));
+    }
+
+    private void hears(boolean on) {
+        speaks = on;
+        if (speak == null) return;
+        speak.setText(on ? "Đang nghe…" : "Nói");
+        speak.setTextColor(on ? Color.BLACK : WHITE);
+        speak.setBackground(round(on ? GREEN : BLOCK, 24));
+    }
+
+    /** the button that listens for this field */
+    private TextView mouth(JSONObject j, Field e) {
+        open = e;
+        asked = j.optString("id");
+        speak = pill("Nói", BLOCK, WHITE, () -> say(j, "r", speaks ? "hush" : "speak"));
+        speaks = false;
+        return speak;
+    }
+
     private void fill(JSONObject j) {
         typing(false);
         running = null;
+        open = null;
+        speak = null;
         box.removeAllViews();
         head(j.optString("place"), j.optString("title"), GREY);
         boolean write = j.optBoolean("write");
         boolean secret = j.optBoolean("secret"), edit = j.optBoolean("edit"), hold = j.optBoolean("hold");
         JSONArray opts = j.optJSONArray("opts");
-        boolean choose = opts != null && opts.length() > 0;
+        boolean choose = !write && opts != null && opts.length() > 0;
         String text = j.optString("text");
         if (choose) box.addView(tall(words(text, 15, WHITE, 0), 0.2f), under());
         else if (!text.isEmpty()) block(text, 14, 0.34f);
@@ -191,21 +232,43 @@ final class Card {
             e.setHint("Hỏi gì, nhờ gì, hay \"nhắc t 15h…\"");
             e.setHintTextColor(GREY);
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            if (opts != null && opts.length() > 0) box.addView(chips(j, opts), under());
             row.addView(pill("Thôi", BLOCK, WHITE, () -> say(j, "r", "no")), wide(1));
+            row.addView(mouth(j, e), wide(1));
             row.addView(pill("Gửi", WHITE, Color.BLACK, () -> say(j, "r", "other", "text", e.getText().toString())), wide(1));
             type(e);
         } else if (choose) {
             choices(j, opts, row);
         } else {
-            row.addView(pill("Không", BLOCK, WHITE, () -> say(j, "r", "no")), wide(2));
+            String yes = j.optString("yes"), no = j.optString("no"), more = j.optString("more");
+            row.addView(pill(no.isEmpty() ? "Không" : no, BLOCK, WHITE, () -> say(j, "r", "no")), wide(2));
+            if (!more.isEmpty()) row.addView(pill(more, BLOCK, WHITE, () -> write(j, more, "", "other")), wide(3));
             if (edit) row.addView(pill("Sửa", BLOCK, WHITE, () -> change(j, text)), wide(2));
             if (j.optBoolean("later")) row.addView(pill("Để sau", BLOCK, WHITE, () -> say(j, "r", "later")), wide(2));
             if (hold) row.addView(new Hold(c, "Giữ để chạy", () -> say(j, "r", "yes", "held", true)), wide(3));
-            else row.addView(pill(edit ? "Chạy" : "Đồng ý", WHITE, Color.BLACK, () -> say(j, "r", "yes", "held", false)), wide(3));
+            else row.addView(pill(!yes.isEmpty() ? yes : edit ? "Chạy" : "Đồng ý", WHITE, Color.BLACK, () -> say(j, "r", "yes", "held", false)), wide(3));
         }
         box.addView(row);
         String all = j.optString("all");
         if (!all.isEmpty()) box.addView(pill(all, BLOCK, WHITE, () -> say(j, "r", "all")), under());
+    }
+
+    /** what is easier to touch than to type: one line of it, more by sliding */
+    private View chips(JSONObject j, JSONArray opts) {
+        LinearLayout l = new LinearLayout(c);
+        for (int i = 0; i < opts.length(); i++) {
+            int n = i;
+            TextView t = pill(opts.optJSONObject(i).optString("label"), BLOCK, WHITE, () -> say(j, "r", "opts", "n", new JSONArray().put(n)));
+            t.setTextSize(13);
+            t.setMinHeight(px(40));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            p.setMarginEnd(px(6));
+            l.addView(t, p);
+        }
+        android.widget.HorizontalScrollView v = new android.widget.HorizontalScrollView(c);
+        v.setHorizontalScrollBarEnabled(false);
+        v.addView(l);
+        return v;
     }
 
     private void choices(JSONObject j, JSONArray opts, LinearLayout row) {
@@ -268,10 +331,13 @@ final class Card {
         Field e = field(text, false);
         LinearLayout row = row();
         row.addView(pill("Thôi", BLOCK, WHITE, () -> {
+            if (speaks) say(j, "r", "hush");
             fill(j);
             show();
             since = SystemClock.uptimeMillis();
         }), wide(1));
+        // (a command is not dictated)
+        if (as.equals("other")) row.addView(mouth(j, e), wide(1));
         row.addView(pill("Xong", WHITE, Color.BLACK, () -> say(j, "r", as, "text", e.getText().toString())), wide(1));
         box.addView(row);
         type(e);
