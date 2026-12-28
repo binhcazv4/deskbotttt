@@ -25,6 +25,35 @@ pub enum Skin {
     Dragon,
     NoFace,
     Kirby,
+    // zoo.rs
+    Penguin,
+    Bear,
+    Pig,
+    Monkey,
+    Lion,
+    Deer,
+    Unicorn,
+    Bee,
+    Shark,
+    Spider,
+    Bat,
+    Hedgehog,
+    Imp,
+    Angel,
+    Robot,
+    Alien,
+    Wizard,
+    Ninja,
+    Cactus,
+    Pumpkin,
+    Duck,
+    Mushroom,
+    Snail,
+    Flame,
+    Cloud,
+    Rooster,
+    Cow,
+    Sprout,
 }
 
 /// How the head changes with it
@@ -62,7 +91,7 @@ const fn s(skin: Skin, name: &'static str, vi: &'static str, body: Rgb, eye: Opt
 pub const NONE: Spec = s(Skin::No, "none", "bình thường", INK, None, 1.0, 0.0);
 /// All of them are black, as it always is, and have its white eyes: ears, tails
 /// and mouths tell who it is, with a little colour here and there
-pub const ALL: [Spec; 14] = [
+pub const ALL: [Spec; 42] = [
     s(Skin::Cat, "cat", "mèo", INK, None, 0.86, -0.14),
     s(Skin::Dog, "dog", "chó", INK, None, 0.76, -0.2),
     Spec { up: 0.12, slant: 17.0, ..s(Skin::Venom, "venom", "Venom", INK, None, 0.98, -0.26) },
@@ -77,6 +106,34 @@ pub const ALL: [Spec; 14] = [
     s(Skin::Dragon, "dragon", "rồng con", INK, None, 0.8, -0.16),
     Spec { behind: Some([0.95, 0.94, 0.92]), ..s(Skin::NoFace, "noface", "Vô Diện", INK, Some(DARK), 0.66, -0.1) },
     s(Skin::Kirby, "kirby", "Kirby", INK, None, 0.8, -0.14),
+    s(Skin::Penguin, "penguin", "chim cánh cụt", INK, None, 0.78, -0.16),
+    s(Skin::Bear, "bear", "gấu", INK, None, 0.76, -0.18),
+    s(Skin::Pig, "pig", "heo", INK, None, 0.76, -0.2),
+    s(Skin::Monkey, "monkey", "khỉ", INK, None, 0.76, -0.2),
+    s(Skin::Lion, "lion", "sư tử", INK, None, 0.74, -0.18),
+    s(Skin::Deer, "deer", "tuần lộc", INK, None, 0.74, -0.18),
+    s(Skin::Unicorn, "unicorn", "kỳ lân", INK, None, 0.82, -0.12),
+    s(Skin::Bee, "bee", "ong", INK, None, 0.72, -0.16),
+    Spec { up: 0.12, slant: 12.0, ..s(Skin::Shark, "shark", "cá mập", INK, None, 0.76, -0.22) },
+    s(Skin::Spider, "spider", "nhện", INK, None, 0.7, -0.06),
+    s(Skin::Bat, "bat", "dơi", INK, None, 0.8, -0.14),
+    s(Skin::Hedgehog, "hedgehog", "nhím", INK, None, 0.72, -0.2),
+    Spec { up: 0.1, slant: 13.0, ..s(Skin::Imp, "imp", "quỷ con", INK, None, 0.82, -0.14) },
+    s(Skin::Angel, "angel", "thiên thần", INK, None, 0.86, -0.1),
+    s(Skin::Robot, "machine", "người máy", INK, None, 0.72, -0.2),
+    Spec { slant: -12.0, ..s(Skin::Alien, "alien", "người ngoài hành tinh", INK, Some([0.8, 1.0, 0.74]), 0.86, -0.02) },
+    s(Skin::Wizard, "wizard", "phù thuỷ", INK, None, 0.7, -0.08),
+    Spec { up: 0.2, slant: 12.0, ..s(Skin::Ninja, "ninja", "ninja", INK, None, 0.8, -0.08) },
+    s(Skin::Cactus, "cactus", "xương rồng", INK, None, 0.76, -0.1),
+    Spec { up: 0.1, slant: 12.0, ..s(Skin::Pumpkin, "pumpkin", "bí ngô", INK, Some([1.0, 0.72, 0.28]), 0.74, -0.24) },
+    s(Skin::Duck, "duck", "vịt", INK, None, 0.72, -0.22),
+    s(Skin::Mushroom, "mushroom", "nấm", INK, None, 0.72, 0.04),
+    s(Skin::Snail, "snail", "ốc sên", INK, None, 0.8, -0.1),
+    s(Skin::Flame, "flame", "đốm lửa", INK, Some([1.0, 0.9, 0.62]), 0.82, -0.06),
+    s(Skin::Cloud, "cloud", "đám mây", INK, None, 0.84, -0.06),
+    s(Skin::Rooster, "rooster", "gà trống", INK, None, 0.74, -0.2),
+    s(Skin::Cow, "cow", "bò sữa", INK, None, 0.7, -0.2),
+    s(Skin::Sprout, "sprout", "mầm cây", INK, None, 0.86, -0.08),
 ];
 
 impl Skin {
@@ -88,7 +145,7 @@ impl Skin {
     }
     /// it has ears, so none grow for listening
     pub fn ears(self) -> bool {
-        matches!(self, Skin::Cat | Skin::Dog | Skin::Fox | Skin::Rabbit | Skin::Owl)
+        !matches!(self, Skin::No | Skin::Venom | Skin::Crew | Skin::Boo | Skin::Slime | Skin::Frog | Skin::Octopus | Skin::Dragon | Skin::NoFace | Skin::Kirby)
     }
 }
 
@@ -137,7 +194,7 @@ pub fn ball(x: f32, y: f32, r: f32) -> Piece {
     pill(x, y, r, r, 0.0)
 }
 /// from one place to another, this thick
-fn line(a: (f32, f32), b: (f32, f32), r: f32) -> Piece {
+pub fn line(a: (f32, f32), b: (f32, f32), r: f32) -> Piece {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     pill((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, dx.hypot(dy) / 2.0 + r, r, dy.atan2(dx))
 }
@@ -146,20 +203,20 @@ pub fn tip(x: f32, y: f32, e: f32, rot: f32) -> Piece {
     let e = e.max(0.01);
     Piece { c: (x, y), b: (e, e), r: 0.2 * e, rot: FRAC_PI_4 + rot, ..Default::default() }
 }
-fn flow(k: f32, p: Piece) -> Piece {
+pub fn flow(k: f32, p: Piece) -> Piece {
     Piece { k, ..p }
 }
-fn ink(c: Rgb, p: Vec<Piece>) -> Layer {
+pub fn ink(c: Rgb, p: Vec<Piece>) -> Layer {
     Layer { col: [c[0], c[1], c[2], 1.0], p }
 }
-fn thin(c: Rgb, a: f32, p: Vec<Piece>) -> Layer {
+pub fn thin(c: Rgb, a: f32, p: Vec<Piece>) -> Layer {
     Layer { col: [c[0], c[1], c[2], a], p }
 }
-fn smile(x: f32, y: f32, w: f32, t: f32) -> Vec<Piece> {
+pub fn smile(x: f32, y: f32, w: f32, t: f32) -> Vec<Piece> {
     vec![pill(x - w * 0.62, y - w * 0.16, w * 0.42, t, 0.55), pill(x, y, w * 0.42, t, 0.0), pill(x + w * 0.62, y - w * 0.16, w * 0.42, t, -0.55)]
 }
 /// up and down in the first `on` seconds of every `of`
-fn now_and_then(t: f32, on: f32, of: f32) -> f32 {
+pub fn now_and_then(t: f32, on: f32, of: f32) -> f32 {
     let u = t % of / on;
     if u < 1.0 { (PI * u).sin() } else { 0.0 }
 }
@@ -185,6 +242,7 @@ pub fn dress(skin: Skin, h: &Head) -> Dress {
     };
     match skin {
         Skin::No => {}
+        _ if skin as u8 > Skin::Kirby as u8 => return crate::zoo::dress(skin, h),
         Skin::Cat => {
             let e = 6.4 * s;
             let ears = both.map(|q| (mx + q * ex, top + 0.18 * e, q * (twitch * if q == inn { 1.0 } else { 0.3 } - 0.03)));
@@ -412,6 +470,7 @@ pub fn dress(skin: Skin, h: &Head) -> Dress {
                 d.on.push(ink([0.95, 0.35, 0.45], vec![pill(mx, y + 0.8 * s + r * 0.55, r * 0.62, r * 0.36, 0.0)]));
             }
         }
+        _ => {}
     }
     d
 }
@@ -443,7 +502,7 @@ impl Dress {
         own.chain(&mut self.with).chain(self.on.iter_mut().chain(&mut self.over).flat_map(|l| l.p.iter_mut()))
     }
     /// over the body, and on past its edge
-    fn out(&mut self, c: Rgb, p: Vec<Piece>) {
+    pub fn out(&mut self, c: Rgb, p: Vec<Piece>) {
         self.over.push(ink(c, p.clone()));
         self.front.push((c, p));
     }
@@ -470,8 +529,36 @@ pub fn wanted(text: &str) -> Option<Skin> {
     const TURN: [&str; 14] = ["biến thành", "biến ra", "biến hình thành", "hoá thành", "hóa thành", "hoá thân", "hóa thân", "biến sang", "đổi thành", "giả làm", "làm con", "giả con", "thành con", "đóng vai"];
     let from = TURN.iter().filter_map(|w| t.find(&format!(" {w} ")).map(|a| a + w.len() + 1)).max()?;
     let t = &t[from..];
-    const CALLED: [(Skin, &[&str]); 14] = [
+    const CALLED: [(Skin, &[&str]); 42] = [
         // (names with another's in them first)
+        (Skin::Alien, &["người ngoài hành tinh", "alien"]),
+        (Skin::Penguin, &["chim cánh cụt", "cánh cụt", "penguin"]),
+        (Skin::Robot, &["người máy", "rô bốt", "robot"]),
+        (Skin::Imp, &["quỷ con", "quỷ", "ác quỷ", "tiểu quỷ"]),
+        (Skin::Angel, &["thiên thần", "thiên sứ"]),
+        (Skin::Wizard, &["phù thuỷ", "phù thủy", "pháp sư"]),
+        (Skin::Unicorn, &["kỳ lân", "kì lân", "unicorn"]),
+        (Skin::Deer, &["tuần lộc", "con hươu", "hươu", "nai"]),
+        (Skin::Cactus, &["xương rồng", "cây xương rồng"]),
+        (Skin::Sprout, &["mầm cây", "cái cây", "cây con"]),
+        (Skin::Snail, &["ốc sên", "ốc"]),
+        (Skin::Cloud, &["đám mây", "mây"]),
+        (Skin::Flame, &["đốm lửa", "ngọn lửa", "lửa"]),
+        (Skin::Hedgehog, &["nhím", "con nhím"]),
+        (Skin::Pumpkin, &["bí ngô", "bí đỏ"]),
+        (Skin::Mushroom, &["nấm", "cây nấm"]),
+        (Skin::Shark, &["cá mập", "shark"]),
+        (Skin::Spider, &["nhện", "con nhện"]),
+        (Skin::Rooster, &["gà trống", "gà"]),
+        (Skin::Cow, &["bò sữa", "bò"]),
+        (Skin::Lion, &["sư tử"]),
+        (Skin::Monkey, &["khỉ", "con khỉ"]),
+        (Skin::Bear, &["gấu", "con gấu"]),
+        (Skin::Pig, &["heo", "lợn"]),
+        (Skin::Bee, &["ong", "con ong"]),
+        (Skin::Bat, &["dơi", "con dơi"]),
+        (Skin::Duck, &["vịt", "con vịt"]),
+        (Skin::Ninja, &["ninja", "nin ja"]),
         (Skin::Crew, &["among us", "amông ớt", "a mông ớt", "ơ mông ớt", "ờ mông ớt", "a mong us", "among", "phi hành gia", "crewmate", "impostor"]),
         (Skin::Venom, &["venom", "vê nôm", "ve nom", "vơ nơm", "vê nom", "ve nôm", "vờ nơm", "vernom"]),
         (Skin::NoFace, &["vô diện", "vô diệm", "no face", "noface", "kaonashi"]),

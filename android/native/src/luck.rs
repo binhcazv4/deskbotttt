@@ -96,12 +96,17 @@ impl Luck {
     pub fn skin(&mut self, m: Mind, close: f32) -> Skin {
         use Skin::*;
         let l: &[(Skin, u32)] = match m {
-            m if m.mood < 0.35 => &[(Venom, 6), (Dragon, 3), (NoFace, 2), (Crew, 1)],
-            m if m.sleepy => &[(Owl, 5), (Boo, 4), (NoFace, 3), (Cat, 2), (Slime, 2)],
-            m if m.mood > 0.78 => &[(Dog, 6), (Kirby, 3), (Rabbit, 3), (Frog, 2), (Slime, 2), (Fox, 2), (Octopus, 2)],
-            _ if close > 0.6 => &[(Cat, 6), (Fox, 3), (Dog, 2), (Rabbit, 2), (Kirby, 2), (Boo, 2), (Crew, 2)],
-            _ => &[(Crew, 4), (Cat, 3), (Boo, 2), (Slime, 2), (Fox, 2), (Frog, 2), (Octopus, 2), (Owl, 1), (Dragon, 1), (NoFace, 1), (Kirby, 1), (Rabbit, 1), (Dog, 1), (Venom, 1)],
+            m if m.mood < 0.35 => &[(Venom, 5), (Dragon, 3), (Imp, 4), (Shark, 3), (Ninja, 2), (Spider, 2), (Flame, 3), (Pumpkin, 1), (NoFace, 1), (Rooster, 1)],
+            m if m.sleepy => &[(Owl, 5), (Boo, 3), (Bat, 4), (NoFace, 2), (Cat, 2), (Slime, 2), (Cloud, 3), (Bear, 2), (Alien, 2), (Wizard, 1), (Snail, 1), (Hedgehog, 1)],
+            m if m.mood > 0.78 => &[(Dog, 4), (Kirby, 2), (Rabbit, 3), (Frog, 2), (Slime, 1), (Fox, 2), (Octopus, 2), (Unicorn, 3), (Penguin, 3), (Monkey, 3), (Duck, 3), (Angel, 2), (Sprout, 2), (Bee, 2), (Lion, 2), (Pig, 2)],
+            _ => &[
+                (Crew, 2), (Cat, 4), (Boo, 2), (Slime, 2), (Fox, 2), (Frog, 2), (Octopus, 2), (Owl, 1), (Dragon, 1), (NoFace, 1), (Kirby, 1), (Rabbit, 2), (Dog, 2), (Venom, 1), //
+                (Penguin, 2), (Bear, 2), (Pig, 2), (Monkey, 2), (Lion, 2), (Deer, 1), (Unicorn, 2), (Bee, 2), (Shark, 2), (Spider, 1), (Bat, 1), (Hedgehog, 2), (Imp, 1), (Angel, 1), (Robot, 2), (Alien, 2), (Wizard, 2), (Ninja, 2), (Cactus, 2), (Pumpkin, 1), (Duck, 2), (Mushroom, 2), (Snail, 2), (Flame, 1), (Cloud, 2), (Rooster, 2), (Cow, 2), (Sprout, 2),
+            ],
         };
+        // (close to you it likes to be stroked)
+        let soft = |s: Skin| close > 0.6 && matches!(s, Cat | Dog | Rabbit | Bear | Penguin | Fox);
+        let l = l.iter().map(|x| (x.0, if soft(x.0) { x.1 * 2 } else { x.1 })).collect::<Vec<_>>();
         let l: Vec<(u8, u32)> = l.iter().map(|x| (x.0 as u8, x.1)).collect();
         let n = self.one(5, &l);
         skins::ALL.iter().find(|s| s.skin as u8 == n).map_or(No, |s| s.skin)

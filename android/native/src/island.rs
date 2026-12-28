@@ -3040,6 +3040,42 @@ mod tests {
         });
     }
 
+    /// Every costume, small and while it talks, raw RGB:
+    /// PREVIEW=directory [ONLY=a,b] cargo test costumes -- --ignored
+    #[test]
+    #[ignore]
+    fn costumes() {
+        let dir = std::env::var("PREVIEW").expect("PREVIEW=directory");
+        let only = std::env::var("ONLY").unwrap_or_default();
+        let jobs: Vec<(usize, bool)> = (0..skins::ALL.len()).filter(|n| only.is_empty() || only.split(',').any(|o| o == skins::ALL[*n].name)).flat_map(|n| [(n, true), (n, false)]).collect();
+        let jobs = std::sync::Mutex::new(jobs);
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1)) {
+                s.spawn(|| loop {
+                    let Some((n, wide)) = jobs.lock().unwrap().pop() else { break };
+                    let sp = skins::ALL[n];
+                    let (px, at) = if wide { (1.25, (184.0, 380.0, 176.0, 160.0)) } else { (2.5, (290.0, 420.0, 70.0, 80.0)) };
+                    let mut i = Island::new(Place::default());
+                    i.wear(sp.skin);
+                    if wide {
+                        i.set(Mood::Speak);
+                    } else {
+                        i.play(Trick::Face(0));
+                    }
+                    let mut out = Vec::new();
+                    for k in 0..4 {
+                        for m in 0..75 {
+                            i.voice(if wide && k % 2 == 1 { (m as f32 * 0.21).sin().max(0.0) } else { 0.0 });
+                            i.step(1.0 / 120.0);
+                        }
+                        out.extend(look(&i, at, px, [96.0, 140.0, 172.0]).2);
+                    }
+                    std::fs::write(format!("{dir}/{n:03}-{}.{}.{}x{}.rgb", sp.name, if wide { "wide" } else { "small" }, (at.2 * px) as usize, (at.3 * px) as usize), out).unwrap();
+                });
+            }
+        });
+    }
+
     /// pictures to look at: PREVIEW=directory cargo test pictures -- --ignored
     #[test]
     #[ignore]

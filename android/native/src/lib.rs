@@ -16,6 +16,7 @@ pub mod scenes;
 pub mod signs;
 pub mod shows;
 pub mod acts;
+pub mod zoo;
 pub mod island;
 pub mod life;
 pub mod mdns;
