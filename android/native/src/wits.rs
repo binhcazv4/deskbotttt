@@ -845,30 +845,23 @@ pub fn exact(a: &Value) -> Result<Value, String> {
 
 // ---- typed instead of said ------------------------------------------------------------------------------
 
-/// one sentence out of the field (orders.rs)
+/// one sentence out of the field
 pub fn typed(t: &str) {
-    if let Some(a) = order(t) {
-        return face(&format!("@NOTE {a}"));
-    }
     crate::orders::go(t);
 }
-/// a reminder, a sum: done, and what there is to say about it
-pub fn order(t: &str) -> Option<String> {
-    let now = own::now();
-    if let Some((at, what, every)) = remind(t, now) {
-        let mut a = json!({"action": "add", "text": what, "at": own::stamp(at)[..16]});
-        if let Every::Days(mask) = every {
-            a["repeat"] = json!(true);
-            // (1 = Monday .. 7 = Sunday)
-            a["days"] = json!(if mask == when::ALL_DAYS { vec![] } else { (1..=7).filter(|d| mask >> (d % 7) & 1 == 1).collect::<Vec<i32>>() });
-        }
-        let again = when::repeats(every);
-        return Some(match notes::note(&a) {
-            Ok(_) => format!("Ừ, {}{} t nhắc: {what}", clock_of(at, now), if again.is_empty() { String::new() } else { format!(" ({again})") }),
-            Err(e) => format!("Không được: {e}"),
-        });
+/// writes it down, and what there is to say about it
+pub fn noted(at: i64, what: &str, every: Every) -> String {
+    let mut a = json!({"action": "add", "text": what, "at": own::stamp(at)[..16]});
+    if let Every::Days(mask) = every {
+        a["repeat"] = json!(true);
+        // (1 = Monday .. 7 = Sunday)
+        a["days"] = json!(if mask == when::ALL_DAYS { vec![] } else { (1..=7).filter(|d| mask >> (d % 7) & 1 == 1).collect::<Vec<i32>>() });
     }
-    sums::work(t).map(|(r, _)| format!("= {r}"))
+    let again = when::repeats(every);
+    match notes::note(&a) {
+        Ok(_) => format!("Ừ, {}{} t nhắc: {what}", clock_of(at, own::now()), if again.is_empty() { String::new() } else { format!(" ({again})") }),
+        Err(e) => format!("Không được: {e}"),
+    }
 }
 
 /// who wrote, who called, since yesterday
@@ -886,7 +879,7 @@ pub fn plans() -> String {
     let now = own::now();
     let end = midnight(now) + 2 * DAY;
     let mut l: Vec<(i64, String)> = Phone.meets(now, end).iter().map(|e| (if e.all_day { 0 } else { e.at }, meet(e, now))).collect();
-    l.extend(Phone.reminders(now, now + 30 * DAY).into_iter().map(|(at, t)| (at, format!("{} {}", clock_of(at, now), cut(&t, 40)))));
+    l.extend(Phone.reminders(now, now + 30 * DAY).into_iter().chain(notes::soon(now, now + 8 * DAY)).map(|(at, t)| (at, format!("{} {}", clock_of(at, now), cut(&t, 40)))));
     l.sort();
     let more = l.len().saturating_sub(6);
     let s = l.into_iter().take(6).map(|x| x.1).collect::<Vec<_>>().join(", ");
@@ -906,7 +899,7 @@ pub fn sky_words(k: &web::Sky, now: i64) -> String {
 }
 
 /// "nhắc t 5 phút nữa tắt bếp": when, what, how often
-fn remind(s: &str, now: i64) -> Option<(i64, String, Every)> {
+pub fn remind(s: &str, now: i64) -> Option<(i64, String, Every)> {
     let t = when::Text::new(s);
     let mut k = 0;
     while let Some(n) = t.one(k, &["ê", "ơi", "m", "mày", "này", "nè", "giúp t", "làm ơn", "nhớ"]).filter(|n| *n < t.b.len()) {

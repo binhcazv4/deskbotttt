@@ -9,7 +9,7 @@
 use crate::book::{self, Book, Eyes};
 use crate::feel::{self, long, Go, FEELS};
 use crate::gpu::{Gl, Paper};
-use crate::island::{clip, style, Hears, Island, Mood, Place, Talks, Trick};
+use crate::island::{style, Crop, Hears, Island, Mood, Place, Talks, Trick};
 use crate::life::{Event, Life};
 use crate::luck::{self, Luck, Mind};
 use crate::pet::{self, Deed, Pet};
@@ -96,7 +96,7 @@ struct Spot {
     java: java::Held,
     at: (i32, i32),
     size: (i32, i32),
-    crop: [i32; 4],
+    crop: Crop,
 }
 
 impl Spot {
@@ -106,16 +106,13 @@ impl Spot {
         c.place(&plane, at.0, at.1);
         c.z(&plane, z);
         c.go();
-        Some(Spot { plane, java, at, size, crop: [0, 0, size.0, size.1] })
+        Some(Spot { plane, java, at, size, crop: Crop::new(size) })
     }
-    /// (see `island::clip`)
     fn clip(&mut self, need: [i32; 4], calm: bool, room: i32) {
-        let r = clip(self.crop, need, calm, room, self.size);
-        if r != self.crop {
+        if self.crop.draws(need, calm, room, now()) {
             let c = Change::new();
-            c.crop(&self.plane, r);
+            c.crop(&self.plane, self.crop.now);
             c.go();
-            self.crop = r;
         }
     }
     fn go(&mut self, at: (i32, i32)) {

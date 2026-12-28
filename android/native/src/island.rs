@@ -196,8 +196,37 @@ pub enum Talks {
 /// where nothing is drawn on it: so it is no larger than what is drawn. It grows
 /// at once and with some room, for what sways a little; it gives back only what
 /// is surely not in use, when nothing flows any more.
+/// What sways all the time never comes to that: it gives back what it did not
+/// use for half a second.
+#[derive(Clone, Copy)]
+pub struct Crop {
+    pub now: [i32; 4],
+    size: (i32, i32),
+    /// what was drawn since then
+    lately: [i32; 4],
+    since: i64,
+}
+
+impl Crop {
+    pub fn new(size: (i32, i32)) -> Crop {
+        let all = [0, 0, size.0, size.1];
+        Crop { now: all, size, lately: all, since: 0 }
+    }
+    /// (`t` in nanoseconds) has it changed?
+    pub fn draws(&mut self, need: [i32; 4], calm: bool, room: i32, t: i64) -> bool {
+        let l = self.lately;
+        self.lately = [l[0].min(need[0]), l[1].min(need[1]), l[2].max(need[2]), l[3].max(need[3])];
+        let over = t - self.since > 500_000_000;
+        let c = clip(self.now, if over { self.lately } else { need }, calm || over, room, self.size);
+        if over {
+            (self.lately, self.since) = (need, t);
+        }
+        std::mem::replace(&mut self.now, c) != c
+    }
+}
+
 /// `now`: as it is; `need`: what is drawn; left, top, right, bottom each
-pub fn clip(now: [i32; 4], need: [i32; 4], calm: bool, room: i32, size: (i32, i32)) -> [i32; 4] {
+fn clip(now: [i32; 4], need: [i32; 4], calm: bool, room: i32, size: (i32, i32)) -> [i32; 4] {
     let over = [now[0] - need[0], now[1] - need[1], need[2] - now[2], need[3] - now[3]];
     if over.iter().all(|o| *o <= 0) && !(calm && over.iter().any(|o| *o < -4 * room)) {
         return now;
@@ -2345,40 +2374,44 @@ mod tests {
             let (l, t, w, h) = Island::stage(&i.place);
             let size = ((w * px) as i32, (h * px) as i32);
             let at = |b: (f32, f32, f32, f32)| [((b.0 - l) * px).floor() as i32, ((b.1 - t) * px).floor() as i32, ((b.2 - l) * px).ceil() as i32, ((b.3 - t) * px).ceil() as i32];
-            let (mut now, mut sent) = ([0, 0, size.0, size.1], 0);
-            for (m, words, secs) in [
-                (Mood::Listen, None, 3.0),
-                (Mood::Think, None, 1.0),
-                (Mood::Speak, Some((180.0, 40.0)), 3.0),
-                // (another sentence while the bubble still opens)
-                (Mood::Speak, Some((90.0, 20.0)), 0.1),
-                (Mood::Speak, Some((210.0, 60.0)), 2.0),
-                (Mood::Listen, None, 2.0),
-                (Mood::Idle, None, 2.0),
-            ] {
-                i.set(m);
-                i.words = words;
-                let steps = (secs * 120.0) as i32;
-                for n in 0..steps {
-                    i.voice(if n / 20 % 2 == 0 { 0.9 } else { 0.1 });
-                    i.step(1.0 / 120.0);
-                    let c = clip(now, at(i.extent()), i.calm(), 9, size);
-                    sent += (c != now) as i32;
-                    now = c;
-                    let (ground, l) = i.drawn();
-                    for q in l[..ground].iter().flat_map(|l| &l.p) {
-                        let d = at((q.c.0 - q.b.0, q.c.1 - q.b.1, q.c.0 + q.b.0, q.c.1 + q.b.1));
-                        let (dx, dy) = (|v: i32| v.clamp(0, size.0), |v: i32| v.clamp(0, size.1));
-                        assert!(now[0] <= dx(d[0]) && now[1] <= dy(d[1]) && now[2] >= dx(d[2]) && now[3] >= dy(d[3]), "{m:?} at {n}: {d:?} is cut by {now:?}");
+            // (once as it is, once as if it never came to rest)
+            for sways in [false, true] {
+                i.set(Mood::Idle);
+                let (mut crop, mut sent, mut t) = (Crop::new(size), 0, 0i64);
+                for (m, words, secs) in [
+                    (Mood::Listen, None, 3.0),
+                    (Mood::Think, None, 1.0),
+                    (Mood::Speak, Some((180.0, 40.0)), 3.0),
+                    // (another sentence while the bubble still opens)
+                    (Mood::Speak, Some((90.0, 20.0)), 0.1),
+                    (Mood::Speak, Some((210.0, 60.0)), 2.0),
+                    (Mood::Listen, None, 2.0),
+                    (Mood::Idle, None, 2.0),
+                ] {
+                    i.set(m);
+                    i.words = words;
+                    let steps = (secs * 120.0) as i32;
+                    for n in 0..steps {
+                        i.voice(if n / 20 % 2 == 0 { 0.9 } else { 0.1 });
+                        i.step(1.0 / 120.0);
+                        t += 8_333_333;
+                        sent += i32::from(crop.draws(at(i.extent()), i.calm() && !sways, 9, t));
+                        let now = crop.now;
+                        let (ground, l) = i.drawn();
+                        for q in l[..ground].iter().flat_map(|l| &l.p) {
+                            let d = at((q.c.0 - q.b.0, q.c.1 - q.b.1, q.c.0 + q.b.0, q.c.1 + q.b.1));
+                            let (dx, dy) = (|v: i32| v.clamp(0, size.0), |v: i32| v.clamp(0, size.1));
+                            assert!(now[0] <= dx(d[0]) && now[1] <= dy(d[1]) && now[2] >= dx(d[2]) && now[3] >= dy(d[3]), "{m:?} at {n}: {d:?} is cut by {now:?}");
+                        }
+                    }
+                    if secs >= if sways { 2.0 } else { 1.0 } {
+                        let (t, now) = (at(i.target()), crop.now);
+                        let far = [t[0] - now[0], t[1] - now[1], now[2] - t[2], now[3] - t[3]];
+                        assert!(far.iter().all(|f| *f <= 4 * 9 + 3), "{m:?}: {far:?} more than its place");
                     }
                 }
-                if secs >= 1.0 {
-                    let t = at(i.target());
-                    let far = [t[0] - now[0], t[1] - now[1], now[2] - t[2], now[3] - t[3]];
-                    assert!(far.iter().all(|f| *f <= 4 * 9 + 3), "{m:?}: {far:?} more than its place");
-                }
+                assert!(sent < 120, "{sent} changes");
             }
-            assert!(sent < 120, "{sent} changes");
         }
     }
 

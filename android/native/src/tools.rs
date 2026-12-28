@@ -349,6 +349,9 @@ pub fn steps(v: &Value) -> Vec<Value> {
                 let (w, to) = val.split_once(' ').unwrap_or((val, ""));
                 phone::set(w, to)
             }
+            "torch" => hands().and_then(|h| h.act(&json!({"a": "torch", "on": val == "on"}))),
+            "media" => hands().and_then(|h| h.act(&json!({"a": "media", "do": val}))),
+            "volume" => hands().and_then(|h| h.volume(val.parse().ok()).map(|v| json!({"volume": v})).ok_or("không chỉnh được âm lượng".into())),
             "phone" => phone::shell(val),
             "tap" => screen("tap", ("to", val)).map(|_| json!("ok")),
             "type" => screen("type", ("text", val)).map(|_| json!("ok")),

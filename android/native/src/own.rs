@@ -129,7 +129,7 @@ pub fn put_shortcut(name: &str, v: Value) -> Result<(), String> {
     std::fs::write(&new, all.to_string()).and_then(|_| std::fs::rename(new, path)).map_err(|e| e.to_string())
 }
 
-const DOES: [(&str, &str); 12] = [("say", "DeskBot hiện chữ"), ("wake", "Bật máy tính, cách"), ("phone", "Điện thoại"), ("setting", "Công tắc điện thoại"), ("tap", "Bấm trên điện thoại nút"), ("type", "Gõ trên điện thoại"), ("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
+const DOES: [(&str, &str); 15] = [("torch", "Đèn pin"), ("media", "Nhạc trên điện thoại"), ("volume", "Âm lượng điện thoại"), ("say", "DeskBot hiện chữ"), ("wake", "Bật máy tính, cách"), ("phone", "Điện thoại"), ("setting", "Công tắc điện thoại"), ("tap", "Bấm trên điện thoại nút"), ("type", "Gõ trên điện thoại"), ("pc", "Máy tính"), ("v50s", "V50S"), ("j2", "J2"), ("claude", "Claude"), ("open_app", "Mở app trên điện thoại"), ("pc_app", "Mở app trên máy tính")];
 
 /// the steps as the screen shows them, whether one needs a touch, whether one is dangerous
 pub fn steps(v: &Value) -> Result<(String, bool, bool), String> {
@@ -145,6 +145,15 @@ pub fn steps(v: &Value) -> Result<(String, bool, bool), String> {
         if d == "setting" {
             let (w, to) = val.split_once(' ').unwrap_or((val, ""));
             crate::phone::switch(w, to)?;
+        }
+        let good = match d {
+            "torch" => matches!(val, "on" | "off"),
+            "media" => matches!(val, "play" | "pause" | "next" | "previous"),
+            "volume" => val.parse::<u32>().is_ok_and(|v| v <= 100),
+            _ => true,
+        };
+        if !good {
+            return Err(format!("{d}: không có {val} (torch: on, off; media: play, pause, next, previous; volume: 0-100)"));
         }
         touch |= d == "tap" && crate::phone::heavy(val);
         let rules = if d == "phone" { Some(act::Rules::Phone) } else { crate::place::find(d).map(|p| p.rules) };

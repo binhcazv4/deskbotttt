@@ -147,6 +147,15 @@ pub fn note(a: &Value) -> Result<Value, String> {
                 json!({"saved": say})
             }
             "delete" => {
+                // (a time that was typed: whatever is due then)
+                if let Some(at) = a["at"].as_i64() {
+                    let Some(n) = l.iter().position(|x| x["due"].as_i64().is_some_and(|d| (d - at).abs() < 60)) else { drop(_g); return drop_auto(at) };
+                    let x = l.remove(n);
+                    save(NOTES, &l)?;
+                    drop(_g);
+                    arm();
+                    return Ok(json!({"deleted": row(&x)}));
+                }
                 let x = l.remove(pick(&l, a, "text")?);
                 save(NOTES, &l)?;
                 json!({"deleted": row(&x)})
@@ -179,6 +188,39 @@ pub fn add(at: i64, text: &str) -> Result<Value, String> {
 pub fn between(from: i64, to: i64) -> Vec<(i64, String)> {
     let _g = ONE.lock().unwrap();
     load(NOTES).iter().filter_map(|x| Some((x["due"].as_i64().filter(|d| (from..to).contains(d))?, x["text"].as_str()?.to_string()))).collect()
+}
+
+/// what it does by itself in this time, once
+pub fn soon(from: i64, to: i64) -> Vec<(i64, String)> {
+    load(AUTOS).iter().filter(|x| x["once"] == true).filter_map(|x| Some((x["due"].as_i64().filter(|d| (from..to).contains(d))?, format!("t {}", x["name"].as_str()?)))).collect()
+}
+fn drop_auto(at: i64) -> Result<Value, String> {
+    let _g = ONE.lock().unwrap();
+    let mut l = load(AUTOS);
+    let n = l.iter().position(|x| x["due"].as_i64().is_some_and(|d| (d - at).abs() < 60)).ok_or("lúc đó đâu có hẹn gì")?;
+    let x = l.remove(n);
+    save(AUTOS, &l)?;
+    drop(_g);
+    arm();
+    Ok(json!({"deleted": x["name"]}))
+}
+/// Typed by whoever holds the phone, harmless, once: no touch for that. (What
+/// the AI wants to happen by itself asks for one, see `auto`)
+pub fn once(at: i64, name: &str, steps: Value) -> Result<(), String> {
+    act::unlocked()?;
+    if own::steps(&steps)?.1 {
+        return Err("việc đó phải có người chạm mới làm, không hẹn được".into());
+    }
+    let _g = ONE.lock().unwrap();
+    let mut l = load(AUTOS);
+    if l.len() > 60 {
+        return Err("nhiều hẹn quá rồi, bỏ bớt đi".into());
+    }
+    l.push(json!({"id": next_id(&l), "name": name.chars().take(60).collect::<String>(), "due": at, "once": true, "steps": steps}));
+    save(AUTOS, &l)?;
+    drop(_g);
+    arm();
+    Ok(())
 }
 
 /// the note that answers a question
@@ -292,9 +334,9 @@ fn due(name: &str, now: i64) -> Vec<Value> {
         let Some(d) = x["due"].as_i64().filter(|d| *d <= now + 1) else { return true };
         out.push(x.clone());
         if !x["repeat"].is_array() {
-            // (a note stays, without its time)
+            // (a note stays, without its time; what was to happen once has happened)
             x.as_object_mut().unwrap().remove("due");
-            return true;
+            return name == NOTES;
         }
         x["due"] = json!(after(d, &days(&x["repeat"]), now));
         true
