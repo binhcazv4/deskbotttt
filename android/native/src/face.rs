@@ -1049,8 +1049,8 @@ impl Face {
             root.stage.clip([low(b.0, at.0), low(b.1, at.1), up(b.2, at.0), up(b.3, at.1)], self.island.calm(), (3.0 * s) as i32);
             (at.0 as f32 / s, at.1 as f32 / s)
         };
-        let (ground, mut layers) = self.island.drawn();
-        gl.island(&v.paper, ground, &mut layers, at, s);
+        let (ground, mut layers, skins) = self.island.painted();
+        gl.island(&v.paper, (ground, &mut layers, &skins), at, s);
         self.stat.frames += 1;
         self.place_words();
     }
@@ -1470,7 +1470,8 @@ impl Face {
                 // (a thumb that talks is not that still)
                 Hold::Press if far > FAR => self.grab(),
                 Hold::Talk if far > FAR * 3.0 => self.grab(),
-                _ => {}
+                // (what it does not pull away, it strokes)
+                _ => self.island.rub(p, v),
             }
         }
         if what == 1 {

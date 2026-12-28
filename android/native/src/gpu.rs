@@ -21,6 +21,8 @@ pub struct Gl {
     ctx: Egl,
     none: Egl,
     pen: Gpu,
+    /// for what is wet (its program is made when it is first needed)
+    slime: Option<crate::wet::Pen>,
 }
 
 /// something to draw on: a layer of the screen, or a sheet
@@ -73,7 +75,7 @@ impl Gl {
                 libc::dlsym(libc::RTLD_DEFAULT, n.as_ptr())
             };
             match Gpu::new(&get) {
-                Ok(pen) => Ok(Gl { dpy, cfg, ctx, none, pen }),
+                Ok(pen) => Ok(Gl { dpy, cfg, ctx, none, pen, slime: crate::wet::Pen::new(&get) }),
                 Err(e) => {
                     eglMakeCurrent(dpy, null_mut(), null_mut(), null_mut());
                     eglDestroyContext(dpy, ctx);
@@ -101,21 +103,25 @@ impl Gl {
     /// The live head: its first layers (`ground`) are the body and what grows on
     /// it, the others stay inside of them.
     /// `at`: the paper's corner on the screen, dp; `s`: pixels per dp
-    pub fn island(&self, p: &Paper, ground: usize, layers: &mut [Layer], at: (f32, f32), s: f32) -> bool {
+    pub fn island(&self, p: &Paper, (ground, layers, skins): (usize, &mut [Layer], &[crate::wet::Skin]), at: (f32, f32), s: f32) -> bool {
         if layers.is_empty() || !self.on(p) {
             return false;
-        }
-        for q in layers.iter_mut().flat_map(|l| l.p.iter_mut()) {
-            q.c = (q.c.0 - at.0, q.c.1 - at.1);
         }
         let size = (p.w as f32, p.h as f32);
         unsafe {
             glClearColor(0.0, 0.0, 0.0, 0.0);
             glClear(0x4000);
             INK.store(OVER, Ordering::Relaxed);
-            self.pen.draw(&layers[..ground], s, size, 0);
-            INK.store(INSIDE, Ordering::Relaxed);
-            self.pen.draw(&layers[ground..], s, size, 0);
+            for n in 0..layers.len() {
+                if n == ground {
+                    INK.store(INSIDE, Ordering::Relaxed);
+                }
+                let own: Vec<_> = skins.iter().filter(|k| k.layer == n).collect();
+                if own.is_empty() || !self.slime.as_ref().is_some_and(|p| p.draw(&layers[n], &own, at, s, size)) {
+                    layers[n].p.iter_mut().for_each(|q| q.c = (q.c.0 - at.0, q.c.1 - at.1));
+                    self.pen.draw(&layers[n..=n], s, size, 0);
+                }
+            }
             eglSwapBuffers(self.dpy, p.surf) != 0
         }
     }

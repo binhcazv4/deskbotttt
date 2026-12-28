@@ -22,6 +22,8 @@ pub mod luck;
 pub mod skins;
 pub mod props;
 pub mod drips;
+pub mod goo;
+pub mod wet;
 pub mod notes;
 pub mod own;
 pub mod pet;
