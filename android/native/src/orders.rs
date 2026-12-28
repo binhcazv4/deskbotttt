@@ -10,7 +10,7 @@
 use crate::act::{self, Answer, Ask};
 use crate::place::PC;
 use crate::when::{self, clock_of, length, rest, Every, Text};
-use crate::{mind, moon, notes, own, react, skins, ssh, sums, tools, vi, web, wits};
+use crate::{feast, mind, moon, notes, own, react, skins, ssh, sums, tools, vi, web, wits};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -175,47 +175,6 @@ fn power(s: &str) -> Option<&'static str> {
     .map(|x| x.0)
 }
 
-/// the full moon, the first of a month of the moon: "rằm tháng này", "rằm tháng bảy"
-fn moon_day(t: &Text, today: i64) -> Option<(String, i64)> {
-    const MONTHS: [(&str, i64); 13] = [("giêng", 1), ("hai", 2), ("ba", 3), ("tư", 4), ("năm", 5), ("sáu", 6), ("bảy", 7), ("tám", 8), ("chín", 9), ("mười một", 11), ("mười hai", 12), ("mười", 10), ("chạp", 12)];
-    let (name, day, n) = [("Rằm", 15, &["rằm"][..]), ("Mùng một", 1, &["mùng 1", "mồng 1", "mùng một", "mồng một"])].into_iter().find_map(|(name, day, w)| Some((name, day, t.has_any(w)?.1)))?;
-    let of = |n: i64| { let d = moon::date_of(n); moon::lunar(d.0, d.1, d.2) };
-    let month = if t.is(n, "tháng") { t.b.get(n + 1).and_then(|b| b.num).map(|m| m as i64).or_else(|| MONTHS.iter().find(|m| t.words(n + 1, m.0).is_some()).map(|m| m.1)) } else { None };
-    if let Some(m) = month {
-        let x = moon::solar(day, m, today)?;
-        return Some((format!("{name} tháng {}", match m { 1 => "giêng".into(), 12 => "chạp".into(), m => m.to_string() }), moon::day_number(x.0, x.1, x.2)));
-    }
-    // ("tháng sau" is not this month's, even when that is still to come)
-    let this = of(today).1;
-    let next = t.words(n, "tháng sau").is_some();
-    (today..today + 62).find(|n| { let l = of(*n); l.0 == day && !(next && l.1 == this) }).map(|n| (name.into(), n))
-}
-/// a day everybody knows: its name, when it is next (day_number)
-fn feast(t: &Text, today: i64) -> Option<(&'static str, i64)> {
-    // (a day of the moon's year, or of the sun's)
-    const DAYS: [(&[&str], &str, i64, i64, bool); 12] = [
-        (&["tết trung thu", "trung thu"], "Trung thu", 15, 8, true),
-        (&["tết dương", "tết tây", "năm mới dương lịch"], "Tết dương", 1, 1, false),
-        (&["tết đoan ngọ", "đoan ngọ"], "Đoan ngọ", 5, 5, true),
-        (&["tết", "năm mới", "tết ta", "tết nguyên đán"], "Tết", 1, 1, true),
-        (&["giỗ tổ"], "Giỗ tổ", 10, 3, true),
-        (&["vu lan"], "Vu lan", 15, 7, true),
-        (&["noel", "giáng sinh"], "Noel", 25, 12, false),
-        (&["valentine"], "Valentine", 14, 2, false),
-        (&["halloween"], "Halloween", 31, 10, false),
-        (&["quốc khánh"], "Quốc khánh", 2, 9, false),
-        (&["ông công ông táo", "ông táo"], "Ông Công ông Táo", 23, 12, true),
-        (&["ngày nhà giáo"], "Ngày nhà giáo", 20, 11, false),
-    ];
-    let d = DAYS.iter().find(|d| t.has_any(d.0).is_some())?;
-    let at = if d.4 {
-        let x = moon::solar(d.2, d.3, today)?;
-        moon::day_number(x.0, x.1, x.2)
-    } else {
-        (today..today + 367).find(|n| { let x = moon::date_of(*n); (x.0, x.1) == (d.2, d.3) })?
-    };
-    Some((d.1, at))
-}
 fn day_of(at: i64) -> i64 {
     let t = own::local(at);
     moon::day_number(t.tm_mday.into(), i64::from(t.tm_mon) + 1, i64::from(t.tm_year) + 1900)
@@ -257,9 +216,8 @@ fn back(o: &Order) -> Option<(Vec<Value>, String)> {
 /// "im lặng 1 tiếng", "nghe nhạc 30 phút": now, and back again after that
 fn a_while(s: &str, now: i64) -> Option<Order> {
     let t = Text::new(s);
-    let (secs, used) = when::span(s)?;
-    // ("30 phút nữa", "sau 1 tiếng" is another time)
-    if !(60..=86_400).contains(&secs) || question(s, &t) || (0..t.b.len()).any(|n| used[n] && t.any(n, &["nữa", "sau"])) {
+    let (secs, used) = when::lasts(s)?;
+    if !(60..=86_400).contains(&secs) || question(s, &t) {
         return None;
     }
     let what = rest(s, &t, 0, &used);
@@ -323,7 +281,7 @@ fn by_itself(s: &str, now: i64) -> Option<Order> {
     }
     let w = when::when(s, now).filter(|w| w.at > now && !w.guess)?;
     // ("mở nhạc 30 phút" is not "in 30 minutes")
-    let said = t.has_any(&["nữa", "sau", "lúc", "vào", "mỗi", "hàng", "hằng", "tới", "đúng", "mai"]).is_some() || w.used.first() == Some(&true);
+    let said = when::lasts(s).is_none();
     let text = bare(&rest(s, &t, 0, &w.used));
     // ("vào lớp lúc 7h": there is nothing to open)
     let opens = Text::new(&text).one(0, &["mở", "bật", "vào app", "chạy app"]).is_some();
@@ -710,7 +668,7 @@ fn one(s: &str, now: i64) -> Option<Order> {
     // "còn mấy ngày nữa tới tết", "bao giờ noel"
     if some(&["còn mấy ngày", "còn bao nhiêu ngày", "mấy ngày nữa", "bao nhiêu ngày nữa", "bao lâu nữa", "còn bao lâu", "bao giờ", "khi nào", "ngày nào", "hôm nào", "ngày mấy", "ngày bao nhiêu", "thứ mấy"]) && t.b.len() < k + 12 {
         let date = time.as_ref().filter(|_| t.b.iter().any(|b| b.text == "/") || some(&["tháng"])).map(|w| ("Ngày đó", day_of(w.at)));
-        if let Some((name, at)) = feast(&t, today).map(|x| (x.0.to_string(), x.1)).or_else(|| moon_day(&t, today)).or(date.map(|x| (x.0.into(), x.1))) {
+        if let Some((name, at)) = feast::next(&t, today).or(date.map(|x| (x.0.into(), x.1))) {
             let (d, left) = (moon::date_of(at), at - today);
             // (1/1/2027 is a Friday)
             let week = when::WEEK[(at - moon::day_number(1, 1, 2027) + 5).rem_euclid(7) as usize];
@@ -1221,6 +1179,8 @@ mod tests {
             ("hủy hẹn giờ", "alarm list"),
             ("báo thức 6h từ thứ hai đến thứ sáu", "alarm [1,2,3,4,5]"),
             ("im lặng 1 tiếng", "2 rồi 15:00 tắt không làm phiền 1"),
+            ("tắt wifi 23h", "23:00 setting wifi off"),
+            ("tắt wifi 2h", "2 rồi 16:00 bật lại Wi-Fi 1"),
             ("tắt wifi và bluetooth 1 tiếng", "2 rồi 15:00 bật lại Wi-Fi, bật lại Bluetooth 2"),
             ("mở nhạc 30 phút", "2 rồi 14:30 dừng nhạc 1"),
             ("nghe lofi 1 tiếng rồi tắt", "2 rồi 15:00 dừng nhạc 1"),

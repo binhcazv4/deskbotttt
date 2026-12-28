@@ -625,6 +625,16 @@ pub fn span(s: &str) -> Option<(i64, Vec<bool>)> {
         (s, (0..t.b.len()).map(|x| (from..to).contains(&x)).collect())
     })
 }
+/// "im lặng 1 tiếng", "tắt wifi 2h": làm bao lâu, chứ không phải lúc nào ("23h", "30 phút nữa",
+/// "mỗi 2 tiếng")
+pub fn lasts(s: &str) -> Option<(i64, Vec<bool>)> {
+    let (t, (secs, used)) = (Text::new(s), span(s)?);
+    let has = |w: &[&str]| (0..t.b.len()).any(|n| used[n] && t.any(n, w));
+    let k = used.iter().position(|u| *u)?;
+    let another = has(&["nữa", "sau"]) || k > 0 && t.any(k - 1, &["lúc", "vào", "mỗi", "cứ", "hàng", "hằng", "đúng"]);
+    // ("2h" là hai tiếng, "8h" thì là tám giờ)
+    (!another && (secs <= 4 * 3600 || has(&["tiếng", "phút", "p", "ph", "giây"]))).then_some((secs, used))
+}
 fn read(s: &str, loose: bool) -> (Text, Found) {
     let mut b = bits(s);
     let c: Vec<char> = s.chars().collect();
@@ -832,5 +842,11 @@ pub mod tests {
         assert_eq!(clock_of(now + 20 * 86400, now), "14:00 ngày 17/1");
 assert_eq!(repeats(Every::Days(0b1_0100)), "mỗi thứ ba, thứ năm");
         assert_eq!(repeats(Every::Days(WORK)), "thứ hai tới thứ sáu");
+        for (s, want) in [("im lặng 1 tiếng", 3600), ("tắt wifi 2h", 7200), ("mở nhạc trong 90 phút", 5400), ("mở nhạc 6 tiếng", 21600)] {
+            assert_eq!(lasts(s).map(|x| x.0), Some(want), "{s}");
+        }
+        for s in ["tắt wifi 23h", "30 phút nữa tắt wifi", "mỗi 2 tiếng uống nước", "tắt tiếng lúc 2h", "sau 5 phút khoá máy", "tắt wifi"] {
+            assert!(lasts(s).is_none(), "{s}");
+        }
     }
 }

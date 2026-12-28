@@ -10,6 +10,7 @@ pub mod book;
 pub mod claude;
 pub mod conf;
 pub mod clips;
+pub mod feast;
 pub mod feel;
 pub mod sigil;
 pub mod scenes;
