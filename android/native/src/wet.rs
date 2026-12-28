@@ -1,27 +1,28 @@
-//! The slime on it (goo.rs): which film is shown, when a hand has it and it is
+//! Its body (gum.rs, goo.rs): which film is shown, when a hand has it and it is
 //! computed, how it goes back to the plain form; and how that is drawn.
-use crate::goo::{self, field, shown, Field, Film, Form, Kind, Play, Sim, Wall, SLIME, V};
+use crate::goo::{self, field, shown, Field, Film, Form, Play, Wall, V};
+use crate::gum::{Gum, Hold, Kind, RUBBER};
 use crate::morph_engine::{Layer, Piece};
 use std::cell::{Cell, OnceCell};
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::Arc;
 
-/// What it is like now: how thick, how fast its films are, how much of them
+/// What it is like now: how soft, how fast its films are, how much of them
 #[derive(Clone, Copy, Debug)]
 pub struct Nature {
     pub kind: Kind,
     pub tempo: f32,
     pub amp: f32,
 }
-pub const USUAL: Nature = Nature { kind: SLIME, tempo: 1.0, amp: 1.0 };
-/// sad, sleepy: honey
-pub const THICK: Nature = Nature { kind: Kind { thick: 0.42, pull: 10.0, drag: 4.0, hold: 0.15, ..SLIME }, tempo: 0.62, amp: 0.9 };
-/// happy: thin, it cannot stand still
-pub const THIN: Nature = Nature { kind: Kind { thick: 0.17, pull: 15.0, drag: 1.9, hold: 0.11, ..SLIME }, tempo: 1.2, amp: 1.25 };
-/// it draws threads
-pub const TAR: Nature = Nature { kind: Kind { thick: 0.36, pull: 11.0, drag: 2.6, hold: 0.165, ..SLIME }, tempo: 0.8, amp: 1.0 };
+pub const USUAL: Nature = Nature { kind: RUBBER, tempo: 1.0, amp: 1.0 };
+/// sad, sleepy: it hangs, and is soon still
+pub const LIMP: Nature = Nature { kind: Kind { firm: 260.0, damp: 4.5, pull: 11.0, calm: 0.2, air: 2.4, trail: 14.0, ..RUBBER }, tempo: 0.62, amp: 0.9 };
+/// happy: it cannot stand still
+pub const LIVELY: Nature = Nature { kind: Kind { firm: 350.0, damp: 1.8, calm: 0.06, air: 0.8, ..RUBBER }, tempo: 1.2, amp: 1.25 };
+/// it sticks, and becomes long
+pub const TAR: Nature = Nature { kind: Kind { firm: 270.0, damp: 3.4, calm: 0.16, air: 1.8, trail: 15.0, grip: 0.6, ..RUBBER }, tempo: 0.8, amp: 1.0 };
 
-/// Let go on something hard: it lies there, creeps over the end, falls
+/// Let go on something hard: it bounces, hops to the end, falls, bounces
 #[derive(Clone, Copy, Debug)]
 pub struct Spill {
     pub on: Form,
@@ -30,75 +31,79 @@ pub struct Spill {
     pub way: f32,
 }
 
-/// what the body does while the slime is computed
+/// what the body does while it is computed
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
     pub form: Form,
-    /// a finger holds it (or it flies)
+    /// a finger holds it, or it flies
     pub held: bool,
+    pub flies: bool,
     /// the edge of the screen: where, which way is out
     pub edge: (f32, f32),
     /// it stays in there
     pub room: [f32; 4],
     pub nature: Nature,
-    /// the eyes, where they are without its drift: it clings to them
+    /// taken off the edge just now: it does not let go at once
+    pub sticks: bool,
+    /// the eyes, where they are without its drift: it always covers them
     pub eyes: [Form; 2],
 }
 
 pub struct Wet {
-    /// how many particles a hand moves
-    pub many: usize,
+    /// how fine it is when a hand has it: so many rings of points
+    pub rings: usize,
     pub spill: Option<Spill>,
-    /// the body's slime as it is drawn now, the bubble's
+    /// the body as it is drawn now, the bubble
     pub body: Option<Arc<Field>>,
     pub bubble: Option<Arc<Field>>,
-    sim: Option<Sim>,
+    gum: Option<Gum>,
     /// how much of it counts; still for so long
     lay: f32,
     still: f32,
-    /// where the form was, and whether it was held
-    was: Option<(V, bool)>,
-    /// it hit something: how long it is still dazed
-    dazed: f32,
+    /// so much of its form is behind the edge of the screen and not there
+    cut: f32,
+    /// it falls: since when it hops no more, and since when it is down
+    hops: f32,
+    down: Option<f32>,
     plays: Vec<Play>,
     pour: Option<Play>,
     /// something goes through it: where, how fast, for how long still
     hand: Option<(V, V, f32)>,
-    /// where the eyes float to
+    /// where the eyes go with it
     pub drift: V,
 }
 impl Default for Wet {
     fn default() -> Self {
-        Wet { many: 240, spill: None, body: None, bubble: None, sim: None, lay: 0.0, still: 0.0, was: None, dazed: 0.0, plays: Vec::new(), pour: None, hand: None, drift: (0.0, 0.0) }
+        Wet { rings: 6, spill: None, body: None, bubble: None, gum: None, lay: 0.0, still: 0.0, cut: 0.0, hops: 0.0, down: None, plays: Vec::new(), pour: None, hand: None, drift: (0.0, 0.0) }
     }
 }
 
 fn far(a: V, b: V) -> f32 {
-    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+    (a.0 - b.0).hypot(a.1 - b.1)
 }
 
 impl Wet {
     /// computed now, not played
     pub fn live(&self) -> bool {
-        self.sim.is_some()
+        self.gum.is_some()
+    }
+    /// a part of it still holds to the edge
+    pub fn sticks(&self) -> bool {
+        self.gum.as_ref().is_some_and(Gum::sticks)
     }
     pub fn melts(&self) -> bool {
         self.plays.iter().any(|p| p.film == Film::Melt)
     }
     pub fn busy(&self) -> bool {
-        self.sim.is_some() || !self.plays.is_empty()
+        self.gum.is_some() || !self.plays.is_empty()
     }
-    /// where most of it is: for one that is let go
-    pub fn heart(&self, at: V) -> Option<V> {
-        let s = self.sim.as_ref()?;
-        let near = |p: V| s.x.iter().filter(|x| far(**x, p) < 34.0).count();
-        // most of it has run away: there it is now
-        let best = s.x.iter().step_by(9).max_by_key(|p| near(**p)).copied()?;
-        s.deep(if near(best) > near(at) * 5 / 2 { best } else { at }, 34.0)
+    /// one that falls: where it is, and for how long it has been down there
+    pub fn falls(&self) -> Option<(V, f32)> {
+        Some((self.gum.as_ref().filter(|_| self.spill.is_some())?.middle(), self.down.unwrap_or(0.0)))
     }
     pub fn play(&mut self, film: Film, amp: f32, rate: f32, flip: (bool, bool)) {
-        if self.sim.is_some() {
-            // (a hand has it: the same as a push)
+        if self.gum.is_some() {
+            // (a hand has it: that is enough)
             return;
         }
         if film == Film::Melt {
@@ -124,7 +129,7 @@ impl Wet {
             }
         }
     }
-    /// a hand is there, this fast; it goes through the slime
+    /// a hand is there, this fast; it strokes it
     pub fn hand(&mut self, at: V, v: V) {
         let g = (420.0 / v.0.hypot(v.1).max(1.0)).min(1.0);
         self.hand = Some((at, (v.0 * g, v.1 * g), 0.1));
@@ -141,150 +146,115 @@ impl Wet {
         self.hand = self.hand.filter(|h| h.2 > 0.0);
         let near = self.hand.is_some_and(|h| n.form.far(h.0).0 < 9.0);
         let want = n.held || self.spill.is_some() || near;
-        // what is behind the edge of the screen is not there for it
-        let mut form = n.form;
-        if !n.held {
-            let (x, out) = n.edge;
-            let over = (form.c.0 + out * form.b.0 - x) * out;
-            if over > 0.0 && over < form.b.0 * 1.6 {
-                form.b.0 -= over / 2.0;
-                form.c.0 -= out * over / 2.0;
-            }
-        }
-        if want && self.sim.is_none() {
-            self.sim = Some(Sim::new(form, self.many, n.nature.kind));
-            (self.lay, self.still, self.was) = (0.0, 0.0, None);
-            self.plays.clear();
-        }
-        let Some(s) = &mut self.sim else {
+        if !want && self.gum.is_none() {
             self.drift = (0.0, 0.0);
             self.body = if self.plays.is_empty() { None } else { shown(&self.plays, &n.form).map(Arc::new) };
             return !self.plays.is_empty();
-        };
-        s.kind = n.nature.kind;
-        // (nothing pulls at it: it wants its form back)
-        if !n.held && self.spill.is_none() {
-            s.kind.pull *= 2.8;
-            s.kind.drag *= 1.5;
         }
-        // against the edge it spreads and sticks, and only then takes its form
-        if self.was.is_some_and(|w| w.1) && !n.held {
-            self.dazed = 0.36;
-            // (it slaps, it is not blown to pieces)
-            for v in &mut s.v {
-                let g = (1100.0 / far(*v, (0.0, 0.0)).max(1.0)).min(1.0);
-                *v = (v.0 * g, v.1 * g);
+        // what is behind the edge of the screen is not there for it. (A little
+        // behind it, so nobody sees where it ends.) Taken off it grows again,
+        // thrown back it is flat against it first
+        let (edge, out) = (n.edge.0 + 3.0 * n.edge.1, n.edge.1);
+        let mut form = n.form;
+        let over = ((form.c.0 - edge) * out + form.b.0).clamp(0.0, form.b.0 * 1.5);
+        if self.gum.is_none() {
+            self.cut = over;
+        }
+        self.cut = (self.cut + (if n.flies { 0.6 * over } else if n.held { 0.0 } else { over } - self.cut) * (1.0 - (-dt * 12.0).exp())).min(over);
+        form.b.0 -= self.cut / 2.0;
+        form.c.0 -= out * self.cut / 2.0;
+        let g = self.gum.get_or_insert_with(|| {
+            let mut g = Gum::new(form, self.rings, n.nature.kind);
+            if n.sticks {
+                g.stick(edge, 2.1 * form.b.1);
             }
-        }
-        self.dazed = (self.dazed - dt).max(0.0);
-        let k = (self.dazed / 0.24).min(1.0);
-        if k > 0.0 {
-            let to = |a: f32, b: f32| a + (b - a) * k;
-            s.kind = Kind { thick: to(s.kind.thick, 0.5), pull: to(s.kind.pull, 20.0), drag: to(s.kind.drag, 7.0), hold: to(s.kind.hold, 0.17), ..s.kind };
-        }
-        s.walls.clear();
-        // (let go it is another form: that is no movement)
-        let was = self.was.replace((form.c, n.held)).filter(|w| w.1 == n.held).map_or(form.c, |w| w.0);
-        let by = if dt > 0.0 { ((form.c.0 - was.0) / dt, (form.c.1 - was.1) / dt) } else { (0.0, 0.0) };
-        s.with = (by.0.clamp(-3000.0, 3000.0), by.1.clamp(-3000.0, 3000.0));
-        // its form grows or shrinks by itself: it is that already, and only what
-        // is different from it has to flow
-        if !n.held && self.spill.is_none() {
-            let (a, to) = (s.form, 1.0 - k);
-            let g = (form.b.0 / a.b.0.max(1.0), form.b.1 / a.b.1.max(1.0));
-            for x in &mut s.x {
-                let q = (form.c.0 + (x.0 - a.c.0) * g.0, form.c.1 + (x.1 - a.c.1) * g.1);
-                *x = (x.0 + (q.0 - x.0) * to, x.1 + (q.1 - x.1) * to);
-            }
-            s.with = (s.with.0 * k, s.with.1 * k);
-        }
-        s.form = form;
-        s.fill(form.area());
+            (self.lay, self.still) = (0.0, 0.0);
+            self.plays.clear();
+            g
+        });
+        g.kind = n.nature.kind;
+        g.walls.clear();
         let r = n.room;
-        s.walls.push(Wall::In(Form { c: ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0), b: ((r[2] - r[0]) / 2.0, (r[3] - r[1]) / 2.0), r: 1.0 }));
-        let (with, c) = (s.with, form.c);
-        let hold = form.b.0.min(form.b.1) * 1.5;
+        g.walls.push(Wall::In(Form { c: ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0), b: ((r[2] - r[0]) / 2.0, (r[3] - r[1]) / 2.0), r: 1.0 }));
         if let Some(p) = self.spill {
-            s.kind = Kind { thick: 0.2, pull: 0.0, drag: 0.25, hold: 0.13, fall: 1500.0, ..s.kind };
-            s.with = (0.0, 0.0);
-            s.walls.push(Wall::Box(p.on));
-            s.walls.push(Wall::Line((0.0, p.floor), (0.0, -1.0)));
-            let top = p.on.c.1 - p.on.b.1;
-            s.run(dt, |_, x, v| if x.1 < top + 6.0 { ((p.way * 190.0 - v.0) * 5.0, 0.0) } else { (-v.0 * 2.0, 0.0) });
+            if g.hold != Hold::Free {
+                g.loose();
+                (g.hold, self.hops, self.down) = (Hold::Free, 0.0, None);
+            }
+            // (its own form, whatever it was doing)
+            g.kind = Kind { fall: 1700.0, pull: 12.0, air: 0.5, ..n.nature.kind };
+            g.walls.push(Wall::Box(p.on));
+            g.walls.push(Wall::Line((0.0, p.floor), (0.0, -1.0)));
+            g.run(dt, |_, _, _| (0.0, 0.0));
+            // on something: it rests a moment, and hops on. On the floor it stays
+            let (low, m) = (g.lowest(), g.middle());
+            if let Some(d) = &mut self.down {
+                *d += dt;
+            } else if low > p.floor - 2.0 {
+                self.down = Some(0.0);
+            } else if low > p.on.c.1 - p.on.b.1 - 2.0 && (m.0 - p.on.c.0).abs() < p.on.b.0 + 6.0 {
+                self.hops += dt;
+                if self.hops > 0.3 {
+                    self.hops = 0.0;
+                    g.hop((p.way * 210.0, -390.0));
+                }
+            }
         } else {
-            s.walls.push(Wall::Line((n.edge.0, 0.0), (-n.edge.1, 0.0)));
-            if let Some((at, v, _)) = self.hand.filter(|_| near && !n.held) {
-                // (it parts it at the rim; further in, where the eyes are, it only
-                // takes it along)
+            if g.hold == Hold::Free {
+                g.seen_from(form);
+            }
+            g.hold = if n.held { Hold::Hand } else { Hold::Place };
+            g.follow(form, dt);
+            g.walls.push(Wall::Line((edge, 0.0), (-out, 0.0)));
+            let hand = self.hand.filter(|_| near && !n.held).map(|h| (h.0, h.1));
+            if let Some((at, v)) = hand {
+                // (it gives way at the rim; further in, where the eyes are, it is
+                // only taken along)
                 let deep = (-form.far(at).0 / (form.b.0.min(form.b.1) * 0.5)).clamp(0.0, 1.0);
                 if deep < 0.9 {
-                    s.walls.push(Wall::Ball(at, 7.0 * (1.0 - deep), v));
+                    g.walls.push(Wall::Ball(at, 7.0 * (1.0 - deep), v));
                 }
             }
-            let held = n.held;
-            let hand = self.hand.filter(|_| near).map(|h| (h.0, h.1));
-            s.run(dt, |_, x, v| {
-                if !held {
-                    let Some((at, w)) = hand else { return (0.0, 0.0) };
-                    let g = (1.0 - far(x, at) / 15.0).max(0.0) * 9.0;
-                    return ((w.0 - v.0) * g, (w.1 - v.1) * g);
-                }
-                // the finger has hold of what is around it
-                let g = (1.0 - far(x, c) / hold).max(0.0) * 40.0;
-                ((with.0 - v.0) * g, (with.1 - v.1) * g)
+            g.run(dt, |_, x, v| {
+                let Some((at, w)) = hand else { return (0.0, 0.0) };
+                let k = (1.0 - far(x, at) / 15.0).max(0.0) * 9.0;
+                ((w.0 - v.0) * k, (w.1 - v.1) * k)
             });
         }
-        let ahead = if n.held && self.spill.is_none() { s.ahead() } else { (0.0, 0.0) };
-        s.shift(ahead);
-        // the eyes float with what is around them
-        let at = (c.0 + self.drift.0, c.1 + self.drift.1);
-        // (by itself it has its form: they are in the middle of the whole)
-        let loose = n.held || self.spill.is_some();
-        let mid = if loose { s.deep(at, hold * 0.62) } else { s.heart(c, form.b.0.hypot(form.b.1) * 1.3) };
-        let mut to = mid.map_or((0.0, 0.0), |h| (h.0 - c.0, h.1 - c.1));
-        // a hand that is too fast for it takes it along
-        let (gone, most) = (far(to, (0.0, 0.0)), hold * 0.75);
-        if n.held && self.spill.is_none() && gone > most {
-            // (one that jumps: all the way)
-            let k = (1.0 - most / gone) * (0.6 + 0.4 * ((gone / most - 1.0) / 1.2).min(1.0));
-            let by = (to.0 * k, to.1 * k);
-            s.shift((-by.0, -by.1));
-            to = (to.0 - by.0, to.1 - by.1);
-            self.drift = (self.drift.0 - by.0, self.drift.1 - by.1);
-        }
-        let k = 1.0 - (-dt * 90.0).exp();
-        self.drift = (self.drift.0 + (to.0 - self.drift.0) * k, self.drift.1 + (to.1 - self.drift.1) * k);
+        // the eyes are inside of it
+        let d = g.drift();
+        self.drift = (d.0 + g.form.c.0 - form.c.0, d.1 + g.form.c.1 - form.c.1);
         let on = n.eyes.map(|e| Form { c: (e.c.0 + self.drift.0, e.c.1 + self.drift.1), ..e });
         // still again: the plain form takes over
-        self.still = if want || !s.calm() { (self.still - dt).max(0.0) } else { self.still + dt };
+        self.still = if want || !g.calm() { (self.still - dt).max(0.0) } else { self.still + dt };
         let rest = !want && self.still > 0.12;
-        self.lay = (self.lay + if rest { -dt / 0.28 } else { dt / 0.05 }).clamp(0.0, 1.0);
+        self.lay = (self.lay + if rest { -dt / 0.2 } else { dt / 0.05 }).clamp(0.0, 1.0);
         if rest && self.lay == 0.0 {
-            (self.sim, self.body, self.drift) = (None, None, (0.0, 0.0));
+            (self.gum, self.body, self.drift) = (None, None, (0.0, 0.0));
             return true;
         }
-        self.body = Some(Arc::new(field(s, &n.form, &on, r, self.lay, 1.7)));
-        s.shift((-ahead.0, -ahead.1));
+        self.body = Some(Arc::new(field(&g.rim(), &n.form, &on, r, self.lay, 1.7)));
         true
     }
 
-    /// The bubble, open so far (0..1): how it flows out of the head. `from`: how
-    /// far the head is above (-1) or below (1) the bubble's middle
-    pub fn pours(&mut self, o: f32, from: f32, form: Form, left: bool) {
-        if !(0.01..0.999).contains(&o) {
-            self.bubble = None;
-            if o <= 0.01 {
-                self.pour = None;
-            }
-            return;
+    /// The bubble, open so far (0..1), and whether it opens: how it is drawn out of
+    /// the head and swings, or goes back. `from`: how far the head is above (-1) or
+    /// below (1) the bubble's middle. True while there is something to see
+    pub fn pours(&mut self, dt: f32, o: f32, opens: bool, from: f32, form: Form, left: bool) -> bool {
+        if o <= 0.01 {
+            (self.bubble, self.pour) = (None, None);
+            return false;
         }
         if self.pour.is_none() {
             let low = from.abs() > 0.34;
             self.pour = Play::new(if low { Film::PourLow } else { Film::Pour }, 1.0, 1.0, (left, low && from < 0.0));
         }
-        let Some(p) = &mut self.pour else { return };
-        p.t = o * p.film.secs();
-        self.bubble = shown(std::slice::from_ref(p), &form).map(Arc::new);
+        let Some(p) = &mut self.pour else { return false };
+        // (it is there as soon as the words are, and has some time to swing)
+        p.t = if opens { (p.t + dt * 1.9).max(o * 0.5 * p.film.secs()) } else { p.t.min(o * p.film.secs()) };
+        let over = opens && p.t >= p.film.secs();
+        self.bubble = if over { None } else { shown(std::slice::from_ref(p), &form).map(Arc::new) };
+        !over
     }
 }
 
@@ -296,6 +266,8 @@ pub struct Skin {
     pub layer: usize,
     pub piece: usize,
     pub field: Arc<Field>,
+    /// so much smaller than the body: its edge shows around it
+    pub less: f32,
 }
 
 pub fn form(q: &Piece) -> Form {
@@ -334,7 +306,7 @@ pub fn cover(l: &Layer, skins: &[&Skin], p: V, px: f32) -> f32 {
             e -= q.wave * inside * (u * (u * u - 3.0 * v * v) + 0.6 * (1.0 - 8.0 * u * u * v * v));
         }
         if let Some(s) = skins.iter().find(|s| s.piece == n) {
-            e = e.clamp(-s.field.most, s.field.most) + s.field.more(p);
+            e = e.clamp(s.less - s.field.most, s.less + s.field.most) + s.field.more(p);
         }
         let k = q.k.max(0.001);
         let h = (k - (d - e).abs()).max(0.0) / k;
@@ -372,6 +344,7 @@ gl! {
     glUseProgram(u32);
     glGetUniformLocation(u32, *const c_char) -> i32;
     glUniform1i(i32, i32);
+    glUniform1f(i32, f32);
     glUniform4f(i32, f32, f32, f32, f32);
     glUniform4fv(i32, i32, *const f32);
     glGenBuffers(i32, *mut u32);
@@ -407,6 +380,7 @@ uniform vec4 col;
 uniform vec4 bx[16], pr[16], gl[16];
 uniform sampler2D f0, f1;
 uniform vec4 fa[2], fb[2];
+uniform float less;
 float more(sampler2D f, vec4 a, vec4 b){
   vec2 u = (p - a.xy) * a.zw + 0.5;
   vec2 i = floor(u - 0.5), t = u - 0.5 - i;
@@ -433,8 +407,8 @@ void main(){
       vec2 u = q / l, v = u * u;
       e -= gl[i].w * min(l / max(0.6 * max(bx[i].z, bx[i].w), 1.0), 1.0) * (u.x * (v.x - 3.0 * v.y) + 0.6 - 4.8 * v.x * v.y);
     }
-    if (float(i) == fb[0].w) e = clamp(e, -fb[0].z, fb[0].z) + more(f0, fa[0], fb[0]);
-    else if (float(i) == fb[1].w) e = clamp(e, -fb[1].z, fb[1].z) + more(f1, fa[1], fb[1]);
+    if (float(i) == fb[0].w) e = clamp(e, less - fb[0].z, less + fb[0].z) + more(f0, fa[0], fb[0]);
+    else if (float(i) == fb[1].w) e = clamp(e, less - fb[1].z, less + fb[1].z) + more(f1, fa[1], fb[1]);
     float k = max(gl[i].z, 0.001);
     float h = max(k - abs(d - e), 0.0) / k;
     d = min(d, e) - h*h*h*k*0.1666667;
@@ -449,7 +423,7 @@ struct Tools {
     tex: [u32; 2],
     /// which field each has
     has: [Cell<u64>; 2],
-    u: [i32; 11],
+    u: [i32; 12],
 }
 /// Draws the layers that have a skin. In the context it was made in
 pub struct Pen {
@@ -489,7 +463,7 @@ impl Pen {
         if ok == 0 {
             return Err("link".into());
         }
-        let u = [c"box", c"sur", c"n", c"col", c"bx", c"pr", c"gl", c"f0", c"f1", c"fa", c"fb"].map(|n| (g.glGetUniformLocation)(prog, n.as_ptr()));
+        let u = [c"box", c"sur", c"n", c"col", c"bx", c"pr", c"gl", c"f0", c"f1", c"fa", c"fb", c"less"].map(|n| (g.glGetUniformLocation)(prog, n.as_ptr()));
         let mut vbo = 0;
         (g.glGenBuffers)(1, &mut vbo);
         (g.glBindBuffer)(0x8892, vbo);
@@ -510,7 +484,7 @@ impl Pen {
 
     /// `at`: the surface's corner, `s`: its pixels per unit. False: it cannot
     pub fn draw(&self, l: &Layer, skins: &[&Skin], at: V, s: f32, (sw, sh): (f32, f32)) -> bool {
-        let t = self.tools.get_or_init(|| unsafe { self.made() }.map_err(|e| eprintln!("slime: {e}")).ok());
+        let t = self.tools.get_or_init(|| unsafe { self.made() }.map_err(|e| eprintln!("body: {e}")).ok());
         let Some(t) = t else { return false };
         let (g, u) = (&self.gl, &t.u);
         let b = around(l, skins);
@@ -562,6 +536,7 @@ impl Pen {
             (g.glUniform1i)(u[8], 2);
             (g.glUniform4fv)(u[9], 2, fa.as_ptr());
             (g.glUniform4fv)(u[10], 2, fb.as_ptr());
+            (g.glUniform1f)(u[11], skins.first().map_or(0.0, |k| k.less * s));
             (g.glDrawArrays)(5, 0, 4);
             (g.glBindBuffer)(0x8892, 0);
         }

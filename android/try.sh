@@ -317,7 +317,7 @@ say "test event notice '{\"app\":\"Zalo\",\"title\":\"Lan\",\"text\":\"mai 8h c�
 soon "a date in a message: it offers to remind" "mood Speak, feeling curious.*offers [1-9]"; pic 12-offer; sleep 1; settled
 adb shell input tap $X $Y; soon "a touch takes it" "mood Speak, feeling attentive.*words true, offers 0"; pic 12b-taken
 wait_for "mood Idle" 40
-adb shell "input tap $X $Y; input tap $X $Y"; asks "two taps: a field to type in" "field.*Gửi"; pic 12c-write
+adb shell "input tap $X $Y; input tap $X $Y"; asks "two taps: a field to type in" "field.*Gửi"; keys "and a keyboard"; pic 12c-write
 press Thôi; wait_card "no card" 20; check "and away with it" "no card"; say face @STOP; wait_for "mood Idle"
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!

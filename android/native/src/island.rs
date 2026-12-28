@@ -34,13 +34,14 @@ const GOLD: [f32; 4] = [1.0, 0.82, 0.34, 1.0];
 /// the edge of the black, so that it is seen on a dark ground too
 pub const RIM: f32 = 0.16;
 pub const RIM_W: f32 = 0.8;
-/// Ear.act: it runs out
+/// Ear.act: it sinks down
 const MELT: u8 = 5;
-/// how much lower a puddle is; how long a string holds (dp)
+/// how much lower it is when it is flat; and how it jumps up again, each 0.04 of
+/// the change (goo_films.rs prints it: where the inside of it is)
 const SINK: f32 = 0.56;
-const SNAP: f32 = 92.0;
+const LEAP: [f32; 11] = [1.0, 0.6, -0.26, -0.84, -0.45, 0.21, 0.3, 0.09, -0.13, -0.17, 0.0];
 
-/// Which feelings make it thick (0), which thin
+/// Which feelings make it limp (0), which lively
 const TEMPER: [(u8, &[&str]); 2] = [
     (0, &["sad", "sleepy", "asleep", "bored", "lonely", "night", "relaxed", "gloomy", "disappointed", "exhausted", "yawning", "dozing", "zen", "tipsy", "melting", "selfpity", "regret", "missingyou", "nodoff", "sleepwalk", "sorry", "sulky"]),
     (1, &["happy", "laughing", "playful", "electric", "hot", "beaming", "giggling", "rofl", "overjoyed", "celebrating", "dancing", "thrilled", "hyped", "victorious", "cheerful", "startled", "scared", "panicked", "cold", "ticklish"]),
@@ -404,7 +405,7 @@ pub enum Trick {
     Dive,
     /// along the edge and home again
     Crawl,
-    /// it loses a drop and takes it back
+    /// something of it hangs down, becomes long, and snaps back
     Drip,
     /// a small one comes out; they look at each other
     Split,
@@ -563,7 +564,7 @@ pub struct Island {
     beat: f32,
     long: f32,
     shy: Spring,
-    /// what it is made of; drops of it; flat like a puddle; larger; the small one
+    /// what it is made of; drops of it; flat; larger; the small one
     wet: Wet,
     /// nothing around it cuts it off (a screen without a stage)
     pub open: bool,
@@ -578,8 +579,8 @@ pub struct Island {
     /// what it plays, for how long already, how long; it looks there meanwhile
     trick: Option<(Trick, f32, f32)>,
     peer: [Spring; 2],
-    /// pulled off the edge there: a string holds it. Drops shed
-    string: Option<(f32, f32)>,
+    /// pulled off the edge just now, and it holds on to it. Drops shed
+    sticks: bool,
     shed: f32,
     /// other ways to listen, for when you talk long
     pub others: Vec<Hears>,
@@ -657,7 +658,7 @@ impl Island {
             baby: Spring::default(),
             trick: None,
             peer: [Spring::default(); 2],
-            string: None,
+            sticks: false,
             shed: 0.0,
             others: Vec::new(),
             listening: name("listening"),
@@ -691,32 +692,33 @@ impl Island {
         let n = self.nature();
         self.wet.play(Film::Top, (0.75 * hard * n.amp).min(0.9), 1.3 * n.tempo, (!self.place.right, true));
     }
-    /// something goes through it there, this fast (dp/s)
+    /// something strokes it there, this fast (dp/s)
     pub fn rub(&mut self, at: (f32, f32), v: (f32, f32)) {
         self.wet.hand(at, v);
     }
-    /// let go on something hard, or taken up again; where most of it is
+    /// let go on something hard, or taken up again
     pub fn spill(&mut self, on: Option<Spill>) {
         self.wet.spill = on;
     }
-    pub fn heart(&self) -> Option<(f32, f32)> {
-        self.wet.heart(self.middle())
+    /// where it is while it falls and bounces, and for how long it is down already
+    pub fn falls(&self) -> Option<((f32, f32), f32)> {
+        self.wet.falls()
     }
-    /// how many particles a hand moves
-    pub fn fine(&mut self, many: usize) {
-        self.wet.many = many;
+    /// how fine it is in a hand: so many rings of points
+    pub fn fine(&mut self, rings: usize) {
+        self.wet.rings = rings;
     }
     fn nature(&self) -> Nature {
         match self.skin {
             Skin::Venom => return wet::TAR,
-            Skin::Slime => return wet::THICK,
+            Skin::Slime => return wet::LIMP,
             _ => {}
         }
         match TEMPER.iter().find(|t| t.1.contains(&FEELS[self.feeling()].name)) {
-            Some((0, _)) => wet::THICK,
-            Some(_) => wet::THIN,
-            // (heat makes it thin)
-            None if self.hot => wet::THIN,
+            Some((0, _)) => wet::LIMP,
+            Some(_) => wet::LIVELY,
+            // (so does heat)
+            None if self.hot => wet::LIVELY,
             None => wet::USUAL,
         }
     }
@@ -731,19 +733,6 @@ impl Island {
     pub fn set(&mut self, m: Mood) {
         if m != self.mood {
             self.stop();
-            if self.moves && !self.carried() {
-                // it leaves something of itself where it was
-                let b = self.body();
-                if self.mood == Mood::Idle {
-                    for q in [-1.0, 1.0] {
-                        self.drips.shed((b.c.0, b.c.1 + q * b.b.1 * 0.9), (-self.place.out() * 40.0, q * 110.0), 3.3 * self.place.size, 0.16 + 0.05 * q);
-                    }
-                } else if b.b.0 > 45.0 && matches!(m, Mood::Idle | Mood::Think | Mood::Connect) {
-                    for (q, r) in [(-1.0, 5.0), (1.0, 4.0)] {
-                        self.drips.shed((b.c.0 + q * b.b.0 * 0.86, b.c.1 + 0.2 * b.b.1), (q * 45.0, 30.0), r, 0.15 + 0.06 * q);
-                    }
-                }
-            }
             if self.mood == Mood::Idle && !self.carried() {
                 self.neck = Spring::at(1.0);
             }
@@ -755,9 +744,7 @@ impl Island {
     pub fn carry(&mut self, x: f32, y: f32) {
         if self.finger.is_none() {
             self.stop();
-            if self.mood == Mood::Idle && !self.flying {
-                self.string = Some((self.place.edge(), self.body[1].x));
-            }
+            self.sticks = self.mood == Mood::Idle && !self.flying;
             self.grip = [Spring::at(self.body[0].x - x), Spring::at(self.body[1].x - y)];
             self.flying = false;
         }
@@ -774,7 +761,6 @@ impl Island {
             self.body[0].v = v.0.clamp(-2600.0, 2600.0);
             self.body[1].v = v.1.clamp(-2600.0, 2600.0);
             self.flying = true;
-            self.string = None;
         }
     }
 
@@ -829,18 +815,30 @@ impl Island {
     pub fn beats(&mut self, at: f32) {
         self.beat = at;
     }
-    /// how flat it is, 0..1: on its way to something else, or from listening
+    /// how flat it is, 0..1, on its way to something else (less than 0: it jumps)
     fn puddle(&self) -> f32 {
         // (two drops that go round are nothing to melt)
         let m = if matches!(self.acting(), Mood::Think | Mood::Connect) { 0.0 } else { self.morph };
-        if m > 0.0 { smooth(m / 0.36) * (1.0 - smooth((m - 0.6) / 0.4)) } else { 0.0 }
+        if m < 0.6 {
+            return smooth(m / 0.36);
+        }
+        let u = ((m - 0.6) / 0.04).min(LEAP.len() as f32 - 1.001);
+        mix(LEAP[u as usize], LEAP[u as usize + 1], u.fract())
     }
     fn squash(&self) -> f32 {
-        self.puddle().max(self.sag.x.clamp(0.0, 1.0))
+        // (and from listening)
+        let p = self.puddle();
+        if p >= 0.0 {
+            return p.max(self.sag.x.clamp(0.0, 1.0));
+        }
+        // (there is a ceiling, and it may have ears; a large one jumps less)
+        let (y, h) = (self.body[1].x, self.body[3].x.max(1.0));
+        let free = (y - Self::stage(&self.place).1 - 1.05 * h).max(0.0);
+        p * (34.0 / h).min(free / (h / 2.0 * SINK)).min(1.0)
     }
     /// how much of what it is dressed as is there
     fn dressed(&self) -> f32 {
-        if self.skin == Skin::No { 0.0 } else { (self.on.x * (1.0 - self.puddle())).max(0.0) }
+        if self.skin == Skin::No { 0.0 } else { (self.on.x * (1.0 - self.puddle().max(0.0))).max(0.0) }
     }
     fn paint(&self, c: skins::Rgb) -> [f32; 4] {
         let k = self.dressed().min(1.0);
@@ -944,19 +942,6 @@ impl Island {
                 self.drips.shed(from, (out * 130.0, 0.0), 2.6 + 3.6 * self.level[0], 0.05);
             }
         }
-        let now = (self.body[0].x, self.body[1].x);
-        // the string is too long: it breaks
-        if let Some((x, y)) = self.string {
-            if self.finger.is_none() || (now.0 - x).hypot(now.1 - y) > SNAP * size {
-                self.string = None;
-                if self.finger.is_some() {
-                    self.jolt.v += 14.0;
-                    let mid = |k: f32| (x + (now.0 - x) * k, y + (now.1 - y) * k);
-                    self.drips.shed(mid(0.12), (0.0, 0.0), 4.6 * size, 0.3);
-                    self.drips.shed(mid(0.5), (0.0, 0.0), 2.6 * size, 0.08);
-                }
-            }
-        }
         let body = self.body();
         let (_, top, _, high) = Self::stage(&self.place);
         let (far, free) = if self.carried() { ((Self::HEAD.0 / 2.0, Self::HEAD.1 / 2.0), (-1e4, 1e4)) } else { ((1e4, 1e4), (top, top + high)) };
@@ -965,11 +950,11 @@ impl Island {
         if home > 0.0 {
             self.jolt.v += 0.9 * home;
         }
-        on | any | self.string.is_some()
+        on | any
     }
 
     /// what it is made of (wet.rs)
-    fn slime(&mut self, dt: f32) -> bool {
+    fn rubber(&mut self, dt: f32) -> bool {
         let mood = self.acting();
         let small = matches!(mood, Mood::Think | Mood::Connect);
         if small {
@@ -1005,13 +990,13 @@ impl Island {
         let (m, head) = (self.middle(), Self::HEAD);
         let (left, top, wide, high) = Self::stage(&self.place);
         let room = if self.open {
-            [0.0, 0.0, self.place.w, self.place.h]
+            [-8.0, 0.0, self.place.w + 8.0, self.place.h]
         } else if self.carried() {
             [m.0 - head.0 / 2.0 + 3.0, m.1 - head.1 / 2.0 + 3.0, m.0 + head.0 / 2.0 - 3.0, m.1 + head.1 / 2.0 - 3.0]
         } else {
-            [left, top + 2.0, left + wide, top + high - 2.0]
+            // (the edges themselves stop it)
+            [left - 8.0, top + 2.0, left + wide + 8.0, top + high - 2.0]
         };
-        // (the edge itself stops it first)
         let room = [room[0].max(-8.0), room[1], room[2].min(self.place.w + 8.0), room[3]];
         // (only while it is wet: that is little work, but not nothing)
         let eyes = if self.wet.live() || self.carried() {
@@ -1024,14 +1009,15 @@ impl Island {
         } else {
             [crate::goo::Form { c: form.c, b: (2.0, 2.0), r: 2.0 }; 2]
         };
-        let mut on = self.wet.step(dt, &Now { eyes, form, held: self.carried(), edge: (self.place.edge(), self.place.out()), room, nature: n });
+        let sticks = std::mem::take(&mut self.sticks);
+        let mut on = self.wet.step(dt, &Now { eyes, sticks, flies: self.flying, form, held: self.carried(), edge: (self.place.edge(), self.place.out()), room, nature: n });
         match self.bubble() {
             Some((q, o)) => {
                 let from = (self.body[1].x - q.c.1) / q.b.1.max(1.0);
-                self.wet.pours(o, from, wet::form(&q), !self.place.right);
-                on |= self.wet.bubble.is_some() && self.bubble[0].v != 0.0;
+                let opens = self.words.is_some() && mood != Mood::Idle;
+                on |= self.wet.pours(dt, o, opens, from, wet::form(&q), !self.place.right);
             }
-            None => self.wet.pours(0.0, 0.0, Default::default(), false),
+            None => _ = self.wet.pours(0.0, 0.0, false, 0.0, Default::default(), false),
         }
         on
     }
@@ -1071,18 +1057,9 @@ impl Island {
         }
         d
     }
-    /// what is a part of it but not the head: drops, the string, the small one
+    /// what is a part of it but not the head: drops, the small one
     fn bits(&self) -> Vec<Piece> {
         let mut p: Vec<Piece> = self.drips.pieces().collect();
-        let (b, size) = (self.body(), self.place.size);
-        if let Some((x, y)) = self.string {
-            let (dx, dy) = (b.c.0 - x, b.c.1 - y);
-            let l = dx.hypot(dy);
-            let left = 1.0 - (l / (SNAP * size)).clamp(0.0, 1.0);
-            let thin = (0.9 + 9.0 * left * left) * size;
-            p.push(Piece { c: (x, y), b: (4.0 * size, (7.0 + 11.0 * left) * size), r: 4.0 * size, k: 9.0, ..Default::default() });
-            p.push(Piece { c: (x + dx / 2.0, y + dy / 2.0), b: (l / 2.0, thin), r: thin.min(l / 2.0), rot: dy.atan2(dx), k: 12.0, ..Default::default() });
-        }
         if let Some((q, _)) = self.small() {
             p.push(q);
         }
@@ -1214,6 +1191,11 @@ impl Island {
             let z = if n < 5 { 0.76 } else { 0.84 };
             on |= s.to(dt, to[n], 19.0, z, 0.01);
         }
+        // the edge is hard: what is thrown at it bounces
+        let (out, x) = (self.place.out(), &mut self.body[0]);
+        if self.flying && (x.x - to[0]) * out > 0.0 && x.v * out > 0.0 {
+            *x = Spring { x: to[0], v: if x.v.abs() > 260.0 { -0.36 * x.v } else { 0.0 } };
+        }
         if self.flying && (0..2).all(|n| (self.body[n].x - to[n]).abs() < 4.0 && self.body[n].v.abs() < 160.0) {
             self.flying = false;
             on = true;
@@ -1266,7 +1248,7 @@ impl Island {
         on |= self.listens(dt);
         on |= self.liquid(dt);
         on |= self.flows(dt);
-        on |= self.slime(dt);
+        on |= self.rubber(dt);
         // where you pause it nods, with its eyes
         if mood != Mood::Listen {
             (self.told, self.quiet) = (0.0, 0.0);
@@ -1608,7 +1590,7 @@ impl Island {
         let g = (1.0 + self.grow.x.max(0.0)) * (1.0 - 0.045 * self.bubble[0].x.clamp(0.0, 1.0) - 0.05 * bump(self.bubble[0].x));
         let b = (b.0 * g * (1.0 + 0.09 * pool), b.1 * g);
         let low = b.1 * SINK * pool;
-        let (y, b) = (y + low, (b.0, b.1 - low));
+        let (y, b) = (y + low, (b.0, b.1 - low.max(0.0)));
         // (flat or tall: it stands where it stood)
         let q = self.pose.bq;
         let (x, y, b) = (x - self.place.out() * self.spread(), y + b.1 * q, (b.0 * (1.0 + q), b.1 * (1.0 - q)));
@@ -1624,7 +1606,7 @@ impl Island {
         Piece { c: (x + dx, y), b, r: r.min(b.0).min(b.1), ..Default::default() }
     }
 
-    /// It came out of the edge like a drop: a thread holds it for a moment
+    /// It came out of the edge like gum: a thread holds it for a moment
     fn thread(&self) -> Option<Piece> {
         let n = self.neck.x;
         if n < 0.02 || self.carried() {
@@ -2253,14 +2235,14 @@ impl Island {
         let (ground, l, _) = self.painted();
         (ground, l)
     }
-    /// The same, and which of the ground's pieces are slime
+    /// The same, and which of the ground's pieces have a skin of their own
     pub fn painted(&self) -> (usize, Vec<Layer>, Vec<wet::Skin>) {
         let mut out = Vec::with_capacity(16);
         let mut skins: Vec<wet::Skin> = Vec::with_capacity(4);
         // (`part` makes two layers of one)
         let skin = |skins: &mut Vec<wet::Skin>, layer: usize, piece: usize, f: &Option<std::sync::Arc<crate::goo::Field>>| {
             if let Some(f) = f {
-                skins.extend([0, 1].map(|k| wet::Skin { layer: layer + k, piece, field: f.clone() }));
+                skins.extend([0, 1].map(|k| wet::Skin { layer: layer + k, piece, field: f.clone(), less: k as f32 * RIM_W }));
             }
         };
         let [l, r] = self.eyes();
@@ -2697,7 +2679,7 @@ mod tests {
         for r in [false, true] {
             let mut i = Island::new(Place { w: 1920.0, h: 1080.0, top: 0.0, bottom: 1080.0, y: 500.0, right: r, ..Default::default() });
             (i.open, i.moves) = (true, true);
-            i.fine(420);
+            i.fine(7);
             for _ in 0..60 {
                 i.step(1.0 / 60.0);
             }
@@ -2723,12 +2705,12 @@ mod tests {
         }
     }
 
-    /// let go on a window: over its edge, down to the floor, and back in one piece
+    /// let go on a window: it hops over its end, down to the floor, and back
     #[test]
     fn over_the_edge() {
         let mut i = Island::new(Place { w: 1280.0, h: 800.0, top: 0.0, bottom: 800.0, y: 700.0, ..Default::default() });
         (i.open, i.moves) = (true, true);
-        i.fine(420);
+        i.fine(7);
         let on = crate::goo::Form { c: (640.0, 600.0), b: (300.0, 200.0), r: 10.0 };
         i.carry(460.0, 370.0);
         for _ in 0..30 {
@@ -2738,11 +2720,11 @@ mod tests {
         let mut at = (460.0, 370.0);
         for _ in 0..500 {
             i.step(1.0 / 60.0);
-            at = i.heart().unwrap();
-            assert!(on.far(at).0 > -12.0, "in the window: {at:?}");
+            at = i.falls().unwrap().0;
+            assert!(on.far(at).0 > 8.0, "in the window: {at:?}");
             i.carry(at.0, at.1);
         }
-        assert!(at.1 > 770.0 && at.0 < 345.0, "{at:?}");
+        assert!(at.1 > 760.0 && at.0 < 345.0 && i.falls().unwrap().1 > 1.0, "{at:?}");
         i.spill(None);
         i.carry(at.0, 760.0);
         for _ in 0..90 {
@@ -2778,7 +2760,7 @@ mod tests {
         for (v, hz) in [(700.0f32, 60.0f32), (1500.0, 60.0), (3000.0, 60.0), (2500.0, 144.0), (2000.0, 30.0)] {
             let mut i = Island::new(Place { w: 1920.0, h: 1080.0, top: 0.0, bottom: 1080.0, y: 500.0, ..Default::default() });
             (i.open, i.moves) = (true, true);
-            i.fine(300);
+            i.fine(6);
             i.step(0.01);
             let (mut worst, mut t) = (0f32, 0.0f32);
             while t < 2.0 {
@@ -2796,18 +2778,22 @@ mod tests {
         }
     }
 
-    /// pulled off the edge: a string, it breaks; thrown back it splashes
+    /// pulled off the edge: it holds on, becomes long, lets go; thrown back it is
+    /// flat there for a moment
     #[test]
     fn like_candy() {
         let mut i = Island::new(Place::default());
-        let mut most = 0;
+        let (mut most, mut long) = (0, 0f32);
         for n in 0..90 {
             i.carry(340.0 - n as f32 * 1.6, 460.0);
             i.step(1.0 / 60.0);
-            assert!(n < 5 || n > 40 || i.string.is_some(), "no string at {n}");
+            assert!(n > 30 || i.wet.sticks(), "off at {n} already");
+            if i.wet.sticks() {
+                long = long.max(i.wet.body.as_ref().map_or(0.0, |f| f.used[2] - f.used[0]));
+            }
         }
-        assert!(i.string.is_none(), "it never breaks");
-        assert!(i.wet.live(), "a hand has it, and it is not slime");
+        assert!(!i.wet.sticks() && long > 95.0, "it never lets go, or is not long: {long}");
+        assert!(i.wet.live(), "a hand has it, and it is not computed");
         i.drop((1800.0, 0.0));
         let home = Shape::rest(&i.place).h / 2.0;
         for _ in 0..90 {
@@ -3001,6 +2987,14 @@ mod tests {
             t if t < 2.4 + 1.0 / 61.0 => i.drop((1900.0, 0.0)),
             _ => {}
         })));
+        jobs.push(("fling".into(), 1.6, Box::new(|i, t| match t {
+            t if t < 0.1 => {}
+            t if t < 0.35 => i.carry(345.0 - 120.0 * (t - 0.1) / 0.25, 460.0),
+            t if t < 0.6 => i.carry(225.0, 460.0 - 20.0 * (t - 0.35)),
+            t if t < 0.7 => i.carry(225.0 + 100.0 * ((t - 0.6) / 0.05).min(1.0), 455.0),
+            t if t < 0.7 + 1.0 / 61.0 => i.drop((2600.0, -300.0)),
+            _ => {}
+        })));
         jobs.push(("poke".into(), 1.4, Box::new(|i, t| {
             if (0.2..0.2 + 1.0 / 61.0).contains(&t) {
                 i.poke(0.8);
@@ -3027,9 +3021,11 @@ mod tests {
                     let (px, at) = if ["trick", "small", "tiny"].iter().any(|n| name.starts_with(n)) { (4.0, (260.0, 400.0, 100.0, 120.0)) } else { (2.0, (160.0, 390.0, 200.0, 140.0)) };
                     let mut i = Island::new(Place::default());
                     let mut out = Vec::new();
-                    for k in 0..(secs * 15.0) as usize {
-                        for n in 0..4 {
-                            let t = k as f32 / 15.0 + n as f32 / 60.0;
+                    // (EACH=1: all of its pictures, not one of four)
+                    let each = std::env::var("EACH").map_or(4, |e| e.parse().unwrap());
+                    for k in 0..(secs * 60.0) as usize / each {
+                        for n in 0..each {
+                            let t = (k * each + n) as f32 / 60.0;
                             set(&mut i, t);
                             i.step(1.0 / 60.0);
                         }

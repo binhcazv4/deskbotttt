@@ -1,7 +1,8 @@
-//! How the films were made: the same slime with far more of it, on a stage of
-//! its own. Written once, kept in goo.bin:
+//! How the films were made: the same rubber, finer, on a stage of its own.
+//! Written once, kept in goo.bin:
 //! cargo test --release goo_films -- --ignored --nocapture [PREVIEW=directory]
 use super::*;
+use crate::gum::{Gum, Hold, Kind, RUBBER};
 use std::f32::consts::{PI, TAU};
 
 /// a height as the films keep it
@@ -11,59 +12,22 @@ fn byte(v: f32, most: f32) -> u8 {
 
 /// one unit of a film (half the body's height) in the pixels it is made with
 const K: f32 = 40.0;
-const MANY: usize = 1500;
+/// so fine
+const RINGS: usize = 14;
 const HI: f32 = 1.0 / 120.0;
+/// as it is on the screen, where half its height is about 27
+const STUFF: Kind = Kind { firm: RUBBER.firm * K / 27.0, trail: 0.0, ..RUBBER };
 
 fn bump(t: f32) -> f32 {
     if (0.0..=1.0).contains(&t) { (PI * t).sin() } else { 0.0 }
 }
 
-/// distances from the skin on, everywhere: only what is near it is known well
-fn spread(f: &mut [f32], (w, h): (usize, usize), step: V, most: f32) {
-    let known: Vec<bool> = (0..w * h).map(|n| {
-        let (x, y) = (n % w, n / w);
-        let s = f[n] < 0.0;
-        [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, b)| {
-            let (i, j) = (x as isize + a, y as isize + b);
-            i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h && (f[j as usize * w + i as usize] < 0.0) != s
-        })
-    }).collect();
-    let sign: Vec<f32> = f.iter().map(|v| if *v < 0.0 { -1.0 } else { 1.0 }).collect();
-    let mut d: Vec<f32> = f.iter().zip(&known).map(|(v, k)| if *k { v.abs() } else { most }).collect();
-    let (a, b) = (step.0, step.1);
-    for turn in 0..8 {
-        for i in 0..w * h {
-            let (x, y) = (if turn & 1 == 0 { i % w } else { w - 1 - i % w }, if turn & 2 == 0 { i / w } else { h - 1 - i / w });
-            let n = y * w + x;
-            if known[n] {
-                continue;
-            }
-            let u = f32::min(if x > 0 { d[n - 1] } else { most }, if x + 1 < w { d[n + 1] } else { most });
-            let v = f32::min(if y > 0 { d[n - w] } else { most }, if y + 1 < h { d[n + w] } else { most });
-            // (|grad| = 1 with steps that differ)
-            let one = (u + a).min(v + b);
-            let (p, q) = (1.0 / (a * a), 1.0 / (b * b));
-            let (m, c) = (p * u + q * v, p * u * u + q * v * v - 1.0);
-            let s = m * m - (p + q) * c;
-            let two = if s >= 0.0 { (m + s.sqrt()) / (p + q) } else { f32::MAX };
-            let new = if two >= u.max(v) { two.min(one) } else { one };
-            d[n] = d[n].min(new);
-        }
-    }
-    for n in 0..w * h {
-        f[n] = (sign[n] * d[n]).clamp(-most, most);
-    }
-}
-
-/// the stage: what is there at t, and all that acts on it
+/// the stage: what is there, what the pictures are compared with, and what each
+/// point does there
 struct Set {
-    sim: Sim,
-    /// what the pictures are compared with
+    sim: Gum,
     plain: Form,
-    /// how many there will be; how far the stream has come; some that do more
-    many: usize,
-    come: f32,
-    some: Vec<Option<f32>>,
+    some: Vec<Option<V>>,
 }
 
 /// a bell over it, this wide in points
@@ -89,12 +53,11 @@ fn picture(s: &Set, f: Film, d: &mut Vec<f32>) {
     let (w, h) = f.grid();
     let step = (2.0 * (b.0 + m.0) * K / (w as f32 - 1.0), 2.0 * (b.1 + m.1) * K / (h as f32 - 1.0));
     let at = (-(b.0 + m.0) * K, -(b.1 + m.1) * K);
-    s.sim.skin(at, step, (w, h), 60.0, d);
     let most = BAND * K;
-    spread(d, (w, h), step, most * 1.5);
+    skin(&s.sim.rim(), at, step, (w, h), most * 1.5, d);
     if matches!(f, Film::Pour | Film::PourLow) {
         // (where the neck meets the bubble it would have thorns)
-        soft(d, (w, h), (0.17 * K / step.0, 0.17 * K / step.1));
+        soft(d, (w, h), (0.1 * K / step.0, 0.1 * K / step.1));
     }
     for (n, v) in d.iter_mut().enumerate() {
         let (x, y) = (n % w, n / w);
@@ -111,19 +74,15 @@ fn picture(s: &Set, f: Film, d: &mut Vec<f32>) {
 fn make(f: Film) -> Vec<Vec<f32>> {
     let (b, _) = f.stage();
     let body = Form { c: (0.0, 0.0), b: (b.0 * K, b.1 * K), r: 0.92 * K };
-    let many = if matches!(f, Film::Pour | Film::PourLow) { 2600 } else { MANY };
-    let mut s = Set { sim: Sim::new(body, many, SLIME), plain: body, many, come: 0.0, some: Vec::new() };
-    s.sim.kind.reach = 1.2 * K;
-    let calm = |s: &mut Set| (0..240).for_each(|_| s.sim.run(HI, |_, _, _| (0.0, 0.0)));
+    let mut s = Set { sim: Gum::new(body, RINGS, STUFF), plain: body, some: Vec::new() };
+    s.sim.small = 14;
+    let state = s.sim.x.clone();
     let fps = f.fps();
     let n = f.frames();
     let mut out: Vec<Vec<f32>> = Vec::new();
     // (round ones are taken from the second round on, the end laid over the start)
     let over = if f.round() { n / 4 } else { 0 };
     let lead = if f.round() { f.secs() } else { 0.0 };
-    if !matches!(f, Film::Pour | Film::PourLow) {
-        calm(&mut s);
-    }
     let still = {
         let mut d = Vec::new();
         picture(&s, f, &mut d);
@@ -132,22 +91,22 @@ fn make(f: Film) -> Vec<Vec<f32>> {
     let mut t = 0.0f32;
     let steps = ((lead + (n + over) as f32 / fps) / HI).ceil() as usize + 2;
     let mut next = lead;
-    let state = s.sim.x.clone();
-    if matches!(f, Film::Pour | Film::PourLow) {
-        // nothing of it is there yet
-        s.sim.x.clear();
-        s.sim.v.clear();
-    }
-    for _ in 0..steps {
-        s.sim.v.resize(s.sim.x.len(), (0.0, 0.0));
+    for k in 0..steps {
+        if k == 0 {
+            act(f, t, &mut s, body, &state);
+        }
         if t >= next - 1e-4 && out.len() < n + over {
             let mut d = Vec::new();
             picture(&s, f, &mut d);
             out.push(d);
             next += 1.0 / fps;
         }
-        act(f, t, &mut s, body, &state);
         t += HI;
+        act(f, t, &mut s, body, &state);
+        // (what the eyes go along with: island.rs, LEAP)
+        if f == Film::Melt && (k + 1) % 6 == 0 && t > 0.74 {
+            println!("{:.2} ", (s.sim.drift().1 + s.sim.form.c.1) / body.b.1 / 0.56);
+        }
     }
     // it is seen against how it looks at rest, not against a perfect box
     if !matches!(f, Film::Pour | Film::PourLow) {
@@ -181,109 +140,96 @@ fn make(f: Film) -> Vec<Vec<f32>> {
     out
 }
 
+/// as a spring that hard would pull it there
+fn to(x: V, v: V, at: V, w: f32) -> V {
+    ((at.0 - x.0) * w * w - v.0 * 1.4 * w, (at.1 - x.1) * w * w - v.1 * 1.4 * w)
+}
+
 fn act(f: Film, t: f32, s: &mut Set, body: Form, state: &[V]) {
     let sim = &mut s.sim;
     sim.walls.clear();
     match f {
         Film::Poke | Film::Top => {
-            // a round finger, in and out quickly; each finds its way home, and
-            // swings through a few times
-            let u = bump(t / 0.15);
-            let r = 0.85 * K;
-            let deep = 0.42 * K * u;
+            // a round finger, in and out quickly; then it wobbles
+            let u = bump(t / 0.17);
+            let r = 0.8 * K;
+            let deep = 0.46 * K * u;
             let c = if f == Film::Poke { (-body.b.0 - r + deep, -0.05 * K) } else { (-0.1 * K, -body.b.1 - r + deep) };
-            sim.kind = Kind { thick: 0.05, pull: 10.0, drag: 0.4, stiff: 0.16, ..SLIME };
-            if t < 0.15 {
+            sim.kind = Kind { pull: 17.0, calm: 0.14, damp: 2.2, ..STUFF };
+            if t < 0.17 {
                 sim.walls.push(Wall::Ball(c, r, (0.0, 0.0)));
             }
-            const W: f32 = 24.0;
-            sim.run(HI, |i, x, v| ((state[i].0 - x.0) * W * W - v.0 * 0.26 * W, (state[i].1 - x.1) * W * W - v.1 * 0.26 * W));
+            sim.run(HI, |_, _, _| (0.0, 0.0));
         }
         Film::Melt => {
-            // as low as the eyes go (island.rs: puddle, SINK)
+            // pressed flat, as low as the eyes go (island.rs: flat, SINK), and it
+            // jumps up as something else
             let m = t / 1.25;
-            let q = smooth(m / 0.36) * (1.0 - smooth((m - 0.6) / 0.4));
+            let q = smooth(m / 0.36) * (1.0 - smooth((m - 0.6) / 0.16));
             let low = body.b.1 * 0.56 * q;
-            sim.form = Form { c: (0.0, low), b: (body.b.0 * (1.0 + 0.24 * q), body.b.1 - low), r: body.r };
-            sim.kind = Kind { thick: 0.22, pull: 15.0, drag: 1.6, fall: 560.0 * q, ..SLIME };
+            sim.kind = Kind { firm: 0.85 * STUFF.firm, pull: 21.0, calm: 0.1, damp: 2.2, ..STUFF };
             sim.walls.push(Wall::Line((0.0, body.b.1 + 1.0), (0.0, -1.0)));
-            // half way it jumps up as something else
-            let up = if (0.58..0.74).contains(&m) { -3300.0 } else { 0.0 };
-            sim.run(HI, |_, x, _| (x.0 * if up < 0.0 { -22.0 } else { 0.0 }, up * (1.0 - (x.0 / body.b.0).powi(2)).max(0.0)));
+            sim.seen_from(Form { c: (0.0, low), b: (body.b.0 * (1.0 + 0.3 * q), body.b.1 - low), r: body.r });
+            let up = if (0.6..0.7).contains(&m) { -9500.0 } else { 0.0 };
+            sim.run(HI, |_, x, _| (0.0, up * (1.0 - (x.0 / body.b.0).powi(2)).max(0.0)));
         }
         Film::Pour | Film::PourLow => {
+            // drawn out of the head like gum: first a neck, then it is off, and
+            // swings into its form
             let y = if f == Film::Pour { 0.0 } else { 0.66 * K };
-            // the bubble opens where the stream arrives, and grows from there
-            let u = smooth(t / 0.7);
-            let (w, h) = (body.b.0 * mix(0.25, 1.0, u), body.b.1 * mix(0.5, 1.0, smooth(t / 0.6)));
-            let c = (body.b.0 - w, y * (1.0 - smooth(t / 0.55)));
-            let c = (c.0, c.1.clamp(-body.b.1 + h, body.b.1 - h));
-            sim.form = Form { c, b: (w, h), r: body.r };
-            sim.kind = Kind { thick: 0.3, pull: 17.0, reach: 1.1 * K, drag: 2.2, stiff: 0.2, ..SLIME };
-            // rows of it come out of the head, all in a stream
-            let speed = 1300.0 * (1.0 - 0.25 * smooth(t / 0.6));
-            s.come += speed * HI;
-            let (half, x0) = (0.46 * K, body.b.0 + 1.3 * K);
-            while s.come > 0.0 && sim.x.len() < s.many * 3 / 2 {
-                let n = (2.0 * half / sim.d) as i32;
-                for k in 0..=n {
-                    let odd = if sim.x.len() / (n as usize + 1) % 2 == 0 { 0.0 } else { 0.5 };
-                    sim.x.push((x0 - s.come, y - half + (k as f32 + odd) * sim.d));
-                    sim.v.push((-speed, 0.0));
-                }
-                s.come -= sim.d * 0.92;
+            let head = body.b.0 + 1.25 * K;
+            if s.some.is_empty() {
+                // all of it is in the head still
+                sim.form = Form { c: (head, y), b: (0.5 * K, 0.42 * K), r: 0.42 * K };
+                sim.x = state.iter().map(|p| (p.0 / body.b.0 * 0.5 * K, p.1 / body.b.1 * 0.42 * K)).collect();
+                // (what comes last holds on to it)
+                s.some = state.iter().map(|p| (p.0 > body.b.0 * 0.86).then_some((head + 0.2 * K, y + p.1 / body.b.1 * 0.3 * K))).collect();
             }
-            for q in [-1.0, 1.0] {
-                sim.walls.push(Wall::Box(Form { c: (body.b.0 + 1.3 * K, y + q * 1.99 * K), b: (1.3 * K, 1.45 * K), r: 0.2 * K }));
-            }
-            // (open where the stream comes in)
-            sim.walls.push(Wall::In(Form { c: (1.5 * K, 0.0), b: (body.b.0 + 1.5 * K, body.b.1), r: body.r }));
-            let end = body.b.0;
-            sim.run(HI, |_, x, v| if x.0 > end { ((-speed - v.0) * 30.0, (y - x.1) * 40.0) } else { (0.0, 0.0) });
+            let u = smooth(t / 0.42);
+            let (w, h) = (body.b.0 * mix(0.17, 1.0, u), body.b.1 * mix(0.42, 1.0, smooth((t - 0.05) / 0.4)));
+            // (its far end is ahead of all)
+            let c = (mix(head, 0.0, smooth(t / 0.46)), mix(y, 0.0, smooth((t - 0.1) / 0.4)));
+            let c = (c.0.max(-body.b.0 + w), c.1.clamp(-body.b.1 + h, body.b.1 - h));
+            sim.kind = Kind { pull: 22.0, calm: 0.17, damp: 2.6, air: 1.6, ..STUFF };
+            sim.seen_from(Form { c, b: (w, h), r: body.r });
+            let (on, thin) = (1.0 - smooth((t - 0.36) / 0.05), 1.0 - 0.75 * smooth(t / 0.34));
+            let some = &s.some;
+            sim.run(HI, |i, x, v| match some[i] {
+                Some(at) if on > 0.0 => { let a = to(x, v, (at.0, y + (at.1 - y) * thin), 95.0); (a.0 * on, a.1 * on) }
+                _ => (0.0, 0.0),
+            });
         }
         Film::Drip => {
-            // some of it, from the lower end, is let down on a thread
-            let l = 0.6 * K * smooth((t - 0.15) / 1.55) * (1.0 - smooth((t - 2.25) / 0.22));
-            let x0 = -0.62 * K;
-            sim.kind = Kind { thick: 0.3, pull: 16.0, reach: 0.9 * K, drag: 2.6, hold: 0.14, ..SLIME };
+            // something of it hangs down, longer and longer, swings, snaps back
+            let l = 0.84 * K * smooth((t - 0.1) / 1.5);
+            let x0 = -0.6 * K;
+            sim.kind = Kind { firm: 0.62 * STUFF.firm, pull: if t < 2.05 { 26.0 } else { 16.0 }, calm: 0.12, ..STUFF };
             if s.some.is_empty() {
-                let mut n: Vec<usize> = (0..sim.x.len()).collect();
-                let far = |i: usize| (sim.x[i].0 - x0).hypot((sim.x[i].1 - body.b.1) * 1.3);
-                n.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
-                n.truncate(150);
-                // (the lowest ones become the drop)
-                n.sort_by(|a, b| sim.x[*b].1.total_cmp(&sim.x[*a].1));
-                s.some = vec![None; sim.x.len()];
-                for (k, i) in n.into_iter().enumerate() {
-                    s.some[i] = Some(k as f32 / 150.0);
-                }
+                s.some = state.iter().map(|p| {
+                    let d = (p.0 - x0, p.1 - (body.b.1 - 0.26 * K));
+                    (d.0.hypot(d.1) < 0.3 * K).then_some(d)
+                }).collect();
             }
+            let on = smooth(t / 0.15) * if t < 2.05 { 1.0 } else { 0.0 };
+            let sway = 0.07 * K * (t * 5.0).sin() * smooth((t - 1.0) / 0.5);
             let some = &s.some;
-            let top = body.b.1 * 0.93;
-            let on = smooth((t - 0.1) / 0.2) * (1.0 - smooth((t - 2.42) / 0.12));
-            let sway = 0.05 * K * (t * 4.0).sin() * l / K;
             sim.run(HI, |i, x, v| {
-                let Some(k) = some[i] else { return (0.0, 0.0) };
-                // the pull of the body does not count for these
-                let free = out_pull(Form { c: (0.0, 0.0), ..body }, x, 16.0, 0.9 * K);
-                let (gx, gy, w) = if k < 0.56 { (x0 + sway, top + l, 11.0) } else { (x0 + sway * 0.5, top + l * (1.0 - (k - 0.56) / 0.44), 17.0) };
-                let (dx, dy) = (gx - x.0, gy - x.1);
-                ((dx * w * w - v.0 * w - free.0) * on, (dy * w * w - v.1 * w - free.1) * on)
+                let Some(d) = some[i] else { return (0.0, 0.0) };
+                let a = to(x, v, (x0 + sway + d.0 * 0.82, body.b.1 - 0.26 * K + l + d.1 * 0.82), 110.0);
+                (a.0 * on, a.1 * on)
             });
         }
         Film::Boil => {
-            // bubbles come up under the skin, here and there
-            sim.kind = Kind { thick: 0.1, pull: 10.0, drag: 1.0, stiff: 0.14, ..SLIME };
+            // something in it wants out, here and there
             let of = f.secs();
-            const W: f32 = 17.0;
-            sim.run(HI, |i, x, v| {
-                let mut a = ((state[i].0 - x.0) * W * W - v.0 * 0.5 * W, (state[i].1 - x.1) * W * W - v.1 * 0.5 * W);
+            sim.kind = Kind { pull: 20.0, calm: 0.2, damp: 3.0, ..STUFF };
+            sim.run(HI, |i, _, _| {
+                let (p, mut a) = (state[i], (0.0, 0.0));
                 for k in 0..11 {
                     let u = (t / of * 2.0 + k as f32 * 0.37) % 1.0;
                     let w = k as f32 / 11.0 * TAU + 0.4;
                     let c = (w.cos() * body.b.0 * 0.95, w.sin() * body.b.1 * 0.92);
-                    let l = (x.0 - c.0).hypot(x.1 - c.1);
-                    let g = bump(u / 0.42) * smooth(1.0 - l / (0.42 * K)) * 6200.0;
+                    let g = bump(u / 0.42) * smooth(1.0 - (p.0 - c.0).hypot(p.1 - c.1) / (0.45 * K)) * 26000.0;
                     a = (a.0 + w.cos() * g, a.1 + w.sin() * g);
                 }
                 a
@@ -293,47 +239,49 @@ fn act(f: Film, t: f32, s: &mut Set, body: Form, state: &[V]) {
             // heavy, and never quite up again
             let of = f.secs();
             let u = 0.5 - 0.5 * (t / of * TAU).cos();
-            sim.kind = Kind { thick: 0.5, pull: 11.0, drag: 6.0, hold: 0.16, fall: 60.0 + 240.0 * u, ..SLIME };
-            sim.run(HI, |_, x, _| {
-                let k = (1.0 - ((x.0 + 0.5 * K) / (0.7 * K)).powi(2)).max(0.0) * if x.1 > 0.0 { 1.0 } else { 0.0 };
-                (0.0, k * 620.0 * u)
+            sim.kind = Kind { firm: 0.7 * STUFF.firm, damp: 5.0, pull: 6.0, air: 5.0, ..STUFF };
+            sim.hold = Hold::Hand;
+            sim.run(HI, |i, _, _| {
+                let p = state[i];
+                let k = (1.0 - ((p.0 + 0.5 * K) / (0.8 * K)).powi(2)).max(0.0) * (p.1 / body.b.1).max(0.0);
+                (0.0, 900.0 + 1500.0 * u + k * 8200.0 * u)
             });
         }
         Film::Venom => {
             // feelers: out of the skin, feel around, and back
-            sim.kind = Kind { thick: 0.26, pull: 15.0, reach: 0.9 * K, drag: 3.0, hold: 0.17, ..SLIME };
+            sim.kind = Kind { firm: 0.6 * STUFF.firm, damp: 4.0, pull: 24.0, calm: 0.3, air: 3.0, ..STUFF };
             let of = f.secs();
-            sim.run(HI, |_, x, v| {
-                let mut a = (0.0, 0.0);
-                for k in 0..7 {
-                    let u = (t / of + k as f32 * 0.29) % 1.0;
-                    let w = [3.35f32, 3.95, 4.6, 5.3, 2.7, 1.9, 1.2][k] + 0.16 * (t / of * TAU * 2.0 + k as f32).sin();
-                    let long = 0.78 * K * smooth(u / 0.45) * (1.0 - smooth((u - 0.55) / 0.2));
-                    let on = Form { c: (0.0, 0.0), ..body };
-                    // where the skin is in this direction
-                    let mut l = 0.0;
-                    while on.far((w.cos() * l, w.sin() * l)).0 < 0.0 {
-                        l += 1.0;
-                    }
-                    let tip = (w.cos() * (l + long), w.sin() * (l + long));
-                    let (dx, dy) = (x.0 - tip.0, x.1 - tip.1);
-                    if long > 2.0 && dx.hypot(dy) < 0.34 * K {
-                        a = (a.0 - dx * 420.0 + w.cos() * 2600.0 - v.0 * 9.0, a.1 - dy * 420.0 + w.sin() * 2600.0 - v.1 * 9.0);
-                    }
+            let mut at = Vec::new();
+            for k in 0..7 {
+                let u = (t / of + k as f32 * 0.29) % 1.0;
+                let w = [3.35f32, 3.95, 4.6, 5.3, 2.7, 1.9, 1.2][k];
+                let sway = 0.2 * (t / of * TAU * 2.0 + k as f32).sin();
+                let long = 0.8 * K * smooth(u / 0.45) * (1.0 - smooth((u - 0.6) / 0.14));
+                // where the skin is in this direction
+                let mut l = 0.0;
+                while body.far((w.cos() * l, w.sin() * l)).0 < 0.0 {
+                    l += 1.0;
                 }
-                a
+                let tip = (w.cos() * l + (w + sway).cos() * long, w.sin() * l + (w + sway).sin() * long);
+                at.push(((w.cos() * l, w.sin() * l), tip, smooth(long / (0.1 * K))));
+            }
+            sim.run(HI, |i, x, v| {
+                let p = state[i];
+                let Some((from, tip, on)) = at.iter().find(|a| (p.0 - a.0.0).hypot(p.1 - a.0.1) < 0.24 * K) else { return (0.0, 0.0) };
+                let a = to(x, v, (tip.0 + (p.0 - from.0) * 0.62, tip.1 + (p.1 - from.1) * 0.62), 110.0);
+                (a.0 * on, a.1 * on)
             });
         }
         Film::Steam => {
-            // (little drops rise and are gone: `steam` lays them on)
-            sim.kind = Kind { thick: 0.12, pull: 13.0, drag: 1.4, fall: 0.0, ..SLIME };
+            // (little puffs rise and are gone: `steam` lays them on)
+            sim.kind = Kind { pull: 18.0, calm: 0.15, ..STUFF };
             let of = f.secs();
-            sim.run(HI, |_, x, _| {
-                let mut a = 0.0;
+            sim.run(HI, |i, _, _| {
+                let (p, mut a) = (state[i], 0.0);
                 for (k, c) in PLACES.iter().enumerate() {
                     let u = (t / of + k as f32 * 0.21) % 1.0;
-                    let l = (x.0 - c * K).hypot(x.1 + body.b.1 * 0.9);
-                    a -= bump(u / 0.2) * (1.0 - l / (0.4 * K)).max(0.0) * 1700.0;
+                    let l = (p.0 - c * K).hypot(p.1 + body.b.1 * 0.9);
+                    a -= bump(u / 0.2) * (1.0 - l / (0.45 * K)).max(0.0) * 24000.0;
                 }
                 (0.0, a)
             });
@@ -341,13 +289,7 @@ fn act(f: Film, t: f32, s: &mut Set, body: Form, state: &[V]) {
     }
 }
 const PLACES: [f32; 5] = [-0.95, 0.1, 0.8, -0.35, 0.45];
-/// the pull of the form, taken off again from those that wait
-fn out_pull(f: Form, x: V, pull: f32, reach: f32) -> V {
-    let (d, n) = f.far(x);
-    let k = pull * pull * d.clamp(0.0, reach);
-    (-n.0 * k, -n.1 * k)
-}
-/// drops that leave it above, smaller and smaller
+/// puffs that leave it above, smaller and smaller
 fn steam(all: &mut [Vec<f32>]) {
     let f = Film::Steam;
     let ((w, h), (b, m)) = (f.grid(), f.stage());
