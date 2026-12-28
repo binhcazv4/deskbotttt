@@ -73,6 +73,10 @@ impl Default for Wet {
     }
 }
 
+fn far(a: V, b: V) -> f32 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
 impl Wet {
     /// computed now, not played
     pub fn live(&self) -> bool {
@@ -87,7 +91,7 @@ impl Wet {
     /// where most of it is: for one that is let go
     pub fn heart(&self, at: V) -> Option<V> {
         let s = self.sim.as_ref()?;
-        let near = |p: V| s.x.iter().filter(|x| (x.0 - p.0).hypot(x.1 - p.1) < 34.0).count();
+        let near = |p: V| s.x.iter().filter(|x| far(**x, p) < 34.0).count();
         // most of it has run away: there it is now
         let best = s.x.iter().step_by(9).max_by_key(|p| near(**p)).copied()?;
         s.deep(if near(best) > near(at) * 5 / 2 { best } else { at }, 34.0)
@@ -168,7 +172,7 @@ impl Wet {
             self.dazed = 0.36;
             // (it slaps, it is not blown to pieces)
             for v in &mut s.v {
-                let g = (1100.0 / v.0.hypot(v.1).max(1.0)).min(1.0);
+                let g = (1100.0 / far(*v, (0.0, 0.0)).max(1.0)).min(1.0);
                 *v = (v.0 * g, v.1 * g);
             }
         }
@@ -222,11 +226,11 @@ impl Wet {
             s.run(dt, |_, x, v| {
                 if !held {
                     let Some((at, w)) = hand else { return (0.0, 0.0) };
-                    let g = (1.0 - (x.0 - at.0).hypot(x.1 - at.1) / 15.0).max(0.0) * 9.0;
+                    let g = (1.0 - far(x, at) / 15.0).max(0.0) * 9.0;
                     return ((w.0 - v.0) * g, (w.1 - v.1) * g);
                 }
                 // the finger has hold of what is around it
-                let g = (1.0 - (x.0 - c.0).hypot(x.1 - c.1) / hold).max(0.0) * 40.0;
+                let g = (1.0 - far(x, c) / hold).max(0.0) * 40.0;
                 ((with.0 - v.0) * g, (with.1 - v.1) * g)
             });
         }
@@ -239,10 +243,10 @@ impl Wet {
         let mid = if loose { s.deep(at, hold * 0.62) } else { s.heart(c, form.b.0.hypot(form.b.1) * 1.3) };
         let mut to = mid.map_or((0.0, 0.0), |h| (h.0 - c.0, h.1 - c.1));
         // a hand that is too fast for it takes it along
-        let (far, most) = (to.0.hypot(to.1), hold * 0.75);
-        if n.held && self.spill.is_none() && far > most {
+        let (gone, most) = (far(to, (0.0, 0.0)), hold * 0.75);
+        if n.held && self.spill.is_none() && gone > most {
             // (one that jumps: all the way)
-            let k = (1.0 - most / far) * (0.6 + 0.4 * ((far / most - 1.0) / 1.2).min(1.0));
+            let k = (1.0 - most / gone) * (0.6 + 0.4 * ((gone / most - 1.0) / 1.2).min(1.0));
             let by = (to.0 * k, to.1 * k);
             s.shift((-by.0, -by.1));
             to = (to.0 - by.0, to.1 - by.1);

@@ -471,6 +471,9 @@ pub struct Island {
     pub moves: bool,
     /// the size of the words in the bubble; None: no bubble
     pub words: Option<(f32, f32)>,
+    /// where a bubble grows that is higher than the face: both ways (0), up from
+    /// the level of its chin (-1), down from its brow (1)
+    pub rise: f32,
     e: Engine,
     body: [Spring; 9],
     bubble: [Spring; 3],
@@ -570,6 +573,7 @@ impl Island {
             look: (0.0, 0.0),
             moves: true,
             words: None,
+            rise: 0.0,
             e: Engine::default(),
             body: Shape::rest(&place).all().map(Spring::at),
             bubble: [Spring::default(); 3],
@@ -1602,6 +1606,10 @@ impl Island {
         Some(Piece { c: (self.place.edge() + self.place.out() * (6.0 - 5.0 * n), b.c.1), b: (6.0, h), r: h.min(6.0), k: 26.0 * n, ..Default::default() })
     }
 
+    /// the middle of a bubble that high beside a face at this height
+    pub fn beside(&self, y: f32, h: f32, rise: f32) -> f32 {
+        self.place.fit(y + rise * (h / 2.0 - 40.0), h)
+    }
     /// the bubble: the piece, and how far it is open (0..1)
     fn bubble(&self) -> Option<(Piece, f32)> {
         let o = self.bubble[0].x;
@@ -1611,7 +1619,7 @@ impl Island {
         let f = self.body();
         // it is where it will be, and is filled (wet.rs: `pours`)
         let (w, h) = (self.bubble[1].x, self.bubble[2].x);
-        let c = (f.c.0 - self.place.out() * (f.b.0 + APART + w / 2.0), self.place.fit(f.c.1, h));
+        let c = (f.c.0 - self.place.out() * (f.b.0 + APART + w / 2.0), self.beside(f.c.1, h, self.rise));
         let b = ((w / 2.0).max(1.0), (h / 2.0).max(1.0));
         let k = 9.0 * (1.0 - o).clamp(0.0, 1.0);
         Some((Piece { c, b, r: b.0.min(b.1).min(18.0), k, ..Default::default() }, o))
@@ -1645,7 +1653,7 @@ impl Island {
         if let (Some((w, h)), true) = (self.words, self.mood != Mood::Idle) {
             let (w, h) = (w + 2.0 * PAD.0, (h + 2.0 * PAD.1).max(40.0));
             let x = s.x - self.place.out() * (s.w / 2.0 + APART + w / 2.0);
-            let y = self.place.fit(s.y, h);
+            let y = self.beside(s.y, h, self.rise);
             b = (b.0.min(x - w / 2.0), b.1.min(y - h / 2.0), b.2.max(x + w / 2.0), b.3.max(y + h / 2.0));
         }
         // (it leans to the one it listens to, and the bubble with it)
