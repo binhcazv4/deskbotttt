@@ -31,6 +31,9 @@ pub const OTA: &str = if cfg!(test) {
 };
 /// said while the connection is made: at most so many frames (12 s)
 const EARLY: usize = 200;
+/// what the server is sent once more when it begins to listen again: so many
+/// frames. (Before that there was the silence that ended the sentence)
+const AGAIN: usize = 10;
 
 pub enum Ev {
     /// begin a talk; stop it; cut an answer short
@@ -38,8 +41,9 @@ pub enum Ev {
     /// one sentence, as long as the finger is there
     Hold,
     Release,
-    /// only write down what is said: it goes there, nothing answers it
-    Write(Sender<String>),
+    /// only write down what is said: it goes there, nothing answers it. Over when
+    /// nobody has said anything for so many seconds (0: as after any sentence)
+    Write(Sender<String>, u64),
     /// a talk that knows what is new (another role, something to look at): not
     /// over the connection that is still there. A line about it
     Anew(String),
@@ -525,8 +529,11 @@ pub struct Voice<B: Body> {
     bye: bool,
     doze: bool,
     tape: Tape,
-    /// where what is written down goes to
+    /// where what is written down goes to, and how long it waits for more
     pen: Option<Sender<String>>,
+    wait: Duration,
+    /// the last time there was something to write down
+    wrote: Instant,
     /// shown when it begins to listen
     hint: String,
     /// what came while something else was still going on
@@ -554,7 +561,7 @@ enum End {
 impl<B: Body> Voice<B> {
     pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
         let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(ears::MARGIN);
-        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, doze: false, tape: Tape::default(), pen: None, hint: String::new(), later: None }
+        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, doze: false, tape: Tape::default(), pen: None, wait: Duration::ZERO, wrote: Instant::now(), hint: String::new(), later: None }
     }
 
     pub fn run(&mut self) {
@@ -567,14 +574,15 @@ impl<B: Body> Voice<B> {
                     How::Talk
                 }
                 Ev::Hold => How::Hold,
-                Ev::Write(to) => {
-                    self.pen = Some(to);
+                Ev::Write(to, secs) => {
+                    (self.pen, self.wait, self.wrote) = (Some(to), Duration::from_secs(secs), Instant::now());
                     How::Write
                 }
                 _ => continue,
             };
             // (a server that hangs up at the first word is asked once more)
-            for turn in 0..2 {
+            let mut turn = 0;
+            while turn < 2 {
                 (self.bye, self.doze) = (false, false);
                 WISHES.lock().unwrap().clear();
                 let r = self.talk(how);
@@ -584,7 +592,15 @@ impl<B: Body> Voice<B> {
                 self.tape = Tape::default();
                 TAPED.store(0, Ordering::Relaxed);
                 match r {
+                    // (a lecture is longer than a connection, a lift or a call: on with it)
+                    Ok(End::Lost(_)) | Err(_) if how == How::Write && !self.wait.is_zero() && self.wrote.elapsed() < self.wait => {
+                        if self.pause() {
+                            continue;
+                        }
+                        self.body.face("READY");
+                    }
                     Ok(End::Lost(true)) if turn == 0 && how != How::Hold => {
+                        turn = 1;
                         conf::set(&[("ws_token", None)]);
                         continue;
                     }
@@ -604,6 +620,22 @@ impl<B: Body> Voice<B> {
             }
             self.pen = None;
             self.body.rest();
+        }
+    }
+
+    /// a moment before it is tried again; false: nobody wants that any more
+    fn pause(&mut self) -> bool {
+        let until = Instant::now() + self.times.again.min(Duration::from_millis(1500));
+        loop {
+            match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(e @ (Ev::Write(..) | Ev::Anew(_))) => {
+                    self.later = Some(e);
+                    return false;
+                }
+                Ok(Ev::Tap | Ev::Hold | Ev::Cancel) | Err(RecvTimeoutError::Disconnected) => return false,
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => return true,
+            }
         }
     }
 
@@ -668,7 +700,7 @@ impl<B: Body> Voice<B> {
                 }
                 Ok(Ev::Deaf(n, e)) if n == self.n => return Err(e),
                 Ok(Ev::Tap | Ev::Cancel) => return Ok(End::Over),
-                Ok(e @ (Ev::Write(_) | Ev::Anew(_))) => {
+                Ok(e @ (Ev::Write(..) | Ev::Anew(_))) => {
                     self.later = Some(e);
                     return Ok(End::Over);
                 }
@@ -755,6 +787,8 @@ impl<B: Body> Voice<B> {
         let mut quiet = self.patience(how);
         // sentences written down; frames that are only the room's echo
         let (mut wrote, mut tail) = (0, 0);
+        // what was heard last, for the one who writes down
+        let mut again: VecDeque<Vec<i16>> = VecDeque::new();
         loop {
             match ws.read() {
                 Ok(Message::Binary(b)) => {
@@ -790,10 +824,17 @@ impl<B: Body> Voice<B> {
                                     if self.pen.as_ref().is_none_or(|p| p.send(t.trim().into()).is_err()) {
                                         return Ok(End::Over);
                                     }
-                                    quiet = self.times.quiet.min(Duration::from_secs(5));
+                                    (since, self.wrote) = (last, last);
+                                    if self.wait.is_zero() {
+                                        quiet = self.times.quiet.min(Duration::from_secs(5));
+                                    }
                                 }
                                 send(&mut ws, json!({"type": "abort", "session_id": sid}))?;
                                 listen(&mut ws, "start", "auto")?;
+                                // (it did not listen while it made up its mind)
+                                for f in again.drain(..) {
+                                    self.give(&mut ws, &mut enc, &f, false)?;
+                                }
                                 (enough, turn) = (Some(last), false);
                                 continue;
                             }
@@ -892,7 +933,7 @@ impl<B: Body> Voice<B> {
                     }
                 }
                 Ok(Message::Close(_)) => {
-                    let mut rest = self.bye || wrote > 0 || !open && waiting.is_none() && out.is_none();
+                    let mut rest = self.bye || wrote > 0 && self.wait.is_zero() || !open && waiting.is_none() && out.is_none();
                     // (its last words are still to be heard)
                     if let Some(o) = &mut out {
                         o.end();
@@ -916,6 +957,9 @@ impl<B: Body> Voice<B> {
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
                 Err(e) => {
                     self.body.log(&format!("ws: {e}"));
+                    if how == How::Write && !self.wait.is_zero() {
+                        return Ok(End::Lost(true));
+                    }
                     // (while nobody talks it may go)
                     return if self.bye || wrote > 0 || !open && waiting.is_none() && out.is_none() { Ok(End::Over) } else if said == 0 { Ok(End::Lost(true)) } else { Err("mất kết nối giữa chừng".into()) };
                 }
@@ -925,6 +969,10 @@ impl<B: Body> Voice<B> {
                 last = Instant::now();
                 since = last;
                 self.diary();
+                // (told to go: nobody waits for another question)
+                if self.doze {
+                    return Ok(End::Over);
+                }
                 quiet = self.patience(how);
                 talk &= !self.bye;
                 open = talk;
@@ -1010,11 +1058,17 @@ impl<B: Body> Voice<B> {
                         }
                         self.give(&mut ws, &mut enc, &f, agc.speech)?;
                         said += 1;
+                        if how == How::Write {
+                            again.push_back(f);
+                            if again.len() > AGAIN {
+                                again.pop_front();
+                            }
+                        }
                     }
                     // (while it is not its turn it can do without)
                     Ev::Deaf(n, _) if n == self.n && open && (out.is_some() || waiting.is_some() || turn) => self.on = false,
                     Ev::Deaf(n, e) if n == self.n && open => return Err(e),
-                    e @ (Ev::Write(_) | Ev::Anew(_)) => {
+                    e @ (Ev::Write(..) | Ev::Anew(_)) => {
                         self.later = Some(e);
                         return Ok(End::Over);
                     }
@@ -1134,6 +1188,7 @@ impl<B: Body> Voice<B> {
     /// how long nobody has to say anything: a role may want more of it
     fn patience(&self, how: How) -> Duration {
         match roles::now() {
+            _ if how == How::Write && !self.wait.is_zero() => self.wait,
             Some((r, _)) if how == How::Talk => self.times.quiet.max(Duration::from_secs(r.quiet)),
             _ => self.times.quiet,
         }
@@ -1446,7 +1501,7 @@ mod tests {
     fn writes_down() {
         let (d, tx, log, dir, _one) = room("pen", crate::mock::Manner { answers: 2, frames: 10, text: "mai mua sữa nha", ..Default::default() });
         let (to, pen) = channel();
-        tx.send(Ev::Write(to)).unwrap();
+        tx.send(Ev::Write(to, 0)).unwrap();
         for _ in 0..2 {
             assert_eq!(pen.recv_timeout(Duration::from_secs(5)).unwrap(), "mai mua sữa nha");
         }
@@ -1464,11 +1519,36 @@ mod tests {
         tx.send(Ev::Tap).unwrap();
         wait("listens", &d, |l| count(l, "LISTENING") > 1);
         let (to, pen) = channel();
-        tx.send(Ev::Write(to)).unwrap();
+        tx.send(Ev::Write(to, 0)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         tx.send(Ev::Cancel).unwrap();
         assert!(pen.recv_timeout(Duration::from_secs(5)).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// a lecture: the server hangs up, the one who writes goes on
+    #[test]
+    fn writes_down_for_long() {
+        let (d, tx, log, dir, _one) = room("lecture", crate::mock::Manner { answers: 2, frames: 10, text: "chương hai", hangs: true, ..Default::default() });
+        *d.user.lock().unwrap() = Some(0.5);
+        let (to, pen) = channel();
+        tx.send(Ev::Write(to, 60)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(pen.recv_timeout(Duration::from_secs(5)).unwrap(), "chương hai");
+        }
+        assert!(count(&log.lock().unwrap(), "hello") == 2);
+        tx.send(Ev::Tap).unwrap();
+        assert!(pen.recv_timeout(Duration::from_secs(5)).is_err());
+        wait("rest", &d, |l| l.last().unwrap() == "READY");
+        // (a minute of nothing is no reason to stop, a touch is)
+        let (d2, tx, _log, dir2) = (d, tx, log, dir);
+        let (to, pen) = channel();
+        *d2.user.lock().unwrap() = None;
+        tx.send(Ev::Write(to, 60)).unwrap();
+        assert!(matches!(pen.recv_timeout(Duration::from_millis(2500)), Err(RecvTimeoutError::Timeout)));
+        tx.send(Ev::Tap).unwrap();
+        assert!(matches!(pen.recv_timeout(Duration::from_secs(5)), Err(RecvTimeoutError::Disconnected)));
+        std::fs::remove_dir_all(dir2).unwrap();
     }
 
     #[test]

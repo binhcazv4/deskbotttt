@@ -89,7 +89,7 @@ pub fn echo(heard: &str, own: &str) -> bool {
 }
 
 /// " only words "; none: too much for a goodbye
-fn plain(s: &str) -> Option<String> {
+pub fn plain(s: &str) -> Option<String> {
     let t = s.to_lowercase();
     let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     (!w.is_empty() && w.len() <= 9).then(|| format!(" {} ", w.join(" ")))

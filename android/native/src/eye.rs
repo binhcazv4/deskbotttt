@@ -54,13 +54,28 @@ pub fn explain(jpeg: &[u8], question: &str) -> Result<String, String> {
 }
 
 /// The service is made to describe a picture in Chinese, whatever it is asked in
-/// Vietnamese. Told in Chinese to answer the question and nothing else, it does
-/// that, in Vietnamese. (All of it tried on the real one)
+/// Vietnamese. Told in Chinese to put out one thing only, it does that. (Each of
+/// these was tried on the real one, with three pictures; other words for the
+/// same were not obeyed)
 fn put(q: &str) -> String {
     let l = q.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|w| l.contains(w));
-    if any(&["nguyên văn", "chép lại", "từng chữ", "đọc đúng"]) && !any(&["dịch", "tóm tắt", "nghĩa"]) {
-        return format!("只输出图片中的文字原文，每行一条，不要任何描述。要求：{q}");
+    let end = l.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let asks = any(&["?", "bao nhiêu", "là gì", "mấy ", "ở đâu", "khi nào", "ngày nào", "thế nào", "tại sao"]) || ["không", "chưa", "ai", "gì"].iter().any(|w| end.ends_with(&format!(" {w}")));
+    if any(&["dịch"]) && !any(&["giao dịch", "dịch vụ", "dịch bệnh"]) {
+        const TO: [(&str, &str); 9] = [("tiếng anh", "英语"), ("tiếng trung", "中文"), ("tiếng nhật", "日语"), ("tiếng hàn", "韩语"), ("tiếng pháp", "法语"), ("tiếng đức", "德语"), ("tiếng nga", "俄语"), ("tiếng thái", "泰语"), ("tiếng tây ban nha", "西班牙语")];
+        // ("dịch tờ tiếng Trung này": out of it; "dịch sang tiếng Trung": into it)
+        let to = TO.iter().find(|t| ["sang ", "ra ", "qua "].iter().any(|w| l.contains(&format!("{w}{}", t.0)))).map_or("越南语", |t| t.1);
+        return format!("只输出{to}译文，每行一条，不要任何描述{}。", if to == "中文" { "" } else { "，不要中文" });
+    }
+    if any(&["giải bài", "giải giúp", "giải hộ", "giải giùm", "giải toán", "giải câu", "giải phương trình", "làm bài", "đáp số", "đáp án"]) {
+        return "只输出图片中题目的简短解题步骤和答案，用越南语，不要描述图片，不要中文。".into();
+    }
+    if any(&["nguyên văn", "chép", "đọc chữ", "đọc hết", "đọc giúp", "đọc hộ", "đọc giùm", "từng chữ", "đọc đúng"]) && !asks && !any(&["tóm tắt", "nghĩa"]) {
+        return "只输出图片中的文字原文，每行一条，不要任何描述。".into();
+    }
+    if any(&["mô tả", "tả lại", "trong ảnh có gì"]) && !l.contains('?') && l.chars().count() < 90 {
+        return "只输出越南语：用一两句话说明图片里有什么，先说最值得注意的，不要中文。".into();
     }
     format!("只输出对问题的回答，不要任何多余的描述，不要用中文回答。回答必须用越南语，引用图片里的文字时保留原文。问题：{q}")
 }
@@ -198,7 +213,7 @@ pub fn ask_shown(a: &Value) -> Result<Value, String> {
     act::unlocked()?;
     match shown().ok_or("chưa có gì được đưa: bảo người dùng bấm Chia sẻ trong app đó rồi chọn DeskBot, hoặc dùng self.camera.take_photo")?.0 {
         Shown::Picture(j) => {
-            let q = a["question"].as_str().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("Mô tả tấm ảnh này, có chữ thì đọc nguyên văn.");
+            let q = a["question"].as_str().map(str::trim).filter(|q| !q.is_empty()).unwrap_or("Trong ảnh này có những gì, chữ trong ảnh viết gì?");
             act::busy("look");
             explain(&j, q).map(|t| json!({"seen": t}))
         }
@@ -215,9 +230,9 @@ pub fn ask_shown(a: &Value) -> Result<Value, String> {
 pub fn list() -> Vec<Value> {
     vec![
         json!({"name": "self.camera.take_photo", "description": "Nhìn bằng camera của điện thoại này: hiện khung ngắm nhỏ, tự chụp khi rõ nét, trả về điều thấy trong ảnh. Dùng khi họ bảo nhìn, đọc, dịch, đếm, nhận ra thứ trước mặt (\"nhìn cái này đi\", \"đọc hộ t tờ này\", \"cây gì đây\", \"dịch cái menu\", \"t mặc vầy được chưa\"). Muốn chụp để lưu thì dùng self.phone.launch camera.",
-            "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "description": "điều họ muốn biết, hỏi thật cụ thể; cần đọc thì bảo đọc nguyên văn, cần dịch thì bảo dịch"}, "side": {"type": "string", "enum": ["back", "front"], "description": "front: mặt người dùng"}}, "required": ["question"]}}),
+            "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "description": "điều họ muốn biết, viết thành một câu hỏi cụ thể có dấu hỏi. Hoặc đúng một trong mấy câu: đọc nguyên văn chữ trong ảnh; dịch sang tiếng Việt; giải bài trong ảnh; mô tả ảnh"}, "side": {"type": "string", "enum": ["back", "front"], "description": "front: mặt người dùng"}}, "required": ["question"]}}),
         json!({"name": "self.phone.shown", "description": format!("{}Thứ người dùng vừa đưa DeskBot xem: ảnh vừa chụp, ảnh hay đoạn chữ vừa chia sẻ từ app khác. Họ nói \"cái này\", \"bài này\", \"ảnh này\", \"đoạn này\", \"tóm tắt đi\" mà không nói rõ là gì thì gọi cái này trước. Ảnh: hỏi bằng question; chữ: trả về nguyên văn, dài thì đọc tiếp bằng from.", hint()),
-            "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "description": "điều cần biết về ảnh"}, "from": {"type": "integer"}}, "required": []}}),
+            "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "description": "điều cần biết về ảnh, viết như ở self.camera.take_photo"}, "from": {"type": "integer"}}, "required": []}}),
     ]
 }
 
@@ -234,6 +249,11 @@ fn link(s: &str) -> Option<&str> {
     (s.starts_with("https://") || s.starts_with("http://")).then_some(s).filter(|s| !s.contains(char::is_whitespace))
 }
 
+/// what was dictated: "tóm tắt cái đó đi" is about that then
+pub fn told_text(t: &str) {
+    keep(Shown::Text(t.into()));
+}
+
 /// {"text": ..} or {"jpeg": base64}: what is to be done with it
 pub fn given(v: &Value) {
     if let Some(j) = v["jpeg"].as_str().and_then(crate::ssh::unb64).filter(|j| !j.is_empty()) {
@@ -246,10 +266,10 @@ pub fn given(v: &Value) {
     }
 }
 
-const TALK: &str = "Nói chuyện về nó";
+pub const TALK: &str = "Nói chuyện về nó";
 const WAIT: Option<Duration> = Some(Duration::from_secs(300));
 
-fn talk() {
+pub fn talk() {
     act::talk("Hỏi đi, t nghe");
 }
 fn say(s: &str) {
@@ -331,7 +351,7 @@ fn asks(j: &[u8], mut q: (String, String), mut known: Option<String>) {
             },
             Ok,
         );
-        match show("Ảnh m vừa đưa", &q.0, r) {
+        match show("Ảnh m vừa đưa", &q.0, r, "Hỏi tiếp") {
             Some(t) => q = (t.clone(), t),
             None => return,
         }
@@ -339,7 +359,7 @@ fn asks(j: &[u8], mut q: (String, String), mut known: Option<String>) {
 }
 
 /// what came of it, to read and to copy; the next question, when there is one
-fn show(place: &str, title: &str, r: Result<String, String>) -> Option<String> {
+pub fn show(place: &str, title: &str, r: Result<String, String>, more: &str) -> Option<String> {
     let t = match r {
         Ok(t) => t,
         Err(e) => {
@@ -347,7 +367,7 @@ fn show(place: &str, title: &str, r: Result<String, String>) -> Option<String> {
             return None;
         }
     };
-    let a = Ask { place: place.into(), title: cut(title, 80), text: t.clone(), yes: "Chép".into(), no: "Xong".into(), more: "Hỏi tiếp".into(), ..Default::default() };
+    let a = Ask { place: place.into(), title: cut(title, 80), text: t.clone(), yes: "Chép".into(), no: "Xong".into(), more: more.into(), ..Default::default() };
     match act::ask(a, WAIT) {
         Answer::Yes(_) => {
             let done = tools::hands().and_then(|h| h.act(&json!({"a": "clip", "text": t})));
@@ -420,13 +440,20 @@ mod tests {
 
     #[test]
     fn asks_so_that_it_answers() {
-        for q in ["Tổng cộng bao nhiêu tiền?", "đọc nguyên văn rồi dịch sang tiếng Việt", "cây gì đây"] {
+        for q in ["Tổng cộng bao nhiêu tiền?", "cây gì đây", "hạn trả là ngày nào", "giao dịch này gửi cho ai", "t mặc vầy được chưa", "Trong ảnh này có những gì, chữ trong ảnh viết gì?", "có đọc được chữ không", "đọc xem tổng tiền là bao nhiêu"] {
             let p = put(q);
-            assert!(p.ends_with(q) && p.contains("越南语"), "{p}");
+            assert!(p.ends_with(&format!("问题：{q}")) && p.contains("必须用越南语"), "{p}");
         }
-        for q in ["Chép lại nguyên văn mọi chữ trong ảnh", "đọc đúng từng dòng"] {
-            let p = put(q);
-            assert!(p.ends_with(q) && p.contains("文字原文，每行一条"), "{p}");
+        for (q, w) in [
+            ("Chép lại nguyên văn mọi chữ trong ảnh, giữ xuống dòng, không thêm lời nào.", "只输出图片中的文字原文"),
+            ("đọc hộ t tờ này", "只输出图片中的文字原文"),
+            ("đọc nguyên văn rồi dịch sang tiếng Việt", "只输出越南语译文"),
+            ("dịch tờ tiếng Trung này", "只输出越南语译文"),
+            ("dịch sang tiếng Trung", "只输出中文译文，每行一条，不要任何描述。"),
+            ("Giải bài trong ảnh, từng bước ngắn gọn", "解题步骤"),
+            ("Mô tả ngắn gọn những gì thấy trong ảnh.", "只输出越南语：用一两句话"),
+        ] {
+            assert!(put(q).contains(w), "{q}: {}", put(q));
         }
     }
 

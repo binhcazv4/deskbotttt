@@ -25,6 +25,8 @@ pub struct Manner {
     pub text: &'static str,
     /// a tool it uses before it answers: {"name": .., "arguments": ..}
     pub call: Option<&'static str>,
+    /// after each sentence it hangs up
+    pub hangs: bool,
 }
 
 /// Its WebSocket is at `ws`. After eight frames of sound it answers with two
@@ -55,8 +57,8 @@ pub fn serve(http: TcpListener, sock: TcpListener, ws: String, how: Manner) -> L
                 let jpeg = all.windows(3).any(|w| w == [0xff, 0xd8, 0xff]);
                 let may = got.contains("Bearer v0");
                 // (like the real one: it speaks Chinese unless it is told not to, in Chinese)
-                let vi = ["必须用越南语", "文字原文"].iter().any(|w| q.contains(w));
-                l.lock().unwrap().push(format!("vision {} {}", if jpeg { "jpeg" } else { "nothing" }, q.rsplit('：').next().unwrap_or("")));
+                let vi = q.contains("只输出");
+                l.lock().unwrap().push(format!("vision {} {}", if jpeg { "jpeg" } else { "nothing" }, q.rsplit("问题：").next().unwrap_or("")));
                 let (code, j) = if may { ("200 OK", json!({"success": true, "text": if vi { "Một cái cốc xanh trên bàn gỗ." } else { "木桌上有一个蓝色的杯子。" }})) } else { ("401 Unauthorized", json!({"success": false})) };
                 let j = j.to_string();
                 let _ = write!(s, "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{j}", j.len());
@@ -112,6 +114,10 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>, eye
                 *left.lock().unwrap() -= 1;
                 answered = true;
                 ws.send(Message::text(json!({"type": "stt", "text": if how.text.is_empty() { "mở nhạc đi" } else { how.text }}).to_string()))?;
+                if how.hangs {
+                    ws.close(None)?;
+                    return Ok(());
+                }
                 if let Some(c) = how.call.and_then(|c| serde_json::from_str::<Value>(c).ok()) {
                     ws.send(Message::text(json!({"type": "mcp", "payload": {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": c}}).to_string()))?;
                     loop {

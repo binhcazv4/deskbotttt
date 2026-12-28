@@ -105,8 +105,13 @@ heard() { # name, a line of the pretend server, how often
 upon() { for _ in $(seq 60); do top | grep -qE "$1" && return; sleep 0.3; done; return 1; }
 may() { # the phone's own question: the picture's name, the check's
 	local a b c d
-	upon GrantPermissions && sleep 2; pic $1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-	read -r a b c d <<<"$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')"
+	upon GrantPermissions
+	for _ in 1 2 3 4 5 6 7 8; do # (it is there long before it can be read)
+		sleep 2; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+		read -r a b c d <<<"$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')"
+		[ -n "${d:-}" ] && break
+	done
+	pic $1
 	[ -n "${d:-}" ] && is "$2" 1 || { is "$2" 0; return; }
 	adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
 }
@@ -263,7 +268,7 @@ adb shell am start -a android.intent.action.SEND -t image/png -n $A/.Share --gra
 wait_card "Trong ảnh có gì" 30 || { # (this shell may not hand over a picture here: straight to the card then)
 	echo "        (not through Share.java)"; say "test event shared '{\"jpeg\":\"/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==\"}'"; }
 asks "a picture that is shared" "asks.*Trong ảnh có gì.*Đọc chữ"; pic 35-picture; press "Đọc chữ trong ảnh"
-heard "it is looked at" "vision jpeg Chép lại"
+heard "it is looked at" "vision jpeg 只输出图片中的文字原文"
 asks "what it says, to read and to copy" "asks.*Xong.*Hỏi tiếp.*Chép"; pic 36-answer
 press "Hỏi tiếp"; asks "one more question" "field"; keys "typed"; adb shell input text "mau%sgi"; sleep 0.5; press Xong
 heard "about the same picture" "vision jpeg mau gi"; asks "and its answer" "asks.*Chép"; press Chép; wait_for "mood Idle" 40
@@ -313,6 +318,12 @@ settled; adb shell input tap $X $Y; soon "it answers" "mood Speak" 60; wait_for 
 grep -qE "mic: bottom, device [1-9]" $O/log.txt && is "it was heard with that one" 1 || { is "it was heard with that one" 0; grep -a "mic: " $O/log.txt | tail -3; }
 [ "$(grep -c "^listen start" $O/mock.txt)" = 1 ] && is "and nobody listens any more" 1 || is "and nobody listens any more" 0
 conf mic_from auto
+# a lecture: written down until somebody touches it, answered by nobody
+N1=$(grep -c "^abort" $O/mock.txt); eyes 3 "mai nop bai chuong hai"; tool self.talk '{"action":"write","to":"note"}'; says "it begins to write" "ghi chú"
+heard "sentence after sentence" "^abort" $((N1 + 3)); check "it only listens" "mood Listen"; pic 45-writes; settled
+adb shell input tap $X $Y; asks "a touch ends it: what to do with it" "asks.*Nói chuyện về nó"; pic 46-written; press "Để sau"
+wait_card "no card" 20; tool self.note '{"action":"read","id":1}'; says "all of it is in a note" "mai nop bai chuong hai\. mai nop bai chuong hai\. mai nop bai chuong hai"
+wait_for "mood Idle" 40
 # the screen as a picture
 eyes 0 "x"; tool self.phone.screen '{"action":"look","question":"đang mở gì"}'; says "it looks at the screen" "cái cốc xanh"
 grep -a "DeskBot.*shot:" $O/log.txt | tail -2 | cut -c1-200 | sed 's/^/        /'

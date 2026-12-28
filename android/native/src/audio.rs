@@ -111,6 +111,26 @@ impl Drop for Stream {
 /// which opening is wanted now; 0: none
 static MIC: AtomicU32 = AtomicU32::new(0);
 
+/// a recording instead of the microphone, for as long as there is one here (a test)
+pub static INSTEAD: Mutex<Option<VecDeque<i16>>> = Mutex::new(None);
+fn instead(n: u32, to: &Sender<Ev>) -> bool {
+    let begun = Instant::now();
+    let mut k = 0;
+    while MIC.load(Ordering::Acquire) == n {
+        let mut g = INSTEAD.lock().unwrap();
+        let Some(q) = g.as_mut() else { break };
+        // (after it: a quiet room)
+        let f: Vec<i16> = (0..FRAME).map(|i| q.pop_front().unwrap_or(((i * 7919 + k * 31) % 23) as i16 - 11)).collect();
+        drop(g);
+        if to.send(Ev::Mic(n, f)).is_err() {
+            break;
+        }
+        k += 1;
+        std::thread::sleep((begun + Duration::from_millis(60 * k as u64)).saturating_duration_since(Instant::now()));
+    }
+    k > 0
+}
+
 /// open it, its frames go to `to` with this number; 0: close it
 pub fn mic(n: u32, to: Sender<Ev>) {
     MIC.store(n, Ordering::Release);
@@ -118,6 +138,9 @@ pub fn mic(n: u32, to: Sender<Ev>) {
         return;
     }
     let _ = std::thread::Builder::new().name("mic".into()).stack_size(256 << 10).spawn(move || {
+        if instead(n, &to) {
+            return;
+        }
         if let Err(e) = hear(n, &to) {
             log(&format!("mic: {e}"));
             let _ = to.send(Ev::Deaf(n, e));

@@ -46,6 +46,7 @@ pub mod phone;
 pub mod place;
 pub mod react;
 pub mod roles;
+pub mod scribe;
 pub mod ssh;
 #[allow(dead_code)]
 pub mod sums;
@@ -206,6 +207,8 @@ mod native {
                 let _ = std::thread::Builder::new().name("see".into()).spawn(move || sys::log(&format!("see: {:?}", crate::eye::explain(&j, &q))));
                 "asked; the answer is in the log".into()
             }
+            // (a recording for its ears, 16 kHz, 16 bits: what is understood is in the log)
+            (Some("ear"), Some(f)) => crate::device::trial(f),
             (Some("heard"), _) => crate::voice::heard(),
             // (as if it had happened: "event headphones", "event notice {..}")
             (Some("event"), Some(_)) => {

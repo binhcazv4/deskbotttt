@@ -112,7 +112,32 @@ fn pick(l: &[Value], a: &Value, key: &str) -> Result<usize, String> {
 fn row(x: &Value) -> String {
     let again = x["repeat"].is_array() || x["each"].is_i64() || x["month"].is_i64();
     let due = x["due"].as_i64().map(|t| format!(" ⏰ {}{}", own::clock(t), if again { " (lặp lại)" } else { "" })).unwrap_or_default();
-    format!("{}. {}{due}", x["id"], x["text"].as_str().unwrap_or(""))
+    let t = x["text"].as_str().unwrap_or("");
+    let t = if t.len() > LONG { crate::scribe::title(t, x["t"].as_i64().unwrap_or(0)) } else { t.into() };
+    format!("{}. {t}{due}", x["id"])
+}
+
+/// a note is only named in a list from so many bytes on; read by so many letters
+const LONG: usize = 3000;
+const PAGE: usize = 6000;
+
+/// what is dictated (scribe.rs): one note, kept while it grows. Its number
+pub fn long(id: Option<u64>, text: &str) -> Result<u64, String> {
+    let _g = ONE.lock().unwrap();
+    let mut l = load(NOTES);
+    let id = match id.filter(|i| l.iter().any(|x| x["id"] == *i)) {
+        Some(i) => {
+            l.iter_mut().filter(|x| x["id"] == i).for_each(|x| x["text"] = json!(text));
+            i
+        }
+        None => {
+            let i = next_id(&l);
+            l.push(json!({"id": i, "t": own::now(), "text": text}));
+            i
+        }
+    };
+    save(NOTES, &l)?;
+    Ok(id)
 }
 
 pub fn note(a: &Value) -> Result<Value, String> {
@@ -169,6 +194,15 @@ pub fn note(a: &Value) -> Result<Value, String> {
                 let x = l.remove(n);
                 save(NOTES, &l)?;
                 json!({"deleted": row(&x)})
+            }
+            "read" => {
+                act::unlocked()?;
+                let x = &l[pick(&l, a, "text")?];
+                let (t, from) = (x["text"].as_str().unwrap_or(""), a["from"].as_u64().unwrap_or(0) as usize);
+                let part: String = t.chars().skip(from).take(PAGE).collect();
+                let more = (from + PAGE < t.chars().count()).then(|| from + PAGE);
+                act::card("DeskBot", &format!("ghi chú số {}", x["id"]), &part.chars().take(1100).collect::<String>(), "ok");
+                json!({"text": part, "more_from": more})
             }
             "edit" => {
                 let n = pick(&l, &json!({"id": a["id"]}), "text")?;
@@ -263,7 +297,7 @@ pub fn once(at: i64, name: &str, steps: Value) -> Result<(), String> {
 /// the note that answers a question
 pub fn best(q: &str) -> Option<String> {
     let _g = ONE.lock().unwrap();
-    load(NOTES).iter().rev().filter_map(|x| x["text"].as_str().map(|t| (crate::mind::fit(t, q), t))).filter(|x| x.0 > 0.74).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1.to_string())
+    load(NOTES).iter().rev().filter_map(|x| x["text"].as_str().filter(|t| t.len() < 1500).map(|t| (crate::mind::fit(t, q), t))).filter(|x| x.0 > 0.74).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1.to_string())
 }
 
 // ---- by itself ----------------------------------------------------------------------

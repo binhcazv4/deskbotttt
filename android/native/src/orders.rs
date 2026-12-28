@@ -404,6 +404,14 @@ fn single(s: &str, now: i64) -> Option<Order> {
         return Some(Order::Doze);
     }
 
+    // ---- what is said is written down, as long as it takes
+    if some(&["đọc m gõ", "nói m gõ", "nói mà gõ", "gõ theo lời", "gõ lời t", "gõ bằng giọng", "gõ những gì t nói", "đọc cho máy tính gõ", "nói cho máy tính gõ", "nói để máy tính gõ"]) {
+        return tool("self.talk", json!({"action": "write", "to": "pc"}), "");
+    }
+    if whole(&["ghi chép", "chép lời", "ghi lời"]) || some(&["nói m ghi", "đọc m ghi", "nói m chép", "ghi bài giảng", "ghi cuộc họp", "ghi buổi họp", "chép bài giảng", "chép cuộc họp", "chép lời t", "ghi lời t", "ghi những gì t nói", "ghi hết lời", "ghi chép giúp", "ghi chép cho t", "ghi chép hộ", "nói thành chữ", "giọng nói thành chữ"]) {
+        return tool("self.talk", json!({"action": "write", "to": "note"}), "");
+    }
+
     // ---- the computer: "máy tính âm lượng 30", "mở brave trên máy tính"
     if let Some(n) = at(&COMPUTER) {
         let what = about(n);
@@ -939,7 +947,7 @@ fn tell(a: About) -> String {
             }
             Err(e) => format!("Không xem được: {e}"),
         },
-        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, t đang ở đâu, lướt tiktok hộ t, app nào tốn pin, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, dịch cái này, kể chuyện ma, phiên dịch tiếng Anh, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
+        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, t đang ở đâu, lướt tiktok hộ t, ghi chép (nói bao lâu t chép bấy lâu), t đọc m gõ (lên máy tính), app nào tốn pin, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, dịch cái này, kể chuyện ma, phiên dịch tiếng Anh, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
     }
 }
 
@@ -952,6 +960,8 @@ fn result(name: &str, v: &Value) -> String {
             act::card("Máy tính", if name.ends_with("stats") { "tình trạng" } else { "đang mở" }, &text, "ok");
             String::new()
         }
+        // (it says so itself)
+        "self.talk" if !v["writing"].is_null() => String::new(),
         "self.talk" => match v["mics"].as_array() {
             Some(l) => format!("Có: {}. Đang dùng: {}", l.iter().filter_map(Value::as_str).filter_map(|m| m.split_once(": ").map(|m| m.1)).collect::<Vec<_>>().join("; "), v["now"].as_str().and_then(|m| m.split_once(": ")).map_or("", |m| m.1)),
             None => v["mic"].as_str().map_or(String::new(), |m| format!("Rồi, từ giờ nghe bằng {m}")),
@@ -1156,7 +1166,7 @@ fn known(s: &str) -> Option<String> {
 /// what is easier to touch than to say: its eyes, another kind of talk
 pub fn write() {
     let on = roles::now();
-    let mut l = vec![("Nhìn giúp t".to_string(), Order::See("give", String::new()))];
+    let mut l = vec![("Nhìn giúp t".to_string(), Order::See("give", String::new())), ("Ghi chép".to_string(), Order::Tool("self.talk", json!({"action": "write", "to": "note"}), String::new()))];
     if let Some((r, _)) = &on {
         l.insert(0, (format!("Thôi {}", r.vi), Order::Be(None)));
     }
@@ -1277,6 +1287,13 @@ mod tests {
             ("tự lướt 20 giây một lần", tool("self.phone.screen", json!({"action": "auto", "each": 20}))),
             ("Mày thử phát lại cái giọng tao xem nào", tool("self.talk", json!({"action": "replay"}))),
             ("phát lại giọng tao đi", tool("self.talk", json!({"action": "replay"}))),
+            ("ghi chép", tool("self.talk", json!({"action": "write", "to": "note"}))),
+            ("Ghi chép đi", tool("self.talk", json!({"action": "write", "to": "note"}))),
+            ("ghi bài giảng này giúp t", tool("self.talk", json!({"action": "write", "to": "note"}))),
+            ("tao nói mày ghi nhé", tool("self.talk", json!({"action": "write", "to": "note"}))),
+            ("t đọc m gõ", tool("self.talk", json!({"action": "write", "to": "pc"}))),
+            ("đọc cho máy tính gõ", tool("self.talk", json!({"action": "write", "to": "pc"}))),
+            ("ghi lại: gõ lời tựa", tool("self.note", json!({"action": "add", "text": "gõ lời tựa"}))),
             ("đổi mic đi", tool("self.talk", json!({"action": "mic"}))),
             ("dùng mic sau lưng", tool("self.talk", json!({"action": "mic", "which": "back"}))),
             ("đổi sang mic tai nghe", tool("self.talk", json!({"action": "mic", "which": "headset"}))),

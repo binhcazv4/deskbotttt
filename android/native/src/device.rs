@@ -41,11 +41,34 @@ pub fn start() {
     let _ = act::SEEN.set(java::seen);
     let _ = own::CHANGED.set(|| face::send(Cmd::Conf));
     let _ = tools::HANDS.set(Box::new(java::Hands));
-    let _ = act::PEN.set(|to| tell(to.map_or(Ev::Cancel, Ev::Write)));
+    let _ = act::PEN.set(|to| tell(to.map_or(Ev::Cancel, |(to, secs)| Ev::Write(to, secs))));
     let _ = act::TALK.set(|s| tell(Ev::Anew(s.into())));
     let _ = eye::ASK.set(crate::voice::greet);
     let _ = claude::TELL.set(claude::Tell { note: |s| line(&format!("@NOTE {}", s.replace('\n', " "))), aloud });
     let _ = std::thread::Builder::new().name("voice".into()).spawn(move || Voice::new(Phone(tx), rx, OTA, TIMES, sys::now() as u32).run());
+}
+
+/// A recording is heard instead of the microphone, and only written down:
+/// nothing is played and nothing kept
+pub fn trial(file: &str) -> String {
+    let b = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) => return format!("{file}: {e}"),
+    };
+    let pcm: Vec<i16> = b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let secs = pcm.len() / 16000;
+    *audio::INSTEAD.lock().unwrap() = Some(pcm.into());
+    let (tx, rx) = channel();
+    tell(Ev::Write(tx, 8));
+    let _ = std::thread::Builder::new().name("trial".into()).spawn(move || {
+        let t = Instant::now();
+        for s in rx {
+            sys::log(&format!("ear: {:.1} {s}", t.elapsed().as_secs_f32()));
+        }
+        *audio::INSTEAD.lock().unwrap() = None;
+        sys::log(&format!("ear: over after {:.1} s", t.elapsed().as_secs_f32()));
+    });
+    format!("{secs} s; the answer is in the log")
 }
 
 fn line(s: &str) {

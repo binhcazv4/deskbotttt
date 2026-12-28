@@ -59,6 +59,7 @@ Máy chủ (xiaozhi.me, dòng máy và ngôn ngữ do người dùng chọn trê
 - **Đổi kiểu nói chuyện** (`roles.rs`): phiên dịch hai chiều, luyện tiếng Anh, từ vựng, kể chuyện, ru ngủ, đố vui, nối từ, đoán ý nghĩ, nhập vai, cà khịa, tranh luận, phỏng vấn thử, nghe tâm sự, đứng bếp, giảng bài, bói vui. Nói ("luyện tiếng Anh với t"), gõ, hoặc chạm nút dưới ô gõ; "thôi" thì trở lại như cũ, bỏ đó 40 phút cũng tự hết.
 - **Nhớ lần trước** (`chat.rs`): vài câu cuối của lần nói chuyện trước đi kèm lần sau (dưới 2 ngày, không khi máy đang khoá, không có mật khẩu hay số thẻ); hỏi "hôm bữa t nói gì về..." thì nó tìm lại trong 80 câu gần nhất. "Xoá hết các lần nói chuyện đi" là xoá, "đừng nhớ lần trước nữa" là thôi hẳn.
 - **Nghe lại giọng mình** (`self.talk`): "phát lại giọng t" thì loa phát đúng thứ máy chủ nghe được (gói Opus đã gửi đi), để biết nó điếc hay mic dở. Ba câu gần nhất, chỉ nằm trong RAM, hết cuộc nói chuyện là mất. "Đổi mic", "dùng mic sau lưng / tai nghe": khoá `mic_from`, đổi từ câu sau; mic đó bị rút thì điện thoại tự chọn.
+- **Ghi chép** (`scribe.rs`): "ghi chép đi" rồi cứ nói (bài giảng, cuộc họp, ý tưởng), mỗi câu thành chữ, không ai trả lời. Chạm vào nó, nói "dừng ghi", hay im 90 giây là xong; "xoá câu vừa rồi", "xuống dòng" cũng hiểu. Nằm trong ghi chú, vừa nói vừa cất, mất mạng một lát thì tự nối lại; xong thì mời nói chuyện về nó, nhờ Claude trên máy tính tóm tắt, hay đưa sang máy tính. **"T đọc m gõ"**: chữ vào thẳng cửa sổ đang mở trên máy tính (chạm một lần cho phép, đổi cửa sổ thì hỏi lại; không bao giờ bấm Enter).
 - **Bảo nó nghỉ**: "tắt mày đi", "đi ngủ đi", "im đi": nó chào một câu, đóng mic, nằm im nửa tiếng (chạm là dậy). Tắt nhạc, tắt đèn, tắt máy tính thì vẫn là chuyện khác.
 - **Nói thay vì gõ**: nút "Nói" cạnh ô gõ, nói câu nào chữ hiện câu đó; lúc này AI không trả lời và không dùng được công cụ nào.
 
@@ -133,6 +134,7 @@ adb shell dumpsys activity service org.cheip.deskbot/.Brain test event headphone
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test write 12*3         # như thể vừa gõ
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf trace 1       # rồi "test heard": máy chủ gửi về những gì
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test see "$(base64 -w0 a.jpg)" có gì   # máy chủ thấy gì trong ảnh, trả lời nằm trong logcat
+adb shell dumpsys activity service org.cheip.deskbot/.Brain test ear FILE   # máy chủ nghe ra gì từ một bản ghi (16 kHz, 16 bit), không phát gì, không cất gì
 adb shell dumpsys activity service org.cheip.deskbot/.Brain              # trạng thái
 adb shell dumpsys activity service org.cheip.deskbot/.Brain face SPEAKING
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2

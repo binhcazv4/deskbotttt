@@ -5,7 +5,7 @@
 use crate::act::{self, LIT};
 use crate::guard::redact;
 use crate::place::{self, Place, PC};
-use crate::{chat, claude, conf, eye, notes, own, phone, web};
+use crate::{chat, claude, conf, eye, notes, own, phone, scribe, web};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
@@ -145,7 +145,8 @@ fn talk(a: &Value) -> Result<Value, String> {
             wish(Wish::Mic);
             Ok(json!({"mic": mic_name(to), "note": "Từ câu sau nghe bằng mic này. Muốn biết nghe ra sao thì nói một câu rồi bảo phát lại."}))
         }
-        _ => Err("action: end|replay|mics|mic".into()),
+        "write" => scribe::begin(if a["to"] == "pc" { scribe::To::Computer } else { scribe::To::Note }),
+        _ => Err("action: end|replay|mics|mic|write".into()),
     }
 }
 
@@ -179,7 +180,8 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
         "self.phone.torch" => h.act(&json!({"a": "torch", "on": a["on"]})),
         "self.phone.last_result" => Ok(json!({"last": *act::LAST.lock().unwrap()})),
         "self.memory" => memory(a),
-        "self.talk" => talk(a),
+        // (what may have to wait for a touch is not done here)
+        "self.talk" if a["action"] != "write" => talk(a),
         "self.role" => crate::roles::call(a),
         "self.exact" => crate::wits::exact(a),
         _ => return None,
@@ -192,7 +194,7 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
 /// one, the screen's text when the computer can read it, and the windows
 fn look(question: &str) -> Result<Value, String> {
     let mut r = json!({"windows": PC.say("windows")?});
-    let q = if question.is_empty() { "Mô tả ngắn gọn màn hình máy tính này: đang mở gì, có lỗi hay thông báo gì quan trọng." } else { question };
+    let q = if question.is_empty() { "Đây là ảnh màn hình máy tính: đang mở những gì, có lỗi hay thông báo gì không?" } else { question };
     if eye::sees() {
         let shot = PC.raw("screen", b"", 20).and_then(|(j, c)| if c == 0 && !j.is_empty() { Ok(j) } else { Err("không chụp được màn hình máy tính".into()) });
         match shot.and_then(|j| eye::explain(&j, q)) {
@@ -465,6 +467,7 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
         "self.web" => web::call(a),
         "self.brief" => crate::wits::brief(),
         "self.note" => notes::note(a),
+        "self.talk" => talk(a),
         "self.automation" => {
             act::unlocked()?;
             notes::auto(a)
@@ -584,7 +587,7 @@ fn list() -> Vec<Value> {
     v.push(crate::roles::list());
     let (facts, last) = (crate::mind::along(), chat::along());
     v.extend([
-        t("self.talk", "Chính cuộc nói chuyện này. end: người dùng bảo DeskBot tắt, nghỉ, im, đi ngủ, biến đi (\"tắt mày đi\": là nói DeskBot, không phải máy tính); replay: phát lại giọng người dùng để họ tự nghe (back: câu trước đó mấy câu); mics: có những mic nào; mic: đổi mic, mic ngoài thường là back hoặc headset.", json!({"action": one(&["end", "replay", "mics", "mic"]), "which": one(&["auto", "bottom", "back", "headset", "bluetooth"]), "back": {"type": "integer"}}), &["action"]),
+        t("self.talk", "Chính cuộc nói chuyện này. end: người dùng bảo DeskBot tắt, nghỉ, im, đi ngủ, biến đi (\"tắt mày đi\": là nói DeskBot, không phải máy tính); replay: phát lại giọng người dùng để họ tự nghe (back: câu trước đó mấy câu); mics: có những mic nào; mic: đổi mic, mic ngoài thường là back hoặc headset; write: họ muốn nói dài để chép thành chữ (\"ghi chép đi\", ghi bài giảng, cuộc họp, ý tưởng): to=note vào ghi chú, to=pc gõ thẳng vào cửa sổ đang mở trên máy tính (\"t đọc m gõ\").", json!({"action": one(&["end", "replay", "mics", "mic", "write"]), "to": one(&["note", "pc"]), "which": one(&["auto", "bottom", "back", "headset", "bluetooth"]), "back": {"type": "integer"}}), &["action"]),
         t("self.memory", &format!("Trí nhớ lâu dài của DeskBot về người dùng, còn mãi qua các lần nói chuyện. remember: khi họ bảo nhớ, hoặc tự kể một điều đáng nhớ về họ (tên người thân, sở thích, dị ứng, chỗ để đồ, ngày kỷ niệm, thói quen), ghi một câu ngắn, đủ ý; recall: tìm theo text trong đó và trong các lần nói chuyện trước, làm trước khi nói \"không biết\" hay \"không nhớ\"; forget; forget_talks: xoá hết các lần nói chuyện. Đang nhớ: {}.{}", if facts.is_empty() { "chưa có gì" } else { &facts }, if last.is_empty() { String::new() } else { format!(" Lần nói chuyện trước, để nối tiếp cho tự nhiên, đừng tự nhắc lại: {last}.") }), json!({"action": one(&["remember", "recall", "forget", "forget_talks"]), "text": st("điều cần nhớ, hoặc từ để tìm"), "id": {"type": "integer"}}), &["action"]),
         t("self.brief", "Tóm tắt ngày trong một lần gọi: lịch hôm nay và mai, nhắc việc, thời tiết, tin chưa đọc theo người, cuộc gọi nhỡ, pin, báo thức, ngày âm. Dùng khi hỏi \"hôm nay có gì\", \"có gì mới không\", chào buổi sáng.", json!({}), &[]),
         t("self.exact", "Tính cho đúng, đừng tự nhẩm. calc: phép tính, phần trăm, đổi đơn vị trong text (12% của 350000; 5 dặm ra km); to_lunar: ngày âm của date (trống: hôm nay); to_solar: ngày dương sắp tới của day/month âm lịch (Tết: 1/1, rằm tháng 8: 15/8); until: còn bao nhiêu ngày tới date.", json!({"what": one(&["calc", "to_lunar", "to_solar", "until"]), "text": st("phép tính"), "date": st("YYYY-MM-DD"), "day": {"type": "integer"}, "month": {"type": "integer"}}), &["what"]),
@@ -658,7 +661,7 @@ mod tests {
         let _one = conf::alone(dir.to_str().unwrap());
         let l = list();
         let n = json!(l).to_string().len();
-        assert!(n < 19_000 && l.len() <= 32, "{n} bytes, {} tools", l.len());
+        assert!(n < 19_500 && l.len() <= 32, "{n} bytes, {} tools", l.len());
         assert!(l.iter().all(|t| t.to_string().len() < 1500), "{:?}", l.iter().map(|t| t.to_string().len()).max());
         std::fs::remove_dir_all(dir).unwrap();
     }

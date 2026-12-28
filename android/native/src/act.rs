@@ -174,8 +174,9 @@ pub fn ask(a: Ask, limit: Option<Duration>) -> Answer {
 
 // ---- speaking instead of typing ----
 
-/// listen, and send what is said there, sentence by sentence; nobody there: stop
-pub static PEN: OnceLock<fn(Option<Sender<String>>)> = OnceLock::new();
+/// listen, and send what is said there, sentence by sentence, until nobody has
+/// said anything for so many seconds (0: not long); nobody there: stop
+pub static PEN: OnceLock<fn(Option<(Sender<String>, u64)>)> = OnceLock::new();
 /// begin a talk, with a line about it
 pub static TALK: OnceLock<fn(&str)> = OnceLock::new();
 pub fn talk(say: &str) {
@@ -191,7 +192,7 @@ fn write_down(id: String) {
     let Some(pen) = PEN.get() else { return };
     let (tx, rx) = channel();
     *WRITES.lock().unwrap() = id.clone();
-    pen(Some(tx));
+    pen(Some((tx, 0)));
     screen(&format!("@PEN {}", json!({"id": id, "on": true})));
     for s in rx {
         if *WRITES.lock().unwrap() != id {
