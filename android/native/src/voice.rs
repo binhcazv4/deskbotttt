@@ -794,8 +794,10 @@ impl<B: Body> Voice<B> {
                         ("mcp", _) => {
                             // (what a tool does takes its time, and so does what it says to that)
                             waiting = waiting.map(|_| last);
-                            if let Some(p) = self.body.mcp(&m["payload"], &sid) {
-                                send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?;
+                            match self.body.mcp(&m["payload"], &sid) {
+                                Some(p) => send(&mut ws, json!({"session_id": sid, "type": "mcp", "payload": p}))?,
+                                // (Ev::Reply comes, late as it may be)
+                                None => waiting = waiting.map(|_| last + Duration::from_secs(crate::tools::LONG)),
                             }
                         }
                         ("goodbye", _) => return Ok(End::Lost(false)),
@@ -859,7 +861,7 @@ impl<B: Body> Voice<B> {
                     tail = 3;
                 }
             }
-            if waiting.is_some_and(|t| t.elapsed() > self.times.answer) {
+            if waiting.is_some_and(|t| Instant::now().saturating_duration_since(t) > self.times.answer) {
                 return Err("chờ mãi không thấy trả lời".into());
             }
             // nobody there any more: the microphone first, the connection later
@@ -1087,6 +1089,8 @@ mod tests {
         /// it takes its time to say something (five times as fast as in life,
         /// like `mouth`), and the microphone hears it
         room: Option<Arc<Mutex<(bool, ears::Parts)>>>,
+        /// what a tool does takes so long
+        takes: Arc<Mutex<Option<(Duration, Sender<Ev>)>>>,
     }
     struct Loud(usize, Option<Instant>, bool, Arc<Mutex<(bool, ears::Parts)>>);
     impl Loud {
@@ -1145,8 +1149,16 @@ mod tests {
             })
         }
         fn focus(&self, _: bool) {}
-        fn mcp(&self, m: &Value, _: &str) -> Option<Value> {
-            Some(json!({"jsonrpc": "2.0", "id": m["id"], "result": {}}))
+        fn mcp(&self, m: &Value, s: &str) -> Option<Value> {
+            let r = json!({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"text": "xong"}]}});
+            let takes = self.takes.lock().unwrap().clone().filter(|_| m["method"] == "tools/call");
+            let Some((t, tx)) = takes else { return Some(r) };
+            let s = s.to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(t);
+                let _ = tx.send(Ev::Reply(s, r));
+            });
+            None
         }
         fn log(&self, _: &str) {}
     }
@@ -1359,6 +1371,17 @@ mod tests {
         assert!(crate::eye::explain(&j, "màu gì").is_ok());
         let said = log.lock().unwrap().clone();
         assert!(said.contains(&"vision jpeg cái gì đây".into()) && count(&said, "vision jpeg màu gì") == 2 && !said.iter().any(|s| s.starts_with("listen")), "{said:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// longer than any answer may take (3 s here)
+    #[test]
+    fn a_tool_takes_its_time() {
+        let (d, tx, log, dir, _one) = room("tool", crate::mock::Manner { answers: 1, frames: 5, call: Some("{\"name\": \"self.camera.take_photo\"}"), ..Default::default() });
+        *d.takes.lock().unwrap() = Some((Duration::from_millis(4200), tx.clone()));
+        tx.send(Ev::Tap).unwrap();
+        wait("the answer to that", &d, |l| count(l, "SPEAKING") == 1);
+        assert!(log.lock().unwrap().contains(&"used xong".into()) && count(&d.lines.lock().unwrap(), "ERROR") == 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

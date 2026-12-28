@@ -201,7 +201,9 @@ heard() { # name, a line of the pretend server, how often
 	sort $O/mock.txt | uniq -c > $O/state.txt; is "$1" 0
 }
 upon() { for _ in $(seq 60); do top | grep -qE "$1" && return; sleep 0.3; done; return 1; }
-# the first time the phone asks whether it may; that question is the system's own
+# the first time the phone asks whether it may; that question is the system's own.
+# (all of it takes its time on this machine)
+say test conf soon 30
 adb shell input tap $X $Y
 upon GrantPermissions && sleep 2; pic 30-may; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 AT=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')
@@ -217,6 +219,12 @@ heard "the AI is told what is on it" "used .*cái cốc xanh"
 top | grep -q "/.Look" && is "the finder is gone" 0 || is "the finder is gone" 1
 adb shell dumpsys media.camera > $O/camera.txt; [ "$(grep -A1 "^Active Camera Clients" $O/camera.txt | tail -1)" = "[]" ] && grep -q "CONNECT device" $O/camera.txt && is "the camera is closed" 1 || is "the camera is closed" 0
 say face @STOP; wait_for "mood Idle"; sleep 1
+# too long for the server: it is told so, the answer is on the screen then
+say test conf soon 2
+eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"lâu quá"}}'; wait_for "mood Idle"; settled
+adb shell input tap $X $Y; heard "not yet, it is told" "used .*pending"
+asks "then the answer is on the screen" "asks.*Xong.*Hỏi tiếp.*Chép"; pic 32b-late; press Xong
+say face @STOP; wait_for "mood Idle"; wait_card "no card" 20; say test conf soon
 # a touch beside it: no picture
 eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"gì nữa đây"}}'; wait_for "mood Idle"; settled
 adb shell input tap $X $Y; upon "/.Look"; adb shell input keyevent BACK

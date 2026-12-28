@@ -64,12 +64,15 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
             let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
                 let (tx, rx) = channel();
                 let _ = std::thread::Builder::new().name("tool".into()).spawn(move || {
-                    let _ = tx.send(call(&name, &a));
+                    if let (Err(r), true) = (tx.send(call(&name, &a)), eyes) {
+                        eye::late(a["question"].as_str().unwrap_or("Ảnh vừa chụp"), r.0);
+                    }
                 });
                 // (the server does not wait for ever: a touch may take longer)
-                let soon = conf::get("soon").and_then(|s| s.parse().ok()).unwrap_or(if eyes { 26 } else { SOON });
+                let soon = conf::get("soon").and_then(|s| s.parse().ok()).unwrap_or(if eyes { LONG } else { SOON });
                 let r = rx.recv_timeout(Duration::from_secs(soon)).unwrap_or_else(|_| {
-                    Ok(json!({"pending": true, "note": "Chưa xong: đang chờ người dùng chạm trên màn hình, hoặc lệnh còn chạy. Kết quả sẽ hiện trên màn hình. Nói ngắn điều đó, đừng gọi lại; hỏi kết quả thì dùng self.phone.last_result."}))
+                    let then = if eyes { "self.phone.shown" } else { "self.phone.last_result" };
+                    Ok(json!({"pending": true, "note": format!("Chưa xong: đang chờ người dùng chạm trên màn hình, hoặc lệnh còn chạy. Kết quả sẽ hiện trên màn hình. Nói ngắn điều đó, đừng gọi lại; hỏi kết quả thì dùng {then}.")}))
                 });
                 let r = wrap(r);
                 crate::voice::note(format!("làm: {asked} -> {}", r["content"][0]["text"].as_str().unwrap_or("").chars().take(140).collect::<String>()));
@@ -82,6 +85,9 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
 }
 /// seconds before "not done yet"
 const SOON: u64 = 12;
+/// the same for a picture: the first time the phone asks whether it may use the
+/// camera. (voice.rs waits longer than that)
+pub const LONG: u64 = 20;
 
 /// what it was told to remember, and what was said in the talks before
 fn memory(a: &Value) -> Result<Value, String> {

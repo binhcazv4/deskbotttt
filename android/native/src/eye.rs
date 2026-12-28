@@ -224,7 +224,7 @@ pub fn typed(side: &str, q: &str) -> Option<String> {
     match j {
         Ok(j) => {
             keep(Shown::Picture(j.clone()));
-            if side == "give" { picture(&j) } else { asks(&j, (q.into(), q.into())) }
+            if side == "give" { picture(&j) } else { asks(&j, (q.into(), q.into()), None) }
         }
         Err(e) if e.contains("không chụp") => {}
         Err(e) => say(&format!("Không được: {e}")),
@@ -253,18 +253,32 @@ fn picture(j: &[u8]) {
         Answer::Other(t) => (t.clone(), t),
         _ => return,
     };
-    asks(j, q);
+    asks(j, q, None);
+}
+
+/// The AI was told "not yet" meanwhile and has gone on: what it would have been
+/// told is on the screen then
+pub fn late(q: &str, r: Result<Value, String>) {
+    if let (Some((Shown::Picture(j), _)), Some(t)) = (shown(), r.ok().as_ref().and_then(|v| v["seen"].as_str())) {
+        asks(&j, (q.into(), q.into()), Some(t.into()));
+    }
 }
 
 /// (what is shown, what is asked), and the next question about the same picture
-fn asks(j: &[u8], mut q: (String, String)) {
+fn asks(j: &[u8], mut q: (String, String), mut known: Option<String>) {
     loop {
-        act::busy("look");
-        say("Để t nhìn…");
-        let r = explain(j, &q.1);
-        if let Ok(h) = tools::hands() {
-            h.face("READY");
-        }
+        let r = known.take().map_or_else(
+            || {
+                act::busy("look");
+                say("Để t nhìn…");
+                let r = explain(j, &q.1);
+                if let Ok(h) = tools::hands() {
+                    h.face("READY");
+                }
+                r
+            },
+            Ok,
+        );
         match show("Ảnh m vừa đưa", &q.0, r) {
             Some(t) => q = (t.clone(), t),
             None => return,
