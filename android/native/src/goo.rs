@@ -301,7 +301,8 @@ impl Play {
         self.t += dt * self.rate;
         if self.film.round() {
             self.t %= self.film.secs();
-            let k = dt / 0.35;
+            // (feelers are in before it is flat)
+            let k = dt / if self.film == Film::Venom && self.to == 0.0 { 0.16 } else { 0.35 };
             self.on += (self.to - self.on).clamp(-k, k);
             return self.on > 0.0 || self.to > 0.0;
         }
@@ -314,6 +315,12 @@ pub fn shown(all: &[Play], form: &Form) -> Option<Field> {
     let first = all.first()?;
     let (w, h) = first.film.grid();
     let (b, m) = first.film.stage();
+    // from the film's own size to that of the body
+    let k = (form.b.0 / b.0, form.b.1 / b.1);
+    let size = ((b.0 + m.0) * k.0, (b.1 + m.1) * k.1);
+    let at = (form.c.0 - size.0, form.c.1 - size.1);
+    let step = (2.0 * size.0 / (w as f32 - 1.0), 2.0 * size.1 / (h as f32 - 1.0));
+    let most = BAND * k.1;
     let mut sum = vec![0f32; w * h];
     for p in all.iter().filter(|p| p.film.grid() == (w, h)) {
         let many = p.film.frames();
@@ -322,20 +329,23 @@ pub fn shown(all: &[Play], form: &Form) -> Option<Field> {
         let next = if p.film.round() { (n + 1) % many } else { (n + 1).min(many - 1) };
         let (a, c) = (&p.d[n * w * h..][..w * h], &p.d[next * w * h..][..w * h]);
         let amp = p.amp * smooth(p.on);
+        // (feelers grow out of it: less of all of them would be only their tips)
+        let long = (p.film == Film::Venom && p.on < 1.0).then(|| 1.3 * form.b.1 * smooth(p.on));
         for y in 0..h {
             let row = if p.flip.1 { h - 1 - y } else { y } * w;
             for x in 0..w {
                 let i = row + if p.flip.0 { w - 1 - x } else { x };
-                sum[y * w + x] += (mix(a[i] as f32, c[i] as f32, k) - 128.0) * amp;
+                let v = mix(a[i] as f32, c[i] as f32, k) - 128.0;
+                sum[y * w + x] += match long {
+                    Some(l) if v < 0.0 => {
+                        let far = form.far((at.0 + x as f32 * step.0, at.1 + y as f32 * step.1)).0;
+                        (v * p.amp).max((far - l - far.clamp(-most, most)) / (2.0 * most) * 127.0).min(0.0)
+                    }
+                    _ => v * amp,
+                };
             }
         }
     }
-    // from the film's own size to that of the body
-    let k = (form.b.0 / b.0, form.b.1 / b.1);
-    let size = ((b.0 + m.0) * k.0, (b.1 + m.1) * k.1);
-    let at = (form.c.0 - size.0, form.c.1 - size.1);
-    let step = (2.0 * size.0 / (w as f32 - 1.0), 2.0 * size.1 / (h as f32 - 1.0));
-    let most = BAND * k.1;
     // a bubble's corners are not those of the film: until it is nearly full the
     // skin itself is taken over, not how far it is from the form
     if matches!(first.film, Film::Pour | Film::PourLow) {

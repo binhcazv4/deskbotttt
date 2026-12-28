@@ -969,6 +969,8 @@ impl Island {
             let name = FEELS[self.feeling()].name;
             if on && self.dressed() > 0.5 {
                 match self.skin {
+                    // (they stand around the form it has when it has done with jumping)
+                    Skin::Venom if self.wet.melts() => {}
                     Skin::Venom => all.push((Film::Venom, 0.95)),
                     Skin::Slime => all.push((Film::Sag, 0.8)),
                     _ => {}
@@ -1055,7 +1057,40 @@ impl Island {
             let told = Told { t: a.t, long: a.long, talks: a.talks, push: a.push.map(|p| p.x) };
             d.add(props::prop(self.style.0, &h, &told, eyes).grown(hear, h.b));
         }
+        self.seat(&mut d);
         d
+    }
+    /// What stands on its head stands on the skin, wherever that is now: all of
+    /// it together, as high as the skin is left and right
+    fn seat(&self, d: &mut Dress) {
+        let Some(f) = &self.wet.body else { return };
+        let (b, ground) = (wet::form(&self.body()), wet::form(&self.ground()));
+        // (as it is drawn: gl.rs, wet.rs)
+        let off = |x: f32, y: f32| ground.far((x, y)).0.clamp(-f.most, f.most) + f.more((x, y));
+        let (top, half) = (b.c.1 - b.b.1, 0.45 * b.b.0.max(1.0));
+        let low = [-half, half].map(|x| {
+            let (x, mut y) = (b.c.0 + x, top);
+            let mut was = off(x, y);
+            let way = if was < 0.0 { -1.0 } else { 1.0 };
+            for _ in 0..16 {
+                let v = off(x, y + way);
+                if (v < 0.0) != (was < 0.0) {
+                    return y - top + way * was.abs() / (was.abs() + v.abs()).max(1e-3);
+                }
+                (was, y) = (v, y + way);
+            }
+            0.0
+        });
+        // (there is a ceiling)
+        let sky = if self.carried() { self.middle().1 - Self::HEAD.1 / 2.0 } else { Self::stage(&self.place).1 } + 1.5;
+        let free = d.all().map(|q| q.c.1 - reach(q).1).fold(f32::MAX, f32::min) - sky;
+        let low = low.map(|v| v.max(-free.max(0.0)));
+        for q in d.all() {
+            let high = smooth(((b.c.1 - q.c.1) / b.b.1.max(1.0) - 0.25) / 0.35);
+            if high > 0.0 {
+                q.c.1 += high * mix(low[0], low[1], (0.5 + 0.5 * (q.c.0 - b.c.0) / half).clamp(0.0, 1.0));
+            }
+        }
     }
     /// what is a part of it but not the head: drops, the small one
     fn bits(&self) -> Vec<Piece> {
@@ -2658,6 +2693,31 @@ mod tests {
         }
     }
 
+    /// its ears stay on its head, however it jumps, and in a hand
+    #[test]
+    fn ears_stay_on() {
+        for (hand, right) in [(false, true), (false, false), (true, true)] {
+            let mut i = Island::new(Place { right, ..Default::default() });
+            i.turn_into(Skin::Cat);
+            let mut seen = 0;
+            for n in 0..200 {
+                if hand && n > 110 {
+                    let t = (n - 110) as f32 / 60.0;
+                    i.carry(250.0 + 60.0 * (t * 7.0).sin(), 460.0 + 30.0 * (t * 5.0).cos());
+                }
+                i.step(1.0 / 60.0);
+                let (Some(f), true) = (i.wet.body.clone(), i.dressed() > 0.3) else { continue };
+                let g = wet::form(&i.ground());
+                for q in &i.wears(None).with[..2] {
+                    let far = g.far(q.c).0.clamp(-f.most, f.most) + f.more(q.c);
+                    assert!(far < 0.55 * q.b.1 + 0.5, "{hand} {right}, picture {n}: an ear of {:.1} is {far:.1} off its head", q.b.1);
+                    seen += 1;
+                }
+            }
+            assert!(seen > 60, "{seen}");
+        }
+    }
+
     /// how much of the eyes is not on the body, 0..1
     fn beside(i: &Island) -> f32 {
         let (_, l, k) = i.painted();
@@ -3004,11 +3064,16 @@ mod tests {
             i.set(if t < 0.2 { Mood::Idle } else { Mood::Show });
             i.words = (0.4..1.9).contains(&t).then_some((150.0, 60.0));
         })));
-        jobs.push(("become".into(), 3.0, Box::new(|i, t| {
-            if (0.2..0.2 + 1.0 / 61.0).contains(&t) {
-                i.turn_into(Skin::Venom);
-            }
-        })));
+        // (there, and back)
+        for (name, skin) in [("become", Skin::Venom), ("turn", Skin::Cat)] {
+            jobs.push((name.into(), 4.5, Box::new(move |i, t| {
+                for (at, s) in [(0.2, skin), (3.0, Skin::No)] {
+                    if (at..at + 1.0 / 61.0).contains(&t) {
+                        i.turn_into(s);
+                    }
+                }
+            })));
+        }
         if let Ok(only) = std::env::var("ONLY") {
             jobs.retain(|j| only.split(',').any(|o| j.0.starts_with(o)));
         }

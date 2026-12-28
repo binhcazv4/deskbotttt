@@ -289,7 +289,7 @@ pub fn dress(skin: Skin, h: &Head) -> Dress {
                 d.with.push(flow(4.0 * s, pill(mx + x * ex * 1.1 + l * a.sin(), by + y0 * hh - l * 0.5 * a.cos(), 1.15 * s, l, a)));
             }
             let a = 0.4 * w;
-            d.with.push(flow(4.0 * s, pill(side + inn * 3.0 * s, by + 0.2 * hh, 5.0 * s, 1.2 * s, a)));
+            d.with.push(flow(4.0 * s, pill(side + inn * 1.2 * s, by + 0.2 * hh, 6.8 * s, 1.2 * s, a)));
             let (wide, tall) = (ex * 1.12, (3.7 + 2.4 * open) * s);
             let y = y + 0.4 * s;
             d.over.push(ink(MAW, vec![pill(mx, y, wide, tall, 0.0)]));
@@ -497,7 +497,7 @@ impl Dress {
         self.wave *= on;
         self
     }
-    fn all(&mut self) -> impl Iterator<Item = &mut Piece> {
+    pub fn all(&mut self) -> impl Iterator<Item = &mut Piece> {
         let own = self.behind.iter_mut().chain(&mut self.front).flat_map(|l| l.1.iter_mut());
         own.chain(&mut self.with).chain(self.on.iter_mut().chain(&mut self.over).flat_map(|l| l.p.iter_mut()))
     }

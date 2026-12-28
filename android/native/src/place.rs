@@ -84,14 +84,14 @@ fn out() -> bool {
     !CUT.load(std::sync::atomic::Ordering::Relaxed)
 }
 /// For how long the network is the same already. (In a lift, or from one Wi-Fi
-/// to the next, there is none for a moment: no reason to give up)
-fn steady() -> Result<Duration, String> {
+/// to the next, there is none for a moment: no reason to give up before `most`)
+pub fn steady(most: Duration) -> Result<Duration, String> {
     loop {
         let t = CHANGED.lock().unwrap().map_or(Duration::MAX, |t| t.elapsed());
         if out() {
             return Ok(t);
         }
-        if t > BACK {
+        if t > most {
             return Err(format!("{DARK} nên chưa với tới máy nào được"));
         }
         std::thread::sleep(Duration::from_millis(150));
@@ -134,7 +134,7 @@ impl Place {
     /// The connection there is, or a new one. It is looked at before a command
     /// goes out and never after: one that may have started is not sent twice
     fn line(&self) -> Result<Ssh, String> {
-        let same = steady()?;
+        let same = steady(BACK)?;
         let mut l = self.line.lock().unwrap();
         if let Some(s) = l.as_ref().filter(|s| s.alive()) {
             // (heard a moment ago, and over this same network)

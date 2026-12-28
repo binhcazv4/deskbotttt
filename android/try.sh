@@ -52,8 +52,14 @@ fits() { # the live layer is as small as the head: Android gives other apps no t
 	echo "        (live: ${l:-} ${t:-} ${r:-} ${b:-}, pad: ${pl:-} ${pt:-} ${pr:-} ${pb:-})"; is "$1" 0
 }
 one_network() { # the one that stays: the emulator's Wi-Fi goes away now and then, for half a minute
+	local n
 	adb shell svc wifi disable
-	for _ in $(seq 90); do adb shell dumpsys connectivity | grep -q "Active default network: [0-9]" && return; sleep 0.5; done
+	for _ in $(seq 120); do
+		adb shell dumpsys connectivity > $O/net.txt
+		n=$(grep -m1 "Active default network: [0-9]" $O/net.txt | grep -oE "[0-9]+" | tail -1)
+		[ -n "$n" ] && grep -qE "NetworkAgentInfo\{network\{$n\} .*ni\{MOBILE.* CONNECTED" $O/net.txt && { sleep 2; return; }
+		sleep 0.5
+	done
 	echo "        (no network)"
 }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
@@ -149,7 +155,7 @@ elif [ $PART = talk ]; then
 one_network
 adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
 # (just started, its network may not be there yet: it says so, and is asked again)
-grep -aq "DeskBot.*talk: không tới được" $O/log.txt && { echo "        (no network at first)"; wait_for "mood Idle"; adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40; }
+grep -aqE "DeskBot.*talk: không (tới được|có mạng)" $O/log.txt && { echo "        (no network at first)"; wait_for "mood Idle"; adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40; }
 check "a new device shows its code" "mood Speak, feeling attentive.*words true"; pic 13-code
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"

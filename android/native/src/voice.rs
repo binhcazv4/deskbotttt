@@ -358,9 +358,19 @@ fn open(url: &str, token: &str) -> Result<Link, String> {
     Ok(Link::Ready(Box::new(ws), hello["session_id"].as_str().unwrap_or("").to_string(), rate))
 }
 
+/// A network that came a moment ago is not ready at once, and one that went a
+/// moment ago comes back: once more then. (What is said meanwhile is kept)
+fn connect(ota: &str) -> Result<Link, String> {
+    let r = there(ota);
+    if r.is_err() && crate::place::steady(Duration::from_secs(6)).is_ok_and(|t| t < Duration::from_secs(8)) {
+        std::thread::sleep(Duration::from_millis(900));
+        return there(ota);
+    }
+    r
+}
 /// Straight there with what the server said last time; asks again when that
 /// does not work any more
-fn connect(ota: &str) -> Result<Link, String> {
+fn there(ota: &str) -> Result<Link, String> {
     if let (Some(url), Some(token), true) = (conf::get("ws_url"), conf::get("ws_token"), conf::get("ws_from").as_deref() == Some(ota)) {
         if let Ok(l) = open(&url, &token) {
             return Ok(l);
