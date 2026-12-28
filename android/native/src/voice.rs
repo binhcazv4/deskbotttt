@@ -89,8 +89,8 @@ impl Out for Hush {
         self.ended = true;
     }
     fn over(&self) -> bool {
-        const AFTER: f32 = if cfg!(test) { 0.05 } else { 2.5 };
-        self.ended && self.since.is_none_or(|t| t.elapsed().as_secs_f32() > self.n as f32 / self.rate as f32 + AFTER)
+        let after = if cfg!(test) { 0.05 } else { 2.5 * crate::own::num("stay") as f32 };
+        self.ended && self.since.is_none_or(|t| t.elapsed().as_secs_f32() > self.n as f32 / self.rate as f32 + after)
     }
 }
 

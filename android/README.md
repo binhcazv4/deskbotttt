@@ -18,6 +18,7 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
 | `hints` 0-2 | tự để ý rồi nhắc bằng chữ, không ra tiếng (mặc định 1, nhiều nhất 10 lần một ngày), xem "Tự để ý" |
 | `voice` 0-1 | trả lời ra tiếng (1) hay chỉ hiện chữ (0); câu gõ thì luôn chỉ hiện chữ |
+| `stay` 1-6 | chữ trong bong bóng ở lại lâu gấp mấy lần (mặc định 1) |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
 | `lively` 0-2 | lúc rảnh nghịch nhiều hay ít (1: một hai phút một trò, vẫn nhỏ; 2: liên tục) |

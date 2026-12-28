@@ -1494,7 +1494,7 @@ impl Face {
         self.say(t);
         self.offer = offer.map(|o| (o.0, now()));
         // (what may be touched stays a little longer)
-        self.calm_at = now() + ((t.chars().count() as i64 * 75).clamp(4000, 15_000) + if offer.is_some() { 3500 } else { 0 }) * MS;
+        self.calm_at = now() + ((t.chars().count() as i64 * 75).clamp(4000, 15_000) + if offer.is_some() { 3500 } else { 0 }) * own::num("stay") as i64 * MS;
     }
 
     // ---- the finger ----------------------------------------------------------------

@@ -53,7 +53,7 @@ fits() { # the live layer is as small as the head: Android gives other apps no t
 }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
 # the cards (Card.java)
-tool() { adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
+tool() { N=$(grep -ac "DeskBot.*tool: " $O/log.txt); adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
 card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
 wait_card() { for _ in $(seq "${2:-60}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
 asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
@@ -96,7 +96,7 @@ adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
 # (it hears nothing at all, and a tap takes its time here)
 conf zeros ok; conf hold 1500; conf sass 0; conf random 0
 # (the answers are what is looked at here, however long the emulator takes)
-conf soon 40
+conf soon 40; conf stay 6
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow
 wait_for "book [0-9]" 60
 adb shell input keyevent HOME; sleep 2
