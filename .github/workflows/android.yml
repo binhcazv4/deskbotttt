@@ -47,7 +47,7 @@ jobs:
           workspaces: android/native
           key: ace6-test-arm
           cache-on-failure: true
-      - run: cargo test --manifest-path android/native/Cargo.toml --lib -- goo:: wet:: goo_films:: island::
+      - run: "cargo test --manifest-path android/native/Cargo.toml --lib -- goo:: wet:: island:: skins::"
 
   build:
     runs-on: ubuntu-24.04
