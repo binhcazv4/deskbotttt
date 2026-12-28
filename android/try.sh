@@ -98,7 +98,8 @@ chmod +x out/mock
 # (how often it wants a code, how often it answers, how long: the emulator is slow)
 MOCK=
 if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!; fi
-if [ $PART = hands ]; then out/mock 10.0.2.2 0 1 200 > $O/mock.txt 2>&1 & MOCK=$!; fi
+voice() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 1 200 >> $O/mock.txt 2>&1 & MOCK=$!; }
+[ $PART = hands ] && voice
 adb install -r -g out/DeskBot.apk || exit 1
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 wait_for "island" 60
@@ -334,7 +335,14 @@ say "test event notice '{\"app\":\"Zalo\",\"title\":\"Lan\",\"text\":\"mai 8h c�
 soon "a date in a message: it offers to remind" "mood Speak, feeling curious.*offers [1-9]"; pic 12-offer; sleep 1; settled
 adb shell input tap $X $Y; soon "a touch takes it" "mood Speak, feeling attentive.*words true, offers 0"; pic 12b-taken
 wait_for "mood Idle" 40
-adb shell "input tap $X $Y; input tap $X $Y"; asks "two taps: a field to type in" "field.*Gửi"; keys "and a keyboard"; pic 12c-write
+# (each tap is a program that starts first: on a slow emulator the second one comes
+# too late, and it is a talk. That one is ended, and the server has its answer again)
+for _ in 1 2 3 4 5; do
+	adb shell "input tap $X $Y & sleep 0.12; input tap $X $Y; wait"
+	for _ in $(seq 10); do card | grep -qE "field.*Gửi" && break 2; sleep 0.3; done
+	echo "        (two single ones)"; say face @STOP; wait_for "mood Idle"; voice; sleep 2; settled
+done
+asks "two taps: a field to type in" "field.*Gửi"; keys "and a keyboard"; pic 12c-write
 press Thôi; wait_card "no card" 20; check "and away with it" "no card"; say face @STOP; wait_for "mood Idle"
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!

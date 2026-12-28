@@ -8,6 +8,7 @@ use crate::feel;
 use crate::pet::Deed;
 use crate::scenes;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// the server's 21 names, and the faces that go with each
 const POOLS: [(&str, &[&str]); 21] = [
@@ -424,10 +425,102 @@ pub fn wanted(text: &str) -> Option<Wish> {
     if known(&PLAY, text).is_some() {
         return Some(Wish::Play);
     }
+    // "khóc đi", "nháy mắt cái coi"
+    if let Some(l) = told(text) {
+        return next(l);
+    }
     // "làm mặt khinh bỉ đi", "diễn cảnh bắn pháo hoa", "làm trò xếp gạch đi"
     let t = text.to_lowercase();
-    let from = ["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "biểu cảm", "diễn cảnh", "làm cảnh", "làm trò", "diễn", "làm động tác"].iter().find_map(|w| t.find(w).map(|a| a + w.len()))?;
-    feel::named_in(&t[from..]).map(Wish::Face)
+    let after = |l: &[&str]| l.iter().find_map(|w| t.find(w).filter(|a| !t[..*a].contains("đừng")).map(|a| a + w.len()));
+    if let Some(from) = after(&["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "trưng mặt", "biểu cảm", "giả vờ", "giả bộ"]) {
+        return feel::named_in(&t[from..]).map(Wish::Face).or_else(|| next(mood(&t[from..])?));
+    }
+    // (written without any accent)
+    if let Some(from) = t.is_ascii().then(|| after(&["lam mat", "lam cai mat", "bieu cam"])).flatten() {
+        return next(mood(&t[from..])?);
+    }
+    feel::named_in(&t[after(&["diễn cảnh", "làm cảnh", "làm trò", "diễn", "làm động tác"])?..]).map(Wish::Face)
+}
+
+/// What the plain words for a face mean. (Two words first: "buồn ngủ" is not
+/// "buồn")
+const MOODS: [Row; 33] = [
+    (&["buồn ngủ", "ngái ngủ", "mệt", "mệt mỏi", "uể oải", "đuối", "thiếu ngủ"], &["sleepy", "yawning", "exhausted", "nodoff"]),
+    (&["buồn cười", "cười xỉu", "cười to", "cười lớn", "cười bò"], &["laughing", "rofl", "cackling", "puddle"]),
+    (&["ngạc nhiên", "bất ngờ", "hết hồn", "giật mình", "sốc", "há hốc", "kinh ngạc"], &["surprised", "shocked", "amazed", "startled", "mindblown"]),
+    (&["suy nghĩ", "nghĩ", "trầm tư", "đăm chiêu", "tính toán"], &["thinking", "wondering", "calculating", "pondering"]),
+    (&["nghi ngờ", "nghi", "đa nghi", "không tin"], &["suspicious", "skeptical", "doubtful"]),
+    (&["xấu hổ", "mắc cỡ", "ngại", "ngại ngùng", "thẹn", "e thẹn", "ngượng", "đỏ mặt"], &["blushing", "shy", "embarrassed", "blushlines"]),
+    (&["dễ thương", "cute", "đáng yêu", "nũng", "năn nỉ", "tội nghiệp", "cún con"], &["pleading", "puppy", "cuddly", "coaxing", "glittery"]),
+    (&["lạnh lùng", "ngầu", "cool", "chất", "bảnh"], &["cool", "shades", "confident"]),
+    (&["lo lắng", "lo", "hồi hộp", "bồn chồn"], &["nervous", "worried", "coldsweat"]),
+    (&["tự hào", "hãnh diện", "đắc ý", "tự tin"], &["proud", "confident", "victorious", "crowned"]),
+    (&["quyết tâm", "nghiêm túc", "nghiêm", "tập trung"], &["determined", "focused", "saluting"]),
+    (&["hạnh phúc", "vui", "vui vẻ", "hớn hở", "sướng", "tươi", "tươi tỉnh", "phấn khởi"], &["happy", "beaming", "gleeful", "overjoyed", "cheerful"]),
+    (&["cười", "cười mỉm", "mỉm cười"], &["smiling", "laughing", "giggling", "gleeful"]),
+    (&["khóc", "mếu", "khóc nhè", "khóc lóc"], &["crying", "sobbing", "teetee", "whimper", "teary"]),
+    (&["cô đơn", "buồn", "sầu", "rầu", "rầu rĩ", "thất vọng", "ỉu xìu"], &["sad", "gloomy", "lonely", "disappointed", "raining"]),
+    (&["dỗi", "hờn", "phụng phịu", "hờn dỗi", "giận dỗi"], &["pouting", "sulky", "turnaway"]),
+    (&["giận", "giận dữ", "tức", "tức giận", "cáu", "bực", "bực mình", "cọc", "điên", "điên tiết", "hung dữ", "dữ"], &["angry", "furious", "grumpy", "raging", "stomping", "ablaze", "gritting"]),
+    (&["khinh", "khinh khỉnh", "chảnh", "kiêu", "vênh", "coi thường"], &["contempt", "smug", "eyeroll", "sizeup"]),
+    (&["gian", "gian xảo", "nham hiểm", "mưu mô", "đểu", "đểu cáng", "xảo quyệt"], &["scheming", "mischievous", "devilish", "sneer"]),
+    (&["láo", "mất dạy", "trêu", "chọc quê", "nhây", "nhoi", "khùng"], &["teasing", "silly", "mischievous", "wiggling"]),
+    (&["sợ", "sợ hãi", "hoảng", "hoảng hốt", "hoảng sợ", "run"], &["scared", "terrified", "panicked", "trembling", "cowering"]),
+    (&["ngơ", "ngơ ngác", "ngáo", "đơ", "ngu", "khờ", "ngố", "hoang mang", "bối rối"], &["confused", "puzzled", "speechless", "crosseyed", "laggy"]),
+    (&["chán", "chán đời", "chán nản", "chán chường"], &["bored", "whatever", "flopping", "deflating"]),
+    (&["đói", "thèm", "thèm ăn", "ngon"], &["hungry", "delicious", "munching"]),
+    (&["say", "phê", "say rượu", "say xỉn", "chóng mặt"], &["tipsy", "dizzy", "hypnotized"]),
+    (&["chết", "toang", "hết cứu"], &["dead", "playdead", "soulout", "flatline"]),
+    (&["lạnh", "rét", "cóng"], &["cold", "icebound", "trembling"]),
+    (&["nóng", "nóng nực"], &["hot", "sweating", "melting"]),
+    (&["yêu", "thương", "si mê", "mê", "mê mẩn", "tình", "tình tứ"], &["loving", "adoring", "heartbeat", "cupid"]),
+    (&["ghê", "gớm", "ghê tởm", "kinh tởm", "tởm"], &["disgusted", "queasy"]),
+    (&["ngoan", "hiền", "ngây thơ", "vô tội"], &["innocent", "haloed", "smiling"]),
+    (&["bình yên", "thư giãn", "thoải mái", "chill"], &["relaxed", "zen", "content"]),
+    (&["ngủ"], &["asleep", "snoring", "nightcap"]),
+];
+/// Told to do it, and nothing else is said: "khóc đi", "nháy mắt cái coi"
+const DEEDS: [Row; 19] = [
+    (&["cười", "cười to"], &["laughing", "giggling", "gleeful", "cackling", "beaming"]),
+    (&["khóc", "khóc nhè"], &["crying", "sobbing", "teetee", "whimper"]),
+    (&["giận", "nổi giận", "nổi điên"], &["angry", "raging", "ablaze", "stomping"]),
+    (&["dỗi"], &["sulky", "turnaway", "pouting"]),
+    (&["hôn", "hun", "hôn gió", "chu mỏ"], &["smooching", "kissy"]),
+    (&["nháy mắt", "đá lông nheo"], &["winking"]),
+    (&["lè lưỡi", "trêu"], &["teasing", "silly"]),
+    (&["thả tim", "bắn tim"], &["loveshot", "heartbeat"]),
+    (&["gật", "gật đầu"], &["agreeing"]),
+    (&["lắc đầu"], &["refusing"]),
+    (&["lắc mông", "nhảy múa", "nhảy nhót"], &["wiggling", "dancing", "moonwalk"]),
+    (&["nhảy", "nhảy lên"], &["leaping", "trampoline", "boinging"]),
+    (&["ngáp"], &["yawning"]),
+    (&["hắt xì", "hắt hơi"], &["sneeze"]),
+    (&["liếc", "lườm"], &["sideeye", "sidelong", "stern"]),
+    (&["trợn mắt"], &["eyepop", "eyeroll"]),
+    (&["chết", "giả chết"], &["playdead", "dead"]),
+    (&["vỗ tay"], &["slowclap"]),
+    (&["chào", "vẫy tay"], &["greeting", "saluting"]),
+];
+fn mood(text: &str) -> Option<&'static [&'static str]> {
+    known(&MOODS, text).or_else(|| {
+        let t = format!(" {} ", text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+        MOODS.iter().filter(|_| t.is_ascii()).find(|r| r.0.iter().any(|w| t.contains(&format!(" {} ", crate::vi::fold(w))))).map(|r| r.1)
+    })
+}
+fn told(text: &str) -> Option<&'static [&'static str]> {
+    let t = text.to_lowercase();
+    let mut w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let all = w.len();
+    while w.last().is_some_and(|w| ["đi", "coi", "xem", "nào", "cái", "thử", "cho", "t", "tao", "với", "nha", "phát", "một", "1", "di"].contains(w)) {
+        w.pop();
+    }
+    let t = w.join(" ");
+    DEEDS.iter().filter(|_| w.len() < all).find(|r| r.0.iter().any(|w| *w == t || t.is_ascii() && crate::vi::fold(w) == t)).map(|r| r.1)
+}
+/// one of them, each time another
+fn next(l: &[&str]) -> Option<Wish> {
+    static TURN: AtomicUsize = AtomicUsize::new(0);
+    feel::find(l[TURN.fetch_add(1, Ordering::Relaxed) % l.len()]).map(Wish::Face)
 }
 
 type Row = (&'static [&'static str], &'static [&'static str]);
@@ -498,8 +591,41 @@ mod tests {
         for s in ["t mất đồ rồi", "sau này tính", "mặt trời", "ok", "", "làm mặt", "mắt t đau quá"] {
             assert_eq!(name(s), None, "{s}");
         }
-        for (w, n) in &EYES {
+        for (w, n) in EYES.iter().chain(&MOODS).chain(&DEEDS) {
             assert!(w.iter().all(|w| *w == w.to_lowercase()) && n.iter().all(|n| feel::find(n).is_some()), "{n:?}");
+        }
+    }
+
+    #[test]
+    fn told_to_make_a_face() {
+        let face = |s: &str| wanted(s).map(|w| if let Wish::Face(n) = w { FEELS[n].name } else { "?" });
+        for (s, one_of) in [
+            ("làm mặt giận đi", "angry furious grumpy raging stomping ablaze gritting"),
+            ("Làm mặt buồn ngủ coi.", "sleepy yawning exhausted nodoff"),
+            ("làm cái mặt buồn xem nào", "sad gloomy lonely disappointed raining"),
+            ("làm mặt ngầu", "cool shades confident"),
+            ("lam mat ngac nhien di", "surprised shocked amazed startled mindblown"),
+            ("làm mặt khinh bỉ đi", "contempt"),
+            ("giả vờ khóc đi", "crying sobbing teetee whimper teary"),
+            ("Khóc đi!", "crying sobbing teetee whimper"),
+            ("cười cái coi", "laughing giggling gleeful cackling beaming"),
+            ("nháy mắt cái", "winking"),
+            ("nhay mat di", "winking"),
+            ("bắn tim đi", "loveshot heartbeat"),
+            ("giả chết đi", "playdead dead"),
+            ("diễn cảnh bắn pháo hoa", "fireworks"),
+        ] {
+            for _ in 0..7 {
+                let n = face(s).unwrap_or("nothing");
+                assert!(one_of.split(' ').any(|o| o == n), "{s}: {n}");
+            }
+        }
+        // each time another one
+        let l: BTreeSet<&str> = (0..14).filter_map(|_| face("làm mặt giận đi")).collect();
+        assert!(l.len() > 2, "{l:?}");
+        // not meant for it, or not wanted
+        for s in ["đừng làm mặt giận nữa", "khóc", "đừng khóc đi", "diễn viên này yêu ai", "nó cười đi ra ngoài rồi", "mai đi chơi", "chào", "ngủ đi", "tắt đi"] {
+            assert!(face(s).is_none(), "{s}: {:?}", face(s));
         }
     }
 
