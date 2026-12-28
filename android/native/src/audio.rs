@@ -1,5 +1,6 @@
 //! The phone's microphone and loudspeaker (AAudio), each open only while it is
 //! used, each in a thread of its own.
+use crate::ears::{parts, Parts};
 use crate::sys::log;
 use crate::voice::{level, Ev, Flow, Out, Take, FRAME};
 use std::collections::VecDeque;
@@ -177,8 +178,8 @@ struct Shared {
     /// enough, be quiet at once
     hush: AtomicBool,
     over: AtomicBool,
-    /// how loud is what is heard right now, an f32
-    loud: AtomicU32,
+    /// how loud each part of the sound was since somebody asked, and is now
+    out: Mutex<(Parts, Parts)>,
     /// quieter: somebody may be talking
     duck: AtomicBool,
 }
@@ -191,7 +192,7 @@ impl Speaker {
         let t = Instant::now();
         let s = Stream::open(false, rate).map_err(|e| format!("loa: {}", text(e)))?;
         log(&format!("speaker: open in {} ms", t.elapsed().as_millis()));
-        let shared = Arc::new(Shared { flow: Mutex::new(Flow::new(rate)), news: Condvar::new(), hush: AtomicBool::new(false), over: AtomicBool::new(false), loud: AtomicU32::new(0), duck: AtomicBool::new(false) });
+        let shared = Arc::new(Shared { flow: Mutex::new(Flow::new(rate)), news: Condvar::new(), hush: AtomicBool::new(false), over: AtomicBool::new(false), out: Mutex::default(), duck: AtomicBool::new(false) });
         let mine = shared.clone();
         std::thread::Builder::new()
             .name("speaker".into())
@@ -217,8 +218,10 @@ impl Out for Speaker {
     fn over(&self) -> bool {
         self.0.over.load(Ordering::Acquire)
     }
-    fn loud(&self) -> f32 {
-        f32::from_bits(self.0.loud.load(Ordering::Relaxed))
+    fn loud(&self) -> Parts {
+        let mut o = self.0.out.lock().unwrap();
+        let now = o.1;
+        std::mem::replace(&mut o.0, now)
     }
     fn duck(&mut self, on: bool) {
         self.0.duck.store(on, Ordering::Relaxed);
@@ -239,16 +242,21 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
     let (mut sent, mut lost) = (0i64, 0);
     // how loud each block is, and where it ends: the eyes move when it is
     // heard, not when it is written
-    let mut blocks: VecDeque<(i64, i32, f32)> = VecDeque::new();
+    let mut blocks: VecDeque<(i64, i32, Parts)> = VecDeque::new();
     let mut gain = 1f32;
-    let eyes = |out: &Option<Stream>, b: &mut VecDeque<(i64, i32, f32)>| {
+    let eyes = |out: &Option<Stream>, b: &mut VecDeque<(i64, i32, Parts)>| {
         let at = out.as_ref().map_or(i64::MAX, |o| o.heard());
+        let mut o = s.out.lock().unwrap();
+        let mut most = |p: &Parts| o.0.iter_mut().zip(p).for_each(|(a, b)| *a = a.max(*b));
         while b.len() > 1 && b[0].0 <= at {
+            most(&b[0].2);
             b.pop_front();
         }
         if let Some(b) = b.front() {
+            most(&b.2);
+            o.1 = if b.0 > at { b.2 } else { Parts::default() };
+            drop(o);
             loud(b.1);
-            s.loud.store(if b.0 > at { b.2 } else { 0.0 }.to_bits(), Ordering::Relaxed);
         }
     };
     loop {
@@ -299,7 +307,7 @@ fn play(first: Stream, rate: u32, s: &Shared, loud: impl Fn(i32)) {
         }
         if n > 0 {
             sent += n as i64;
-            blocks.push_back((sent, level(&buf[..n]), crate::ears::rms(&buf[..n])));
+            blocks.push_back((sent, level(&buf[..n]), parts(&buf[..n], rate)));
         }
         eyes(&out, &mut blocks);
     }

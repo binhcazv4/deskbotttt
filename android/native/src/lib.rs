@@ -160,7 +160,7 @@ mod native {
     }
 
     /// for tests and for android/pair, over adb: "way auto|gpu|off", "life 0..2 seed",
-    /// "conf name [value]", "key" (the public one), "reach", "tool name {..}", "event name", "write [text]", "stat"
+    /// "conf name [value]", "key" (the public one), "reach", "tool name {..}", "see base64 [question]", "event name", "write [text]", "stat"
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_test(mut env: JNIEnv, _: JClass, s: JString) -> jstring {
         let s = java::text(&mut env, &s);
@@ -195,6 +195,12 @@ mod native {
                 let m = serde_json::json!({"id": 1, "method": "tools/call", "params": {"name": n, "arguments": serde_json::from_str::<serde_json::Value>(&a).unwrap_or_default()}});
                 tools::handle(&m, |r| sys::log(&format!("tool: {}", r["result"]))).map_or("asked; the answer is in the log".into(), |r| r["result"].to_string())
             }
+            // (a picture for the voice server's eyes, nothing is shown or said)
+            (Some("see"), Some(j)) => {
+                let (j, q) = (crate::ssh::unb64(j).unwrap_or_default(), w.collect::<Vec<_>>().join(" "));
+                let _ = std::thread::Builder::new().name("see".into()).spawn(move || sys::log(&format!("see: {:?}", crate::eye::explain(&j, &q))));
+                "asked; the answer is in the log".into()
+            }
             (Some("heard"), _) => crate::voice::heard(),
             // (as if it had happened: "event headphones", "event notice {..}")
             (Some("event"), Some(_)) => {
@@ -212,7 +218,7 @@ mod native {
                 send(Cmd::Stat(tx));
                 rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_else(|_| "no answer from the face".into())
             }
-            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, event name, write [text], heard, stat".into(),
+            _ => "way auto|gpu|off, life 0..2 [seed], conf name [value], key, reach, tool name {..}, see base64 [question], event name, write [text], heard, stat".into(),
         };
         env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
     }

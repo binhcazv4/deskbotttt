@@ -218,7 +218,7 @@ final class Card {
         boolean choose = !write && opts != null && opts.length() > 0;
         String text = j.optString("text");
         if (choose) box.addView(tall(words(text, 15, WHITE, 0), 0.2f), under());
-        else if (!text.isEmpty()) block(text, 14, 0.34f);
+        else if (!text.isEmpty()) block(text, 14, 0.34f, !j.optString("more").isEmpty());
         String note = j.optString("note");
         if (!note.isEmpty()) box.addView(words(note, 13, WARN, 8));
         LinearLayout row = row();
@@ -386,7 +386,7 @@ final class Card {
         what.setMaxLines(2);
         what.setEllipsize(android.text.TextUtils.TruncateAt.END);
         box.addView(what);
-        output = block("", 12, 0.26f);
+        output = block("", 12, 0.26f, false);
         LinearLayout row = row();
         if (runs) row.addView(pill("Dừng", RED, WHITE, () -> say(j, "r", "stop", "place", j.optString("place"))), wide(1));
         row.addView(pill("Ẩn", BLOCK, WHITE, () -> {
@@ -432,12 +432,12 @@ final class Card {
         }
     }
 
-    /** a command, or what came out of it */
-    private ScrollView block(String s, float size, float most) {
+    /** a command, or what came out of it; prose: something to read */
+    private ScrollView block(String s, float size, float most, boolean prose) {
         TextView t = new TextView(c);
         t.setText(s);
-        t.setTypeface(Typeface.MONOSPACE);
-        t.setTextSize(size);
+        if (!prose) t.setTypeface(Typeface.MONOSPACE);
+        t.setTextSize(prose ? size + 2 : size);
         t.setTextColor(WHITE);
         t.setPadding(px(14), px(11), px(14), px(11));
         ScrollView v = tall(t, most);

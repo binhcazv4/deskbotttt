@@ -44,7 +44,7 @@ Lúc rảnh, mắt là ảnh vẽ sẵn một lần bằng GPU rồi giao cho h�
 
 Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có khử ồn và khử tiếng loa của máy. Đổi bằng cài đặt `mic`: `clean` (mặc định) hoặc `raw`. Nơi ồn thì giữ ngón tay để nói rồi thả.
 
-**Nói chen** (`ears.rs`): đang nói thì micro vẫn mở, nhưng không gửi gì đi. Máy học xem tiếng loa lọt vào micro bao nhiêu (học lại khi đổi âm lượng hay tai nghe), nghe thấy ai nói to hơn mức đó thì nhỏ tiếng trước, người ta nói tiếp thì im hẳn và gửi luôn từ chữ đầu tiên. Lỡ nhầm (không ai nói, hoặc nghe lại chính lời mình) thì lần sau khó tính hơn. Chạm vẫn ngắt được như cũ.
+**Nói chen** (`ears.rs`): đang nói thì micro vẫn mở, nhưng không gửi gì đi. Máy học xem tiếng loa lọt vào micro bao nhiêu, riêng từng dải âm (học lại khi đổi âm lượng hay tai nghe), nghe thấy ai nói to hơn mức đó thì nhỏ tiếng trước, người ta nói tiếp thì im hẳn và gửi luôn từ chữ đầu tiên. Lỡ nhầm (không ai nói, hoặc nghe lại chính lời mình) thì lần sau khó tính hơn. Tiếng xe, quạt, còi kêu đều đều thì bỏ qua. Chạm vẫn ngắt được như cũ. Không thích thì "đừng nghe lúc đang nói nữa".
 
 **Tạm biệt**: "thôi t đi ngủ đây", "ok cảm ơn" thì nó chào rồi nghỉ, không chờ nghe tiếp.
 
@@ -57,7 +57,7 @@ Máy chủ (xiaozhi.me, dòng máy và ngôn ngữ do người dùng chọn trê
 - **Mắt** (`eye.rs`, `Look.java`): "nhìn cái này đi", "đọc hộ t tờ này", "dịch cái menu": khung ngắm nhỏ hiện lên, rõ nét và tay yên thì tự chụp, chạm thì chụp ngay, chạm ra ngoài thì thôi. Lần đầu Android hỏi quyền camera. Ảnh gửi có mã hoá, không lưu lại. Nhìn màn hình điện thoại và màn hình máy tính cũng đi đường này.
 - **Chia sẻ** (`Share.java`): trong app bất kỳ bấm Chia sẻ rồi chọn DeskBot (ảnh hoặc chữ), hoặc bôi đen chữ rồi chọn "Hỏi DeskBot": nói chuyện về nó, đọc chữ, dịch, giải bài, ghi lại, đặt nhắc, đưa sang máy tính. Nó nhớ thứ đó 30 phút cho câu hỏi sau. Chữ chỉ được đưa cho AI khi người dùng hỏi tới bằng giọng.
 - **Đổi kiểu nói chuyện** (`roles.rs`): phiên dịch hai chiều, luyện tiếng Anh, từ vựng, kể chuyện, ru ngủ, đố vui, nối từ, đoán ý nghĩ, nhập vai, cà khịa, tranh luận, phỏng vấn thử, nghe tâm sự, đứng bếp, giảng bài, bói vui. Nói ("luyện tiếng Anh với t"), gõ, hoặc chạm nút dưới ô gõ; "thôi" thì trở lại như cũ, bỏ đó 40 phút cũng tự hết.
-- **Nhớ lần trước** (`chat.rs`): vài câu cuối của lần nói chuyện trước đi kèm lần sau (dưới 2 ngày, không khi máy đang khoá, không có mật khẩu hay số thẻ); hỏi "hôm bữa t nói gì về..." thì nó tìm lại trong 80 câu gần nhất. "Xoá hết các lần nói chuyện đi" là xoá.
+- **Nhớ lần trước** (`chat.rs`): vài câu cuối của lần nói chuyện trước đi kèm lần sau (dưới 2 ngày, không khi máy đang khoá, không có mật khẩu hay số thẻ); hỏi "hôm bữa t nói gì về..." thì nó tìm lại trong 80 câu gần nhất. "Xoá hết các lần nói chuyện đi" là xoá, "đừng nhớ lần trước nữa" là thôi hẳn.
 - **Nói thay vì gõ**: nút "Nói" cạnh ô gõ, nói câu nào chữ hiện câu đó; lúc này AI không trả lời và không dùng được công cụ nào.
 
 ## Tự để ý
@@ -128,6 +128,7 @@ cd android/native && cargo test        # có cả thử với sshd thật, bỏ 
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test event headphones   # như thể vừa có chuyện đó
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test write 12*3         # như thể vừa gõ
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf trace 1       # rồi "test heard": máy chủ gửi về những gì
+adb shell dumpsys activity service org.cheip.deskbot/.Brain test see "$(base64 -w0 a.jpg)" có gì   # máy chủ thấy gì trong ảnh, trả lời nằm trong logcat
 adb shell dumpsys activity service org.cheip.deskbot/.Brain              # trạng thái
 adb shell dumpsys activity service org.cheip.deskbot/.Brain face SPEAKING
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2

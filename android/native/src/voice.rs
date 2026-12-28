@@ -78,9 +78,9 @@ pub trait Out {
     fn end(&mut self);
     /// all of it was heard
     fn over(&self) -> bool;
-    /// how loud is what is heard right now (as ears::rms)
-    fn loud(&self) -> f32 {
-        0.0
+    /// how loud each part of it was since the last time this was asked
+    fn loud(&self) -> ears::Parts {
+        ears::Parts::default()
     }
     /// quieter: somebody may be talking
     fn duck(&mut self, _on: bool) {}
@@ -488,7 +488,7 @@ enum End {
 
 impl<B: Body> Voice<B> {
     pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
-        let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(2.6);
+        let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(ears::MARGIN);
         Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, pen: None, hint: String::new(), later: None }
     }
 
@@ -889,7 +889,7 @@ impl<B: Body> Voice<B> {
                 match e {
                     Ev::Mic(n, mut f) if n == self.n && open => {
                         if let Some(o) = out.as_mut().filter(|_| talk && self.on) {
-                            let h = self.ears.hear(&f, o.loud());
+                            let h = self.ears.hear(&f, &o.loud());
                             o.duck(h != Heard::Nobody);
                             if h != Heard::Somebody {
                                 continue;
@@ -1086,9 +1086,9 @@ mod tests {
         user: Arc<Mutex<Option<f32>>>,
         /// it takes its time to say something (five times as fast as in life,
         /// like `mouth`), and the microphone hears it
-        room: Option<Arc<Mutex<f32>>>,
+        room: Option<Arc<Mutex<(bool, ears::Parts)>>>,
     }
-    struct Loud(usize, Option<Instant>, bool, Arc<Mutex<f32>>);
+    struct Loud(usize, Option<Instant>, bool, Arc<Mutex<(bool, ears::Parts)>>);
     impl Loud {
         fn plays(&self) -> bool {
             self.1.is_some_and(|t| t.elapsed().as_millis() * 5 < self.0 as u128 / 24)
@@ -1105,15 +1105,15 @@ mod tests {
         fn over(&self) -> bool {
             self.2 && !self.plays()
         }
-        fn loud(&self) -> f32 {
-            let l = if self.plays() { 3000.0 } else { 0.0 };
-            *self.3.lock().unwrap() = l;
-            l
+        fn loud(&self) -> ears::Parts {
+            let mut r = self.3.lock().unwrap();
+            r.0 = self.plays();
+            if r.0 { r.1 } else { Default::default() }
         }
     }
     impl Drop for Loud {
         fn drop(&mut self) {
-            *self.3.lock().unwrap() = 0.0;
+            self.3.lock().unwrap().0 = false;
         }
     }
     struct Ear(Arc<Mutex<Vec<i16>>>, Flow, bool);
@@ -1174,13 +1174,20 @@ mod tests {
     /// a voice as long as the microphone is open
     fn mouth(d: &Doll, tx: &Sender<Ev>) {
         let (d, tx) = (d.clone(), tx.clone());
-        std::thread::spawn(move || loop {
+        // (made before: the machine may be slow)
+        let (user, own): (Vec<_>, Vec<_>) = (0..90).map(|k| (ears::tests::speech(1, k, 5000.0), ears::tests::speech(2, k, 3000.0))).unzip();
+        let heard: Vec<_> = own.iter().map(|f| ears::parts(f, 16000)).collect();
+        std::thread::spawn(move || for k in (0..90).cycle() {
             let n = *d.mic.lock().unwrap();
             if n > 0 {
                 // (a tenth of what the loudspeaker says comes back)
-                let room = d.room.as_ref().map_or(0.0, |r| *r.lock().unwrap()) * 0.14;
-                let loud = d.user.lock().unwrap().unwrap_or(5000.0);
-                let f = (0..FRAME).map(|k| ((k as f32 * 0.11).sin() * loud + (k as f32 * 0.17).sin() * room) as i16).collect();
+                let room = d.room.as_ref().map_or(0.0, |r| {
+                    let mut r = r.lock().unwrap();
+                    r.1 = heard[k];
+                    if r.0 { 0.1 } else { 0.0 }
+                });
+                let loud = d.user.lock().unwrap().unwrap_or(5000.0) / 5000.0;
+                let f = user[k].iter().zip(&own[k]).map(|(u, o)| (*u as f32 * loud + *o as f32 * room) as i16).collect();
                 if tx.send(Ev::Mic(n, f)).is_err() {
                     return;
                 }
@@ -1273,7 +1280,7 @@ mod tests {
         wait("and answers that", &d, |l| count(l, "SPEAKING") == 2);
         let said = log.lock().unwrap().clone();
         assert_eq!((count(&said, "abort"), count(&said, "listen start auto"), count(&said, "hello")), (1, 2, 1), "{said:?}");
-        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() < 2.6);
+        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() < ears::MARGIN);
         wait("then nobody says anything", &d, |l| l.last().unwrap() == "READY");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1290,7 +1297,7 @@ mod tests {
         *d.user.lock().unwrap() = Some(0.0);
         wait("by itself: it does not answer that", &d, |l| l.last().unwrap() == "READY");
         assert_eq!((count(&d.lines.lock().unwrap(), "SPEAKING"), count(&log.lock().unwrap(), "abort")), (1, 2));
-        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() > 3.0);
+        assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() > ears::MARGIN);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

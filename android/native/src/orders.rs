@@ -502,6 +502,10 @@ fn one(s: &str, now: i64) -> Option<Order> {
     if whole(&["nhớ gì", "nhớ những gì", "nhớ được gì", "nhớ cái gì", "trí nhớ", "biết gì về t"]) {
         return tool("self.memory", json!({"action": "recall", "text": ""}), "");
     }
+    // (not a thing to forget: how it is)
+    if some(&["đừng nhớ lần trước", "đừng nhớ chuyện cũ", "đừng nhớ các lần nói chuyện", "đừng nhớ mấy lần nói chuyện"]) {
+        return Some(Order::Tool("self.config", json!({"action": "set", "key": "recap", "value": "0"}), "Ừ, lần nào nói chuyện cũng như lần đầu".into()));
+    }
     // ("nhớ nhà quá" is something else)
     let longs = some(&["quá", "ghê", "lắm", "dữ", "da diết"]) || t.any(k + 1, &["m", "mày", "ai", "người"]);
     if let Some(n) = at(&["nhớ giùm", "nhớ hộ", "nhớ giúp", "nhớ rằng", "nhớ là", "ghi nhớ", "nhớ"]).filter(|n| t.b.len() > n + 1 && !asks && !longs) {
@@ -737,6 +741,12 @@ fn one(s: &str, now: i64) -> Option<Order> {
     }
     if some(&["nói ra tiếng", "nói thành tiếng", "trả lời bằng giọng"]) {
         return own("voice", "1", "Rồi, t mở miệng lại");
+    }
+    if some(&["đừng nghe lúc đang nói", "đừng nghe khi đang nói", "đừng nghe lúc m nói", "đừng cho nói chen", "đừng để bị ngắt lời", "nói hết rồi hãy nghe", "nói hết rồi mới nghe"]) {
+        return own("cut", "0", "Từ giờ t nói hết rồi mới nghe, muốn ngắt thì chạm t");
+    }
+    if some(&["nghe lúc đang nói", "nghe khi đang nói", "cho nói chen", "cho t nói chen", "cho t ngắt lời"]) {
+        return own("cut", "1", "Rồi, m chen vào lúc nào t cũng nghe");
     }
     if some(&["đừng nhắc nữa", "đừng gợi ý", "thôi gợi ý", "đừng xía vô"]) {
         return own("hints", "0", "Ừ, thôi không xía vô nữa");
@@ -1190,6 +1200,9 @@ mod tests {
             ("mở brave trên máy tính", other(Order::There("mở brave".into()))),
             ("đừng nói ra tiếng nữa", tool("self.config", json!({"action": "set", "key": "voice", "value": "0"}))),
             ("đừng gợi ý nữa", tool("self.config", json!({"action": "set", "key": "hints", "value": "0"}))),
+            ("đừng nghe lúc đang nói nữa", tool("self.config", json!({"action": "set", "key": "cut", "value": "0"}))),
+            ("cho t nói chen đi", tool("self.config", json!({"action": "set", "key": "cut", "value": "1"}))),
+            ("đừng nhớ lần trước nữa", tool("self.config", json!({"action": "set", "key": "recap", "value": "0"}))),
             ("biến thành mèo đi", other(Order::Face("biến thành mèo đi".into()))),
             ("làm mặt giận đi", other(Order::Face("làm mặt giận đi".into()))),
             ("nháy mắt cái coi", other(Order::Face("nháy mắt cái coi".into()))),

@@ -102,9 +102,11 @@ if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!;
 voice() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 1 200 >> $O/mock.txt 2>&1 & MOCK=$!; }
 [ $PART = hands ] && voice
 # (what it understands, what it does before it answers)
-eyes() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 "$1" 25 "$2" "${3:-}" >> $O/mock.txt 2>&1 & MOCK=$!; sleep 1; }
+eyes() { [ -n "$MOCK" ] && { kill $MOCK; wait $MOCK 2>/dev/null; }; out/mock 10.0.2.2 0 "$1" 50 "$2" "${3:-}" >> $O/mock.txt 2>&1 & MOCK=$!; sleep 1; }
 [ $PART = eyes ] && eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"cái gì đây"}}'
 adb install -r -g out/DeskBot.apk || exit 1
+# (the camera is asked for when it is needed; taken back before anything runs)
+[ $PART = eyes ] && adb shell pm revoke $A android.permission.CAMERA
 adb shell cmd role add-role-holder android.app.role.ASSISTANT $A
 wait_for "island" 60
 adb shell appops set $A SYSTEM_ALERT_WINDOW ignore; sleep 1
@@ -198,26 +200,26 @@ heard() { # name, a line of the pretend server, how often
 	for _ in $(seq 60); do [ "$(grep -cE "$2" $O/mock.txt)" -ge "${3:-1}" ] && { is "$1" 1; return; }; sleep 0.5; done
 	sort $O/mock.txt | uniq -c > $O/state.txt; is "$1" 0
 }
-finder() { for _ in $(seq 60); do top | grep -qE "/.Look|GrantPermissions" && return; sleep 0.3; done; return 1; }
+upon() { for _ in $(seq 60); do top | grep -qE "$1" && return; sleep 0.3; done; return 1; }
 # the first time the phone asks whether it may; that question is the system's own
 adb shell input tap $X $Y
-finder && sleep 2; pic 30-may; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+upon GrantPermissions && sleep 2; pic 30-may; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 AT=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')
 read -r a b c d <<<"$AT"
 [ -n "${d:-}" ] && is "the phone asks before the camera opens" 1 || is "the phone asks before the camera opens" 0
 [ -n "${d:-}" ] && adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
 adb shell dumpsys package $A | grep -q "android.permission.CAMERA: granted=true" && is "and the user allows it" 1 || { is "and the user allows it" 0; adb shell pm grant $A android.permission.CAMERA; }
-sleep 2; pic 31-finder
-heard "the picture is taken by itself, and looked at" "vision jpeg cái gì đây"
+upon "/.Look" && sleep 1.5; pic 31-finder
+for _ in $(seq 60); do state | grep -q "mood Speak" && break; sleep 0.4; done
+soon "the picture is taken by itself, and then it answers" "mood Speak"; pic 32-seen
+heard "somebody looked at it" "vision jpeg cái gì đây"
 heard "the AI is told what is on it" "used .*cái cốc xanh"
-soon "and it answers" "mood Speak"; pic 32-seen
 top | grep -q "/.Look" && is "the finder is gone" 0 || is "the finder is gone" 1
-for _ in $(seq 20); do adb shell dumpsys media.camera | grep -q "Device 0 is closed" && break; sleep 0.3; done
-adb shell dumpsys media.camera > $O/camera.txt; grep -qE "Client package: $A" $O/camera.txt && is "the camera is closed" 0 || is "the camera is closed" 1
+adb shell dumpsys media.camera > $O/camera.txt; [ "$(grep -A1 "^Active Camera Clients" $O/camera.txt | tail -1)" = "[]" ] && grep -q "CONNECT device" $O/camera.txt && is "the camera is closed" 1 || is "the camera is closed" 0
 say face @STOP; wait_for "mood Idle"; sleep 1
 # a touch beside it: no picture
 eyes 1 "nhìn cái này đi" '{"name":"self.camera.take_photo","arguments":{"question":"gì nữa đây"}}'; wait_for "mood Idle"; settled
-adb shell input tap $X $Y; for _ in $(seq 40); do top | grep -q "/.Look" && break; sleep 0.2; done; adb shell input keyevent BACK
+adb shell input tap $X $Y; upon "/.Look"; adb shell input keyevent BACK
 heard "back: it is told that nobody took one" "used .*người dùng không chụp"
 grep -q "gì nữa đây" $O/mock.txt && is "and nothing was sent" 0 || is "and nothing was sent" 1
 say face @STOP; wait_for "mood Idle"; sleep 1
