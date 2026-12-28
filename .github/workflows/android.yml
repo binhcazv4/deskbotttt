@@ -105,6 +105,8 @@ jobs:
   try:
     needs: [try-build, test]
     runs-on: ubuntu-24.04
+    # (an emulator that hangs hangs for hours)
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

@@ -991,6 +991,7 @@ fn hard(s: &str) -> String {
             }
             None => a,
         },
+        Err(e) if e.contains(crate::place::DARK) => format!("Câu này phải hỏi Claude mà {}.", crate::place::DARK),
         Err(e) if e.contains("không kết nối được") => "Câu này phải hỏi Claude mà máy tính không với tới được. Chạm vào t rồi nói thì có liền.".into(),
         Err(e) => format!("Không hỏi được Claude: {e}"),
     }

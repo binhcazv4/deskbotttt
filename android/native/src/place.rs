@@ -52,6 +52,52 @@ fn whose(a: &str) -> Option<SocketAddr> {
     full.to_socket_addrs().ok()?.find(|s| s.is_ipv4())
 }
 
+/// when another network came, or the last one went (Brain.java says it)
+static CHANGED: Mutex<Option<Instant>> = Mutex::new(None);
+/// one that went a moment ago comes back, mostly: so long it is waited for
+const BACK: Duration = Duration::from_secs(20);
+pub const DARK: &str = "điện thoại đang mất mạng";
+
+/// "wifi", "mobile", "offline"
+pub fn network(now: &str) {
+    if ["wifi", "mobile", "offline"].contains(&now) {
+        *CHANGED.lock().unwrap() = Some(Instant::now());
+    }
+}
+/// is there a way out? (the kernel knows; nothing is sent. Any other trouble
+/// is none of this one's: then it is tried)
+#[cfg(not(test))]
+fn out() -> bool {
+    [("0.0.0.0:0", "1.1.1.1:53"), ("[::]:0", "[2606:4700:4700::1111]:53")].iter().any(|(a, b)| match std::net::UdpSocket::bind(a).and_then(|s| s.connect(b)) {
+        Err(e) => !matches!(e.kind(), std::io::ErrorKind::NetworkUnreachable | std::io::ErrorKind::AddrNotAvailable),
+        Ok(()) => true,
+    })
+}
+#[cfg(test)]
+pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub fn long_ago() {
+    *CHANGED.lock().unwrap() = None;
+}
+#[cfg(test)]
+fn out() -> bool {
+    !CUT.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// For how long the network is the same already. (In a lift, or from one Wi-Fi
+/// to the next, there is none for a moment: no reason to give up)
+fn steady() -> Result<Duration, String> {
+    loop {
+        let t = CHANGED.lock().unwrap().map_or(Duration::MAX, |t| t.elapsed());
+        if out() {
+            return Ok(t);
+        }
+        if t > BACK {
+            return Err(format!("{DARK} nên chưa với tới máy nào được"));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
 /// The addresses that answer, the quickest first. (At home that is the one at
 /// home; elsewhere it is Tailscale's. All are tried, each a little after the
 /// one before it.)
@@ -88,9 +134,11 @@ impl Place {
     /// The connection there is, or a new one. It is looked at before a command
     /// goes out and never after: one that may have started is not sent twice
     fn line(&self) -> Result<Ssh, String> {
+        let same = steady()?;
         let mut l = self.line.lock().unwrap();
         if let Some(s) = l.as_ref().filter(|s| s.alive()) {
-            if s.quiet() < Duration::from_secs(15) || s.ping(Duration::from_millis(1500)) {
+            // (heard a moment ago, and over this same network)
+            if s.quiet() < same.min(Duration::from_secs(15)) || s.ping(Duration::from_millis(1500)) {
                 return Ok(s.clone());
             }
         }
@@ -157,7 +205,7 @@ impl Place {
 
     /// already allowed: runs it there
     pub fn run(&self, cmd: &str) -> Result<Value, String> {
-        act::card(self.name, cmd, "", "run");
+        act::card(self.name, cmd, if out() { "" } else { "Điện thoại vừa mất mạng, chờ có lại…" }, "run");
         let r = if self.id == "pc" { self.agent(cmd) } else { self.root(cmd) };
         match r {
             Ok((out, code)) => Ok(act::finish(self.name, cmd, out, code)),

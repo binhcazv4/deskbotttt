@@ -747,6 +747,24 @@ mod tests {
         drop(a);
         let r = tool("self.pc.windows", json!({}), none);
         assert!(r.1 && r.0.contains("không kết nối được"), "{r:?}");
+        // the phone itself lost its network a moment ago: it comes back, and then
+        // the command goes on; when it does not, that is what is said
+        place::CUT.store(true, Ordering::Relaxed);
+        place::network("offline");
+        let back = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(600));
+            place::CUT.store(false, Ordering::Relaxed);
+            place::network("wifi");
+        });
+        let t = std::time::Instant::now();
+        let r = v("echo there".into(), Box::new(none));
+        assert!(!r.1 && r.0.contains("there") && t.elapsed() > Duration::from_millis(500), "{r:?}");
+        back.join().unwrap();
+        place::CUT.store(true, Ordering::Relaxed);
+        place::long_ago();
+        let r = v("echo there".into(), Box::new(none));
+        assert!(r.1 && r.0.contains(place::DARK), "{r:?}");
+        place::CUT.store(false, Ordering::Relaxed);
         place::V50S.hang_up();
         drop(b);
         std::fs::remove_dir_all(dir).unwrap();

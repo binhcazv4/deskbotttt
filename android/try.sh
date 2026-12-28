@@ -25,7 +25,7 @@ check() { # name, what the state must contain
 	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
 }
 soon() { # the same, as soon as it does (it may be over a moment later)
-	for _ in $(seq "${3:-60}"); do state > $O/state.txt; grep -qE "$2" $O/state.txt && { is "$1" 1; return; }; sleep 0.3; done
+	for _ in $(seq "${3:-60}"); do state > $O/state.txt; grep -qP "$2" $O/state.txt && { is "$1" 1; return; }; sleep 0.3; done
 	is "$1" 0
 }
 wait_for() { for _ in $(seq "${2:-20}"); do state | grep -qE "$1" && return; sleep 0.4; done; }
@@ -50,6 +50,11 @@ fits() { # the live layer is as small as the head: Android gives other apps no t
 		sleep 0.3
 	done
 	echo "        (live: ${l:-} ${t:-} ${r:-} ${b:-}, pad: ${pl:-} ${pt:-} ${pr:-} ${pb:-})"; is "$1" 0
+}
+one_network() { # the one that stays: the emulator's Wi-Fi goes away now and then, for half a minute
+	adb shell svc wifi disable
+	for _ in $(seq 90); do adb shell dumpsys connectivity | grep -q "Active default network: [0-9]" && return; sleep 0.5; done
+	echo "        (no network)"
 }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
 # the cards (Card.java)
@@ -141,6 +146,7 @@ adb shell appops set $A SYSTEM_ALERT_WINDOW allow; wait_for "pictures On" 40; ch
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = talk ]; then
+one_network
 adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40
 # (just started, its network may not be there yet: it says so, and is asked again)
 grep -aq "DeskBot.*talk: không tới được" $O/log.txt && { echo "        (no network at first)"; wait_for "mood Idle"; adb shell input tap $X $Y; wait_for "feeling attentive.*words true" 40; }
@@ -148,7 +154,8 @@ check "a new device shows its code" "mood Speak, feeling attentive.*words true";
 wait_for "feeling celebrating" 40; check "the code was typed in" "feeling celebrating"
 wait_for "mood Idle" 40; check "and it rests" "mood Idle"
 adb shell input tap $X $Y; soon "a tap: it listens" "mood (Listen|Think|Show|Speak)"
-soon "it answers, with the feeling of its words" "mood Speak, feeling (laughing|giggling|rofl|singing|dancing|playful|happy|smiling|cheerful|beaming|content|spring).*words true"; pic 15-answers
+# (which one is drawn by lot: react.rs; these two it has without words)
+soon "it answers, with the feeling of its words" "mood Speak, feeling (?!neutral|attentive)[a-z]+,.*words true"; pic 15-answers
 adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
 grep -q "$A" $O/focus.txt && is "others are quiet" 1 || is "others are quiet" 0
 soon "then it listens again" "mood (Listen|Think|Show)" 120
@@ -175,8 +182,7 @@ grep -q "speaker: open" $O/log.txt && is "a loudspeaker" 1 || is "a loudspeaker"
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
 
 elif [ $PART = cards ]; then
-# (one network: when Wi-Fi takes over from mobile, all lines are cut)
-adb shell svc data disable; sleep 3
+one_network
 # the machines: a computer behind its agent (2222), a root shell (2223)
 D=$(mktemp -d) C=$D/home/.local/share/deskbot-claude
 mkdir -p $D/bin $D/home/.config/j2-pc $C/venv/bin $C/voice; touch $C/voice/x.onnx
@@ -258,6 +264,9 @@ shell v50s "touch $D/x"; asks "asks" "Sửa"; press Sửa; asks "a field to writ
 press Xong; asks "asked again, with the new text" "\[Chạy\]"; pic 23b-again; there no "not run yet" $D/xyz; press Chạy
 says "then it runs" 'exit[^0-9]*0'; there yes "the new text" $D/xyz; there no "not the old one" $D/x
 shell j2 "touch $D/no"; asks "asks" "Không"; press Không; says "no means no" "từ chối"; there no "nothing was done" $D/no
+# the phone's own network goes for a moment
+adb shell svc data disable; sleep 2; shell v50s "echo still here"; sleep 3; adb shell svc data enable
+says "no network for a moment: it waits" "still here"
 as_root() {
 	tool self.pc.shell "{\"command\":\"sudo touch $D/root\"}"; asks "the computer too" "asks"
 	if card | grep -q "Giữ"; then press "Giữ để chạy" 2700; else press Chạy; fi

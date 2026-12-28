@@ -137,6 +137,7 @@ mod native {
     #[no_mangle]
     extern "system" fn Java_org_cheip_deskbot_Native_event(mut env: JNIEnv, _: JClass, s: JString) {
         let s = java::text(&mut env, &s);
+        place::network(&s);
         let _ = std::thread::Builder::new().name("event".into()).spawn(move || crate::notes::event(&s));
     }
 
