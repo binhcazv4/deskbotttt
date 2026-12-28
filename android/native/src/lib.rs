@@ -33,6 +33,7 @@ pub mod drips;
 pub mod goo;
 pub mod wet;
 pub mod notes;
+pub mod orders;
 pub mod own;
 pub mod pet;
 pub mod phone;
@@ -195,7 +196,7 @@ mod native {
             }
             (Some("write"), t) => {
                 let t = t.map(|t| std::iter::once(t).chain(w).collect::<Vec<_>>().join(" "));
-                let _ = std::thread::Builder::new().name("write".into()).spawn(move || t.map_or_else(wits::write, |t| wits::typed(&t)));
+                let _ = std::thread::Builder::new().name("write".into()).spawn(move || t.map_or_else(crate::orders::write, |t| wits::typed(&t)));
                 "ok".into()
             }
             (Some("stat"), _) => {

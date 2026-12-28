@@ -163,14 +163,10 @@ adb shell input swipe $X $Y $X $Y 6000 & SW=$!
 soon "a finger that stays: it listens" "mood Listen" 15; wait $SW
 soon "let go: it thinks" "mood (Think|Show)"
 say face @STOP; wait_for "mood Idle"
-say test write "mai thứ mấy"; soon "typed: it answers" "mood Speak.*words true"; pic 16-typed
-adb shell dumpsys audio | sed -n '/Audio Focus stack/,/^$/p' > $O/focus.txt
-grep -q "$A" $O/focus.txt && is "and is only read" 0 || is "and is only read" 1
-wait_for "mood Idle" 60
 # (it reads what it was sent only when its own sentence is over)
 for _ in $(seq 50); do grep -qx "listen stop manual" $O/mock.txt && break; sleep 0.4; done
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
-for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "typed mai thứ mấy" "mcp"; do
+for l in "hello" "listen start auto" "abort" "listen stop auto" "listen start manual" "listen stop manual" "mcp"; do
 	grep -qx "$l" $O/mock.txt && is "the server heard: $l" 1 || is "the server heard: $l" 0
 done
 grep -E "DeskBot.*(mic|speaker|talk|ws):" $O/log.txt | sed 's/^.*DeskBot *([ 0-9]*): /        /'
@@ -213,7 +209,13 @@ while read -r l; do
 	esac
 done
 X
-chmod +x $D/bin/sudo $C/venv/bin/python
+# the pet on the computer: thinks, and does what it is told
+mkdir -p $D/home/.local/bin; cat > $D/home/.local/bin/island <<X
+#!/bin/bash
+[ "\$1" = think ] || { echo "\$*" >> $D/orders; echo "Âm lượng 30%"; exit; }
+q=\$(cat); case "\$q" in *Settings*) echo "LỆNH: mở settings" ;; *"trời xanh"*) echo "Vì không khí tán xạ ánh sáng xanh mạnh hơn." ;; *) echo "island: Claude im re"; exit 1 ;; esac
+X
+chmod +x $D/bin/sudo $C/venv/bin/python $D/home/.local/bin/island
 ssh-keygen -qt ed25519 -N '' -f $D/host
 KEY=$(adb shell dumpsys activity service $S test key | tr -d '\r' | grep -oE "ssh-ed25519 .*")
 [ -n "$KEY" ] && is "it has a key of its own" 1 || is "it has a key of its own" 0
@@ -292,6 +294,14 @@ tool self.phone.alarm '{"action":"timer","seconds":300,"label":"trà"}'; says "a
 adb shell input keyevent HOME; sleep 1
 say test write; asks "a field to ask in" "field.*Gửi"; keys "with a keyboard"; adb shell input text "'12*3+6'"; sleep 0.5; pic 29b-typed; press Gửi
 wait_for "mood Speak.*words true" 30; check "a sum needs nobody else" "mood Speak, feeling attentive.*words true"; pic 29c-sum
+wait_for "mood Idle" 60
+say test write "tại sao trời xanh"; soon "what is hard goes to Claude on the computer" "mood Speak.*words true"; pic 29d-claude; wait_for "mood Idle" 60
+say test write "máy tính âm lượng 30"; soon "the computer's own pet is told" "mood Speak.*words true"
+[ "$(cat $D/orders)" = "âm lượng 30" ] && is "word for word" 1 || is "word for word" 0; wait_for "mood Idle" 60
+say test write "t cần vào Settings chỉnh vài thứ, m lo giùm"; for _ in $(seq 40); do top | grep -qi settings && break; sleep 0.3; done
+top | grep -qi settings && is "Claude answers with something to do: it is done" 1 || is "Claude answers with something to do: it is done" 0
+adb shell input keyevent HOME; sleep 1
+say test write "mấy giờ rồi"; soon "what it knows by itself" "mood Speak.*words true"; wait_for "mood Idle" 60
 tool self.memory '{"action":"remember","text":"xe để ở tầng B2"}'; says "it keeps what it is told" "remembered"
 tool self.memory '{"action":"recall","text":"xe để đâu"}'; says "and knows it again" "tầng B2"
 tool self.brief '{}'; says "the day in one piece" "battery"

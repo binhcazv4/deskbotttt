@@ -109,6 +109,18 @@ pub fn call(a: &Value) -> Result<Value, String> {
     }
 }
 
+/// How well this text answers that question, 0..1. (Of one word there must be
+/// more: "xe đâu" is about any car)
+pub fn fit(text: &str, q: &str) -> f32 {
+    let w = words(q);
+    if w.is_empty() { 0.0 } else { like(text, &w) }
+}
+/// the fact that answers a question, if one clearly does
+pub fn best(q: &str) -> Option<String> {
+    let _g = ONE.lock().unwrap();
+    load().iter().filter_map(|x| x["text"].as_str().map(|t| (fit(t, q), t))).filter(|x| x.0 > 0.74).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1.to_string())
+}
+
 /// what goes along with a talk: the newest first, nothing secret, nothing at
 /// all while the phone is locked
 pub fn along() -> String {

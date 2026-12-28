@@ -280,6 +280,8 @@ struct Face {
     type_at: i64,
     /// what the bubble offers (wits.rs), since when: a tap takes it
     offer: Option<(u64, i64)>,
+    /// it thinks about what was typed (orders.rs), nobody talks
+    typed: bool,
     /// since when somebody looks
     lit_at: i64,
     stat: Stat,
@@ -336,6 +338,7 @@ fn run() {
         taps: VecDeque::new(),
         type_at: NEVER,
         offer: None,
+        typed: false,
         lit_at: t,
         stat: Stat::default(),
     };
@@ -1194,7 +1197,7 @@ impl Face {
         if t >= self.type_at {
             self.type_at = NEVER;
             device::tell(Ev::Cancel);
-            let _ = std::thread::Builder::new().name("write".into()).spawn(wits::write);
+            let _ = std::thread::Builder::new().name("write".into()).spawn(crate::orders::write);
         }
         if t >= self.calm_at {
             self.calm_at = NEVER;
@@ -1391,6 +1394,19 @@ impl Face {
             }
         } else if let Some(t) = arg("@TXT") {
             self.say(t);
+        } else if s == "@THINK" {
+            if self.lit && matches!(self.island.mood, Mood::Idle | Mood::Show) {
+                self.line("DANG NGHI");
+                self.typed = true;
+            }
+        } else if let Some(t) = arg("@THOUGHT") {
+            // (a talk that began meanwhile goes on: the answer comes after it)
+            if std::mem::take(&mut self.typed) && self.wait.is_some() {
+                (self.wait, self.wait_at) = (None, NEVER);
+                if t.is_empty() { self.mood(Mood::Idle) } else { self.news_now(t) }
+            } else if !t.is_empty() {
+                self.line(&format!("@NOTE {t}"));
+            }
         } else if s == "@CALL" {
             device::tell(Ev::Tap);
         } else if s == "@STOP" {
@@ -1419,6 +1435,7 @@ impl Face {
                 return;
             }
             self.calm_at = NEVER;
+            self.typed = false;
             (self.later, self.wait, self.wait_at) = (None, None, NEVER);
             self.beats.clear();
             let was = self.island.feel;
@@ -1494,7 +1511,7 @@ impl Face {
         self.say(t);
         self.offer = offer.map(|o| (o.0, now()));
         // (what may be touched stays a little longer)
-        self.calm_at = now() + ((t.chars().count() as i64 * 75).clamp(4000, 15_000) + if offer.is_some() { 3500 } else { 0 }) * own::num("stay") as i64 * MS;
+        self.calm_at = now() + ((t.chars().count() as i64 * 75).clamp(4000, 40_000) + if offer.is_some() { 3500 } else { 0 }) * own::num("stay") as i64 * MS;
     }
 
     // ---- the finger ----------------------------------------------------------------

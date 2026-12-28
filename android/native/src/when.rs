@@ -696,6 +696,11 @@ pub fn repeats(e: Every) -> String {
     }
 }
 
+/// mở đầu cho lịch sự, không phải việc cần làm
+pub const POLITE: [&str; 30] = [
+    "làm ơn", "giúp t", "giúp tao", "giúp tôi", "giúp mình", "hộ t", "hộ tao", "cho t", "cho tao", "cho tôi", "cho mình", "t muốn", "tao muốn", "tôi muốn", "mình muốn", "m ơi", "mày ơi", "ê m", "ê mày", "ơi", //
+    "ê", "hãy", "này", "nè", "m", "mày", "bạn", "giúp", "hộ", "ừ",
+];
 const ME: [&str; 12] = ["t", "tao", "tôi", "mình", "tớ", "em", "anh", "chị", "là", "rằng", "phải", "nhớ"];
 pub const TAIL: [&str; 16] = ["nhé", "nha", "nhá", "với", "ạ", "nhỉ", "đấy", "giúp", "hộ", "giùm", "dùm", "cái", "coi", "t", "m", "."];
 

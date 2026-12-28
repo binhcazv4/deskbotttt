@@ -84,6 +84,11 @@ pub fn handle(m: &Value, later: impl Fn(Value) + Send + 'static) -> Option<Value
 /// seconds before "not done yet"
 const SOON: u64 = 12;
 
+/// the same for a sentence that was typed (orders.rs)
+pub fn run(name: &str, a: &Value) -> Result<Value, String> {
+    quick(name, a).unwrap_or_else(|| call(name, a))
+}
+
 /// what is done at once
 fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
     let h = match hands() {

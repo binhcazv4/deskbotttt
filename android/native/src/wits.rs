@@ -7,7 +7,7 @@ use crate::when::{self, clock_of, length, Every};
 use crate::{act, conf, moon, notes, own, place, sums, tools, web};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 const MIN: i64 = 60;
 const HOUR: i64 = 3600;
@@ -228,7 +228,7 @@ impl Hint {
     }
 }
 
-fn face(line: &str) {
+pub fn face(line: &str) {
     if let Some(h) = tools::HANDS.get() {
         h.face(&line.replace('\n', " "));
     }
@@ -348,10 +348,7 @@ pub fn today(w: &dyn World, now: i64) -> String {
     }
     if let Some(k) = w.sky() {
         s += if s.is_empty() { "" } else { ". " };
-        s += &upper(&format!("{}, {}–{}°C", k.words, k.low, k.high));
-        if let Some(r) = rain(&k, now) {
-            s += &format!(", {r}, mang áo mưa");
-        }
+        s += &sky_words(&k, now);
     }
     s
 }
@@ -848,19 +845,15 @@ pub fn exact(a: &Value) -> Result<Value, String> {
 
 // ---- typed instead of said ------------------------------------------------------------------------------
 
-/// what was typed goes to the talk (device.rs)
-pub static SAY: OnceLock<fn(String)> = OnceLock::new();
-
-/// the field to type in; it waits for a touch like any other card
-pub fn write() {
-    let a = act::Ask { place: "DeskBot".into(), title: "Gõ cho t".into(), write: true, ..Default::default() };
-    if let act::Answer::Other(t) = act::ask(a, Some(std::time::Duration::from_secs(600))) {
-        typed(t.trim());
-    }
-}
-
-/// at once and without the network what it can do alone; the rest is for the AI
+/// one sentence out of the field (orders.rs)
 pub fn typed(t: &str) {
+    if let Some(a) = order(t) {
+        return face(&format!("@NOTE {a}"));
+    }
+    crate::orders::go(t);
+}
+/// a reminder, a sum: done, and what there is to say about it
+pub fn order(t: &str) -> Option<String> {
     let now = own::now();
     if let Some((at, what, every)) = remind(t, now) {
         let mut a = json!({"action": "add", "text": what, "at": own::stamp(at)[..16]});
@@ -870,17 +863,46 @@ pub fn typed(t: &str) {
             a["days"] = json!(if mask == when::ALL_DAYS { vec![] } else { (1..=7).filter(|d| mask >> (d % 7) & 1 == 1).collect::<Vec<i32>>() });
         }
         let again = when::repeats(every);
-        return face(&match notes::note(&a) {
-            Ok(_) => format!("@NOTE Ừ, {}{} t nhắc: {what}", clock_of(at, now), if again.is_empty() { String::new() } else { format!(" ({again})") }),
-            Err(e) => format!("@NOTE Không được: {e}"),
+        return Some(match notes::note(&a) {
+            Ok(_) => format!("Ừ, {}{} t nhắc: {what}", clock_of(at, now), if again.is_empty() { String::new() } else { format!(" ({again})") }),
+            Err(e) => format!("Không được: {e}"),
         });
     }
-    if let Some((r, _)) = sums::work(t) {
-        return face(&format!("@NOTE = {r}"));
+    sums::work(t).map(|(r, _)| format!("= {r}"))
+}
+
+/// who wrote, who called, since yesterday
+pub fn news() -> String {
+    if act::unlocked().is_err() {
+        return "Mở khoá đã rồi t kể".into();
     }
-    if let Some(f) = SAY.get() {
-        f(t.chars().take(600).collect());
+    let mut l = Phone.sent();
+    l.retain(|s| s.ago < DAY);
+    let l = by_app(&l);
+    if l.is_empty() { "Không có gì mới, đời yên ả".into() } else { l.join(". ") }
+}
+/// what is written down for the next days
+pub fn plans() -> String {
+    let now = own::now();
+    let end = midnight(now) + 2 * DAY;
+    let mut l: Vec<(i64, String)> = Phone.meets(now, end).iter().map(|e| (if e.all_day { 0 } else { e.at }, meet(e, now))).collect();
+    l.extend(Phone.reminders(now, now + 30 * DAY).into_iter().map(|(at, t)| (at, format!("{} {}", clock_of(at, now), cut(&t, 40)))));
+    l.sort();
+    let more = l.len().saturating_sub(6);
+    let s = l.into_iter().take(6).map(|x| x.1).collect::<Vec<_>>().join(", ");
+    match (s.is_empty(), more) {
+        (true, _) => "Trống trơn, chưa hẹn gì".into(),
+        (_, 0) => s,
+        _ => format!("{s} và {more} việc nữa"),
     }
+}
+pub fn alarm() -> String {
+    let now = own::now();
+    Phone.alarm().map_or("Chưa đặt báo thức nào".into(), |t| format!("Báo thức {}, còn {}", clock_of(t, now), length(t - now)))
+}
+/// "Có mây, 20–27°C, 15h mưa 70%, mang áo mưa"
+pub fn sky_words(k: &web::Sky, now: i64) -> String {
+    upper(&format!("{}, {}–{}°C", k.words, k.low, k.high)) + &rain(k, now).map_or(String::new(), |r| format!(", {r}, mang áo mưa"))
 }
 
 /// "nhắc t 5 phút nữa tắt bếp": when, what, how often

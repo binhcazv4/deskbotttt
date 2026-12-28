@@ -14,7 +14,7 @@ const KEYS: &[(&str, &str, &str, &str)] = &[
     ("lively", "1", "lúc rảnh nghịch nhiều hay ít: 0 nằm im, 1 vừa (một hai phút một trò, vẫn nhỏ), 2 liên tục", "0-2"),
     ("sass", "3", "độ láo của nét mặt: 0 hiền, 1, 2, 3 láo hết cỡ", "0-3"),
     ("hints", "1", "tự để ý rồi nhắc bằng chữ, không ra tiếng: tóm tắt buổi sáng, sắp tới hẹn, cuộc gọi nhỡ, pin yếu lúc đi ngủ, thức khuya, dán mắt lâu, mưa, tin nhắn có hẹn giờ, app hay mở, việc hay nhờ (chạm vào bong bóng là làm). 0 không, 1 vừa (nhiều nhất 10 lần một ngày), 2 nhiều", "0-2"),
-    ("voice", "1", "trả lời: 1 nói ra tiếng, 0 chỉ hiện chữ (câu gõ thì luôn chỉ hiện chữ)", "0-1"),
+    ("voice", "1", "trả lời: 1 nói ra tiếng, 0 chỉ hiện chữ", "0-1"),
     ("stay", "1", "chữ trong bong bóng ở lại lâu gấp mấy lần (đọc không kịp thì tăng lên)", "1-6"),
     ("mutter", "0", "tự nói bằng chữ lúc rảnh, ngày 2-4 lần, không ra tiếng: 1 có, 0 không", "0-1"),
     ("dark_talk", "1", "tắt màn hình thì vẫn nói chuyện tiếp: 1 có, 0 không", "0-1"),

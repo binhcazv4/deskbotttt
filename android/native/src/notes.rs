@@ -181,6 +181,12 @@ pub fn between(from: i64, to: i64) -> Vec<(i64, String)> {
     load(NOTES).iter().filter_map(|x| Some((x["due"].as_i64().filter(|d| (from..to).contains(d))?, x["text"].as_str()?.to_string()))).collect()
 }
 
+/// the note that answers a question
+pub fn best(q: &str) -> Option<String> {
+    let _g = ONE.lock().unwrap();
+    load(NOTES).iter().rev().filter_map(|x| x["text"].as_str().map(|t| (crate::mind::fit(t, q), t))).filter(|x| x.0 > 0.74).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1.to_string())
+}
+
 // ---- by itself ----------------------------------------------------------------------
 
 pub const EVENTS: [(&str, &str); 8] = [

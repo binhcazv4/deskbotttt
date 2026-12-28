@@ -37,7 +37,6 @@ pub fn start() {
     let _ = act::SEEN.set(java::seen);
     let _ = own::CHANGED.set(|| face::send(Cmd::Conf));
     let _ = tools::HANDS.set(Box::new(java::Hands));
-    let _ = crate::wits::SAY.set(|t| tell(Ev::Say(t)));
     let _ = claude::TELL.set(claude::Tell { note: |s| line(&format!("@NOTE {}", s.replace('\n', " "))), aloud });
     let _ = std::thread::Builder::new().name("voice".into()).spawn(move || Voice::new(Phone(tx), rx, OTA, TIMES, sys::now() as u32).run());
 }

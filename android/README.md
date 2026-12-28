@@ -17,7 +17,7 @@ Cài đặt đổi bằng lời hoặc `test conf`:
 | `skin` | hoá thân: `auto` (mặc định, lúc rảnh tự biến vài giây như một cảm xúc) hoặc `none` |
 | `talks` 0, 1, 3, 4 | mắt lúc nói: 0 ngẫu nhiên (mặc định), 1 vươn và hụp, 3 tách ba vạch, 4 khép mở |
 | `hints` 0-2 | tự để ý rồi nhắc bằng chữ, không ra tiếng (mặc định 1, nhiều nhất 10 lần một ngày), xem "Tự để ý" |
-| `voice` 0-1 | trả lời ra tiếng (1) hay chỉ hiện chữ (0); câu gõ thì luôn chỉ hiện chữ |
+| `voice` 0-1 | nói với nó thì nó trả lời ra tiếng (1) hay chỉ hiện chữ (0) |
 | `stay` 1-6 | chữ trong bong bóng ở lại lâu gấp mấy lần (mặc định 1) |
 | `mutter` 0-1 | lúc rảnh tự nói bằng chữ, ngày vài lần, không ra tiếng (mặc định 0) |
 | `sass` 0-3 | độ láo của nét mặt và lời nói (mặc định 3) |
@@ -60,7 +60,7 @@ Bong bóng ghi "chạm t" thì chạm là làm; không chạm thì tự biến m
 
 **Trí nhớ** (`mind.rs`): bảo nó nhớ gì thì nó nhớ mãi, lần nói chuyện nào cũng biết. Mật khẩu, số thẻ... thì chỉ nằm trong máy, hỏi lại thì hiện lên màn hình chứ không gửi cho máy chủ giọng nói.
 
-**Gõ**: nhắc việc và phép tính thì điện thoại tự làm, không cần mạng; còn lại gửi cho AI, trả lời bằng chữ, không ra tiếng.
+**Gõ** (`orders.rs`): chạm đúp vào nó rồi gõ. Điện thoại tự hiểu tại chỗ, không cần mạng, trả lời bằng chữ, không ra tiếng: "nhắc t 15h họp", "hẹn giờ 5 phút luộc trứng", "mở zalo", "bật đèn pin", "tắt wifi", "độ sáng 40", "gọi mẹ", "nhắn mẹ là con về muộn", "nghe bài lạc trôi", "chỉ đường tới hồ gươm", "nhớ xe để tầng B2" rồi "xe để đâu", "mai mưa không", "có gì mới", "15% của 230k"... Bắt đầu bằng "máy tính" thì câu đó được giao cho `island` trên PC ("máy tính tắt tiếng"). Câu nào không hiểu thì hỏi Claude trên PC qua SSH (`island think`, dùng gói Claude của chính chủ máy); Claude không có công cụ nào, muốn làm gì thì chỉ được trả về một câu lệnh như trên. Máy chủ giọng nói không nhận chữ gõ.
 
 ## Việc trên điện thoại
 
@@ -111,6 +111,7 @@ Lần đầu trên điện thoại: chọn DeskBot làm trợ lý mặc định 
 cd android/native && cargo test        # có cả thử với sshd thật, bỏ qua nếu máy không có
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test event headphones   # như thể vừa có chuyện đó
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test write 12*3         # như thể vừa gõ
+adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf trace 1       # rồi "test heard": máy chủ gửi về những gì
 adb shell dumpsys activity service org.cheip.deskbot/.Brain              # trạng thái
 adb shell dumpsys activity service org.cheip.deskbot/.Brain face SPEAKING
 adb shell dumpsys activity service org.cheip.deskbot/.Brain test conf hears 2

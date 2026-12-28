@@ -149,6 +149,12 @@ impl Place {
         if c == 0 { Ok(o) } else { Err(o) }
     }
 
+    /// The computer only: one of our own commands, what it wrote and how it
+    /// ended; no card, no journal
+    pub fn quietly(&self, cmd: &str) -> Result<(String, Option<i32>), String> {
+        self.agent(cmd)
+    }
+
     /// already allowed: runs it there
     pub fn run(&self, cmd: &str) -> Result<Value, String> {
         act::card(self.name, cmd, "", "run");
