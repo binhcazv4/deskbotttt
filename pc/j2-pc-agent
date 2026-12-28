@@ -108,13 +108,14 @@ run_shell() {
 focused_output() {
   umbriel outputs 2>/dev/null | awk '/^[^ ]/{o=$1} /Focused: yes/{print o; exit}'
 }
+# (every workspace has its own "focused" one; only one of them has the keyboard)
 win_rows() {
   umbriel windows --json 2>/dev/null | python3 -c '
 import json,sys
 for w in json.load(sys.stdin):
     t=(w.get("title") or "").replace("\t"," ")[:120]
     out=w.get("output","") + (" minimized" if w.get("minimized") else "")
-    row=[w["id"], w.get("app_id",""), t, out] + (["focused"] if w.get("focused") else [])
+    row=[w["id"], w.get("app_id",""), t, out] + (["focused"] if w.get("active", w.get("focused")) else [])
     print("\t".join(row))'
 }
 # id, app id or a word of the title -> window id
