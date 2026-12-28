@@ -564,7 +564,7 @@ pub fn happened(e: &str) {
         _ => {}
     }
     notes::ran(e);
-    if !notes::EVENTS.iter().any(|x| x.0 == e) || matches!(e, "notice" | "battery_low" | "headphones_off") {
+    if !notes::EVENTS.iter().any(|x| x.0 == e) || matches!(e, "notice" | "battery_low" | "battery_full" | "headphones_off") {
         return;
     }
     let now = own::now();
@@ -857,9 +857,15 @@ pub fn noted(at: i64, what: &str, every: Every) -> String {
         // (1 = Monday .. 7 = Sunday)
         a["days"] = json!(if mask == when::ALL_DAYS { vec![] } else { (1..=7).filter(|d| mask >> (d % 7) & 1 == 1).collect::<Vec<i32>>() });
     }
-    let again = when::repeats(every);
+    match every {
+        Every::Secs(s) => a["each"] = json!(s),
+        Every::Month(d) => a["month"] = json!(d),
+        _ => {}
+    }
+    let first = clock_of(at, own::now());
     match notes::note(&a) {
-        Ok(_) => format!("Ừ, {}{} t nhắc: {what}", clock_of(at, own::now()), if again.is_empty() { String::new() } else { format!(" ({again})") }),
+        Ok(_) if every == Every::Once => format!("Ừ, {first} t nhắc: {what}"),
+        Ok(_) => format!("Ừ, {} t nhắc: {what}. Lần tới {first}{}", when::repeats(every), if matches!(every, Every::Secs(_)) { ", khuya thì t im" } else { "" }),
         Err(e) => format!("Không được: {e}"),
     }
 }
@@ -881,6 +887,7 @@ pub fn plans() -> String {
     let mut l: Vec<(i64, String)> = Phone.meets(now, end).iter().map(|e| (if e.all_day { 0 } else { e.at }, meet(e, now))).collect();
     l.extend(Phone.reminders(now, now + 30 * DAY).into_iter().chain(notes::soon(now, now + 8 * DAY)).map(|(at, t)| (at, format!("{} {}", clock_of(at, now), cut(&t, 40)))));
     l.sort();
+    l.extend(notes::waiting().into_iter().map(|t| (i64::MAX, cut(&t, 60))));
     let more = l.len().saturating_sub(6);
     let s = l.into_iter().take(6).map(|x| x.1).collect::<Vec<_>>().join(", ");
     match (s.is_empty(), more) {
@@ -906,7 +913,8 @@ pub fn remind(s: &str, now: i64) -> Option<(i64, String, Every)> {
         k = n;
     }
     let from = t.one(k, &["nhắc nhở", "đặt nhắc", "nhắc"])?;
-    let w = when::when(s, now).filter(|w| w.at > now && !w.guess && !matches!(w.every, Every::Secs(_) | Every::Month(_)))?;
+    // ("mai uống thuốc" says no hour: nine, and it says so)
+    let w = when::when(s, now).filter(|w| w.at > now)?;
     let what = when::rest(s, &t, from, &w.used);
     Some((w.at, if what.is_empty() { "Tới giờ rồi".into() } else { what }, w.every))
 }
@@ -1127,6 +1135,9 @@ mod tests {
         assert_eq!(r("ê nhắc t 15h họp nhóm nhé"), Some(("15:00".into(), "họp nhóm".into(), Every::Once)));
         let (_, w, e) = r("nhắc t uống thuốc 8h mỗi ngày").unwrap();
         assert!(w == "uống thuốc" && e == Every::Days(when::ALL_DAYS));
+        assert_eq!(r("nhắc t mai uống thuốc"), Some(("9:00 mai".into(), "uống thuốc".into(), Every::Once)));
+        assert_eq!(r("nhắc t mỗi 2 tiếng uống nước"), Some(("12:00".into(), "uống nước".into(), Every::Secs(7200))));
+        assert_eq!(r("nhắc t ngày 5 hàng tháng 8h đóng tiền nhà").map(|r| (r.1, r.2)), Some(("đóng tiền nhà".into(), Every::Month(5))));
         for s in ["nhắc t mua sữa", "hôm nay ăn gì", "bao giờ tới 15h"] {
             assert!(r(s).is_none(), "{s}");
         }

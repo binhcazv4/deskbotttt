@@ -360,6 +360,10 @@ pub fn steps(v: &Value) -> Vec<Value> {
                 let t = if matches!(crate::notes::flat(val).as_str(), "brief" | "tomtat" | "tomtatngay") { crate::wits::day() } else { val.to_string() };
                 hands().map(|h| h.face(&format!("@NOTE {}", t.replace('\n', " ")))).map(|_| json!("ok"))
             }
+            "remind" => hands().and_then(|h| {
+                h.face(&format!("@NOTE ⏰ {}", val.replace('\n', " ")));
+                h.act(&json!({"a": "ring", "title": "Nhắc", "text": val}))
+            }),
             "wake" => place::wake(),
             "pc_app" => PC.say(&format!("open {}", word(val, " ", 80))).map(|o| json!(o)),
             d => place::find(d).ok_or("bước lạ".into()).and_then(|p| p.run(val)),
@@ -428,7 +432,7 @@ fn call(name: &str, a: &Value) -> Result<Value, String> {
             }
             hands()?.act(&match s("action").as_str() {
                 "timer" => json!({"a": "timer", "secs": a["seconds"].as_i64().filter(|n| (1..86400).contains(n)).ok_or("seconds?")?, "label": s("label")}),
-                "add" => json!({"a": "alarm", "h": a["hour"].as_i64().filter(|h| (0..24).contains(h)).ok_or("hour 0-23?")?, "m": a["minute"].as_i64().unwrap_or(0).clamp(0, 59), "label": s("label")}),
+                "add" => json!({"a": "alarm", "h": a["hour"].as_i64().filter(|h| (0..24).contains(h)).ok_or("hour 0-23?")?, "m": a["minute"].as_i64().unwrap_or(0).clamp(0, 59), "label": s("label"), "days": a["days"].as_array().cloned().unwrap_or_default()}),
                 _ => json!({"a": "alarms"}),
             })
         }
@@ -516,7 +520,7 @@ fn list() -> Vec<Value> {
         t("self.phone.app", "Ứng dụng trên điện thoại này: open mở app theo tên, list liệt kê, home về màn hình chính.", json!({"action": one(&["open", "list", "home"]), "name": st("tên app")}), &["action"]),
         t("self.phone.media", "Nhạc hoặc phim đang phát trên điện thoại này.", json!({"action": one(&["play", "pause", "next", "previous"])}), &["action"]),
         t("self.phone.torch", "Đèn pin của điện thoại này.", json!({"on": {"type": "boolean"}}), &["on"]),
-        t("self.phone.alarm", "Báo thức (add: hour, minute) và đếm ngược (timer: seconds) trên điện thoại này; list mở danh sách báo thức.", json!({"action": one(&["add", "timer", "list"]), "hour": {"type": "integer"}, "minute": {"type": "integer"}, "seconds": {"type": "integer"}, "label": st("nhãn")}), &["action"]),
+        t("self.phone.alarm", "Báo thức (add: hour, minute; days 1=thứ hai .. 7=chủ nhật nếu lặp lại) và đếm ngược (timer: seconds) trên điện thoại này; list mở danh sách báo thức.", json!({"action": one(&["add", "timer", "list"]), "hour": {"type": "integer"}, "minute": {"type": "integer"}, "seconds": {"type": "integer"}, "days": {"type": "array", "items": {"type": "integer"}}, "label": st("nhãn")}), &["action"]),
         t("self.phone.last_result", "Kết quả của lệnh chạy gần nhất.", json!({}), &[]),
         t("self.phone.history", "Nhật ký những gì DeskBot đã làm (cũng hiện lên màn hình).", json!({"count": {"type": "integer"}}), &[]),
         t("self.phone.undo", "Hoàn tác thay đổi cài đặt gần nhất của DeskBot (không hoàn tác được lệnh đã chạy).", json!({}), &[]),
@@ -526,7 +530,7 @@ fn list() -> Vec<Value> {
             "self.shortcut",
             &format!("Lệnh tắt do người dùng dạy: khi họ nói đúng cụm đó thì gọi run. Đang có: {}. teach: lưu cụm mới với các bước.", if cuts.is_empty() { "chưa có" } else { &cuts }),
             json!({"action": one(&["run", "teach", "list", "forget"]), "name": st("cụm người dùng nói"), "steps": {"type": "array", "description": "các bước theo thứ tự", "items": {"type": "object", "properties": {
-                "do": {"type": "string", "enum": ["open_app", "setting", "say", "tap", "type", "phone", "pc", "v50s", "j2", "claude", "pc_app", "wake"], "description": "say: DeskBot hiện dòng chữ đó (value \"brief\": tóm tắt ngày); wake: bật máy tính (value: wol); open_app/pc_app: mở app trên điện thoại/máy tính; setting: công tắc điện thoại, ví dụ wifi off (như self.phone.setting); tap: bấm nút có chữ đó trong app đang mở; type: gõ vào ô đang chọn; phone: lệnh shell Android; pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code"},
+                "do": {"type": "string", "enum": ["open_app", "setting", "say", "remind", "tap", "type", "phone", "pc", "v50s", "j2", "claude", "pc_app", "wake"], "description": "say: DeskBot hiện dòng chữ đó (value \"brief\": tóm tắt ngày); remind: chuông nhắc với dòng chữ đó; wake: bật máy tính (value: wol); open_app/pc_app: mở app trên điện thoại/máy tính; setting: công tắc điện thoại, ví dụ wifi off (như self.phone.setting); tap: bấm nút có chữ đó trong app đang mở; type: gõ vào ô đang chọn; phone: lệnh shell Android; pc/v50s/j2: lệnh bash trên máy đó; claude: mở phiên Claude Code"},
                 "value": st("lệnh, lời nhắn cho Claude, hoặc tên app"), "project": st("dự án, cho claude")}, "required": ["do", "value"]}}}),
             &["action"],
         ),

@@ -110,7 +110,8 @@ fn pick(l: &[Value], a: &Value, key: &str) -> Result<usize, String> {
 // ---- notes ------------------------------------------------------------------------
 
 fn row(x: &Value) -> String {
-    let due = x["due"].as_i64().map(|t| format!(" ⏰ {}{}", own::clock(t), if x["repeat"].is_array() { " (lặp lại)" } else { "" })).unwrap_or_default();
+    let again = x["repeat"].is_array() || x["each"].is_i64() || x["month"].is_i64();
+    let due = x["due"].as_i64().map(|t| format!(" ⏰ {}{}", own::clock(t), if again { " (lặp lại)" } else { "" })).unwrap_or_default();
     format!("{}. {}{due}", x["id"], x["text"].as_str().unwrap_or(""))
 }
 
@@ -139,6 +140,10 @@ pub fn note(a: &Value) -> Result<Value, String> {
                     x["due"] = json!(d);
                     if a["repeat"].as_bool() == Some(true) || a["days"].is_array() {
                         x["repeat"] = json!(days(&a["days"]));
+                    } else if let Some(s) = a["each"].as_i64() {
+                        x["each"] = json!(s.max(60));
+                    } else if let Some(d) = a["month"].as_i64().filter(|d| (1..=31).contains(d)) {
+                        x["month"] = json!(d);
                     }
                 }
                 let say = row(&x);
@@ -156,7 +161,12 @@ pub fn note(a: &Value) -> Result<Value, String> {
                     arm();
                     return Ok(json!({"deleted": row(&x)}));
                 }
-                let x = l.remove(pick(&l, a, "text")?);
+                let n = match pick(&l, a, "text") {
+                    // ("khi về nhà nhắc t tưới cây" waits among what it does by itself)
+                    Err(e) if a["id"].is_null() => { drop(_g); return forget(a).ok_or(e) }
+                    n => n?,
+                };
+                let x = l.remove(n);
                 save(NOTES, &l)?;
                 json!({"deleted": row(&x)})
             }
@@ -204,6 +214,33 @@ fn drop_auto(at: i64) -> Result<Value, String> {
     arm();
     Ok(json!({"deleted": x["name"]}))
 }
+/// the one reminder that waits for something to happen, by its words
+fn forget(a: &Value) -> Option<Value> {
+    let _g = ONE.lock().unwrap();
+    let mut l = load(AUTOS);
+    let n = pick(&l, a, "name").ok().filter(|n| l[*n]["steps"][0]["do"] == "remind")?;
+    let x = l.remove(n);
+    save(AUTOS, &l).ok()?;
+    Some(json!({"deleted": x["name"]}))
+}
+/// "khi về nhà nhắc t tưới cây": it rings when that happens, the next time or
+/// each time
+pub fn waits(e: &str, what: &str, once: bool) -> Result<(), String> {
+    act::unlocked()?;
+    let _g = ONE.lock().unwrap();
+    let mut l = load(AUTOS);
+    if l.len() > 60 {
+        return Err("nhiều hẹn quá rồi, bỏ bớt đi".into());
+    }
+    let what: String = what.chars().take(200).collect();
+    l.push(json!({"id": next_id(&l), "name": format!("nhắc {what}"), "event": e, "once": once, "steps": [{"do": "remind", "value": what}]}));
+    save(AUTOS, &l)
+}
+/// what waits like that: "khi về tới nhà nhắc tưới cây"
+pub fn waiting() -> Vec<String> {
+    let _g = ONE.lock().unwrap();
+    load(AUTOS).iter().filter(|x| x["steps"][0]["do"] == "remind").filter_map(|x| Some(format!("{} {}", EVENTS.iter().find(|e| x["event"] == e.0)?.1, x["name"].as_str()?))).collect()
+}
 /// Typed by whoever holds the phone, harmless, once: no touch for that. (What
 /// the AI wants to happen by itself asks for one, see `auto`)
 pub fn once(at: i64, name: &str, steps: Value) -> Result<(), String> {
@@ -231,10 +268,11 @@ pub fn best(q: &str) -> Option<String> {
 
 // ---- by itself ----------------------------------------------------------------------
 
-pub const EVENTS: [(&str, &str); 8] = [
+pub const EVENTS: [(&str, &str); 9] = [
     ("charging", "khi cắm sạc"),
     ("unplugged", "khi rút sạc"),
     ("battery_low", "khi sắp hết pin"),
+    ("battery_full", "khi pin đầy"),
     ("headphones", "khi nối tai nghe"),
     ("headphones_off", "khi rút tai nghe"),
     ("morning", "lần mở khoá đầu tiên buổi sáng"),
@@ -248,9 +286,18 @@ pub fn has_auto(what: &str, value: &str) -> bool {
 }
 /// those that wait for this event
 pub fn ran(e: &str) {
-    for x in load(AUTOS).iter().filter(|x| x["event"] == e && e != "notice") {
-        run(x);
-    }
+    let hit: Vec<Value> = {
+        let _g = ONE.lock().unwrap();
+        let mut l = load(AUTOS);
+        let hit: Vec<Value> = l.iter().filter(|x| x["event"] == e && e != "notice").cloned().collect();
+        // (what was wanted once has happened)
+        if hit.iter().any(|x| x["once"] == true) {
+            l.retain(|x| x["event"] != e || x["once"] != true);
+            let _ = save(AUTOS, &l);
+        }
+        hit
+    };
+    hit.iter().for_each(run);
 }
 
 pub fn auto(a: &Value) -> Result<Value, String> {
@@ -258,10 +305,11 @@ pub fn auto(a: &Value) -> Result<Value, String> {
     let now = own::now();
     let what = |x: &Value| {
         let w = match x["due"].as_i64() {
+            Some(d) if x["once"] == true => format!("lúc {}", own::clock(d)),
             Some(d) => format!("lúc {}{}", &own::clock(d)[6..], x["repeat"].as_array().filter(|d| !d.is_empty()).map_or(" mỗi ngày".into(), |d| format!(", thứ {}", d.iter().map(|d| d.as_u64().map_or(0, |d| d + 1).to_string().replace('8', "CN")).collect::<Vec<_>>().join(" ")))),
             None => EVENTS.iter().find(|e| x["event"] == e.0).map_or("", |e| e.1).to_string() + &x["from"].as_str().map_or(String::new(), |f| format!(" của {f}")),
         };
-        format!("{}. {}: {w}", x["id"], x["name"].as_str().unwrap_or(""))
+        format!("{}. {}: {w}{}", x["id"], x["name"].as_str().unwrap_or(""), if x["once"] == true { ", một lần" } else { "" })
     };
     match s("action").as_str() {
         "add" => {
@@ -273,6 +321,8 @@ pub fn auto(a: &Value) -> Result<Value, String> {
                         return Err("from? (tên app hoặc người, thông báo của ai)".into());
                     }
                     x["from"] = json!(s("from").chars().take(60).collect::<String>());
+                } else if a["once"] == true {
+                    x["once"] = json!(true);
                 }
             } else {
                 x["due"] = json!(when(&s("at"), now).map_err(|e| format!("cần at hoặc event; {e}"))?);
@@ -329,10 +379,23 @@ fn arm() {
 fn due(name: &str, now: i64) -> Vec<Value> {
     let _g = ONE.lock().unwrap();
     let mut l = load(name);
-    let mut out = Vec::new();
+    let (mut out, mut moved) = (Vec::new(), false);
     l.retain_mut(|x| {
         let Some(d) = x["due"].as_i64().filter(|d| *d <= now + 1) else { return true };
+        // ("mỗi 2 tiếng" is not meant for the night)
+        if let Some(s) = x["each"].as_i64() {
+            if !own::quiet() {
+                out.push(x.clone());
+            }
+            x["due"] = json!(d + ((now - d).max(0) / s.max(60) + 1) * s.max(60));
+            moved = true;
+            return true;
+        }
         out.push(x.clone());
+        if let Some(m) = x["month"].as_u64() {
+            x["due"] = json!(crate::when::again(d, crate::when::Every::Month(m as u32), now));
+            return true;
+        }
         if !x["repeat"].is_array() {
             // (a note stays, without its time; what was to happen once has happened)
             x.as_object_mut().unwrap().remove("due");
@@ -341,7 +404,7 @@ fn due(name: &str, now: i64) -> Vec<Value> {
         x["due"] = json!(after(d, &days(&x["repeat"]), now));
         true
     });
-    if !out.is_empty() {
+    if moved || !out.is_empty() {
         let _ = save(name, &l);
     }
     out
@@ -461,6 +524,32 @@ mod tests {
         note(&json!({"action": "delete", "text": "MUA sua"})).unwrap();
         note(&json!({"action": "edit", "id": 2, "text": "gọi ba"})).unwrap();
         assert!(load(NOTES).len() == 2 && load(NOTES)[0]["text"] == "gọi ba");
+        // every two hours, except in the night; on a day of each month
+        let at = own::stamp(now + 600)[..16].to_string();
+        note(&json!({"action": "add", "text": "uống nước", "at": at, "each": 7200})).unwrap();
+        note(&json!({"action": "add", "text": "tiền nhà", "at": at, "month": 5})).unwrap();
+        let next = |t: &str| load(NOTES).iter().find(|x| x["text"] == t).unwrap()["due"].as_i64().unwrap();
+        let first = next("uống nước");
+        let l = due(NOTES, now + 601);
+        assert_eq!(l.iter().any(|x| x["text"] == "uống nước"), !own::quiet());
+        assert!(l.iter().any(|x| x["text"] == "tiền nhà") && next("uống nước") == first + 7200 && own::local(next("tiền nhà")).tm_mday == 5);
+        // (the phone was off for a day: once, not twelve times)
+        due(NOTES, first + 7200 * 12 + 60);
+        assert_eq!(next("uống nước"), first + 7200 * 13);
+        for t in ["uong nuoc", "tien nha"] {
+            note(&json!({"action": "delete", "text": t})).unwrap();
+        }
+        // it waits for something to happen: once, or each time
+        waits("home", "tưới cây", true).unwrap();
+        waits("charging", "rút sớm", false).unwrap();
+        assert_eq!(waiting(), ["khi về tới nhà nhắc tưới cây", "khi cắm sạc nhắc rút sớm"]);
+        ran("unplugged");
+        ran("charging");
+        assert_eq!(waiting().len(), 2);
+        ran("home");
+        assert_eq!(waiting(), ["khi cắm sạc nhắc rút sớm"]);
+        note(&json!({"action": "delete", "text": "rút sớm"})).unwrap();
+        assert!(load(AUTOS).is_empty() && note(&json!({"action": "delete", "text": "rút sớm"})).is_err());
 
         // by itself: only after a touch, and never what is dangerous
         let steps = json!([{"do": "setting", "value": "dnd on"}, {"do": "open_app", "value": "spotify"}]);

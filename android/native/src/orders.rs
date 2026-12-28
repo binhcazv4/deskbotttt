@@ -53,6 +53,8 @@ pub enum Order {
     Remind(i64, String, Every),
     /// once, at that time, these steps, as it was said
     Once(i64, Value, String),
+    /// when this happens (notes::EVENTS), a ring with these words; only the next time?
+    Waits(&'static str, String, bool),
     Many(Vec<Order>),
 }
 
@@ -73,7 +75,8 @@ const COMPUTER: [&str; 6] = ["máy tính", "pc", "laptop", "máy bàn", "máy vi
 const ON: [&str; 4] = ["bật lại", "bật", "mở", "kích hoạt"];
 const OFF: [&str; 6] = ["tắt", "ngắt", "đóng", "bỏ", "dừng", "hết"];
 /// what can happen (notes::EVENTS), and how that is said after "khi"
-const HAPPENS: [(&str, &[&str]); 7] = [
+const HAPPENS: [(&str, &[&str]); 8] = [
+    ("battery_full", &["pin đầy", "đầy pin", "sạc đầy", "sạc xong", "sạc pin đầy", "sạc pin xong", "đủ pin"]),
     ("charging", &["cắm sạc", "sạc pin", "sạc máy"]),
     ("unplugged", &["rút sạc", "tháo sạc"]),
     ("battery_low", &["sắp hết pin", "hết pin", "pin yếu", "pin thấp"]),
@@ -95,7 +98,7 @@ const APPS: [(&str, &str); 27] = [
     ("google maps", "Maps"), ("maps", "Maps"), ("momo", "MoMo"), ("netflix", "Netflix"), ("discord", "Discord"), ("threads", "Threads"), ("twitter", "X"), ("chplay", "Play Store"),
 ];
 /// Small talk, answered at once: what is said (the whole sentence), what it says
-const CHAT: [(&[&str], &[&str]); 18] = [
+const CHAT: [(&[&str], &[&str]); 19] = [
     (&["cảm ơn", "cám ơn", "thanks", "thank you", "tks", "ok cảm ơn", "cảm ơn nhiều"], &["Có gì đâu, t vốn tốt tính mà", "Khỏi ơn. Sạc pin cho t là được", "Ừ, ghi vào sổ nợ rồi đó"]),
     (&["hello", "hi", "chào", "xin chào", "alo", "hey", "yo", "helo", "hế lô"], &["Gì đó?", "Chào. Có việc hay rảnh quá?", "Có mặt. Nói đi", "Ờ, t nghe"]),
     (&["ngủ ngon", "chúc ngủ ngon", "ngủ đây", "đi ngủ đây", "t ngủ đây", "t đi ngủ đây", "t đi ngủ"], &["Ngủ ngon. Mắt t thức thay m", "Ngủ đi, đừng có lén cầm máy nữa", "Ngủ ngon. Mơ thấy t thì tính phí"]),
@@ -116,6 +119,7 @@ const CHAT: [(&[&str], &[&str]); 18] = [
     (&["ăn cơm chưa", "ăn chưa", "ăn gì chưa"], &["T ăn pin. M ăn chưa?", "Rồi, năm vạch sóng với một ly pin"]),
     (&["bao nhiêu tuổi", "mấy tuổi", "bao nhiêu tuổi rồi"], &["Đủ tuổi để dạy m xài điện thoại", "Hỏi tuổi là vô duyên đó"]),
     (&["khoẻ không", "có khoẻ không", "ổn không"], &["Khoẻ. Pin m khoẻ thì t khoẻ", "Vẫn đẹp trai như hôm qua"]),
+    (&["ok", "oke", "okê", "okay", "okie", "ừ", "ừm", "ừa", "ờ", "được", "đc", "rồi", "ok m", "ok rồi", "biết rồi"], &["Ừ", "Vậy nha, cần thì gõ", "Ok, t lượn đây"]),
     (&["test", "thử", "123", "abc", "một hai ba"], &["Nghe. Khỏi thử", "Sống. Sống nhăn răng"]),
 ];
 
@@ -171,6 +175,21 @@ fn power(s: &str) -> Option<&'static str> {
     .map(|x| x.0)
 }
 
+/// the full moon, the first of a month of the moon: "rằm tháng này", "rằm tháng bảy"
+fn moon_day(t: &Text, today: i64) -> Option<(String, i64)> {
+    const MONTHS: [(&str, i64); 13] = [("giêng", 1), ("hai", 2), ("ba", 3), ("tư", 4), ("năm", 5), ("sáu", 6), ("bảy", 7), ("tám", 8), ("chín", 9), ("mười một", 11), ("mười hai", 12), ("mười", 10), ("chạp", 12)];
+    let (name, day, n) = [("Rằm", 15, &["rằm"][..]), ("Mùng một", 1, &["mùng 1", "mồng 1", "mùng một", "mồng một"])].into_iter().find_map(|(name, day, w)| Some((name, day, t.has_any(w)?.1)))?;
+    let of = |n: i64| { let d = moon::date_of(n); moon::lunar(d.0, d.1, d.2) };
+    let month = if t.is(n, "tháng") { t.b.get(n + 1).and_then(|b| b.num).map(|m| m as i64).or_else(|| MONTHS.iter().find(|m| t.words(n + 1, m.0).is_some()).map(|m| m.1)) } else { None };
+    if let Some(m) = month {
+        let x = moon::solar(day, m, today)?;
+        return Some((format!("{name} tháng {}", match m { 1 => "giêng".into(), 12 => "chạp".into(), m => m.to_string() }), moon::day_number(x.0, x.1, x.2)));
+    }
+    // ("tháng sau" is not this month's, even when that is still to come)
+    let this = of(today).1;
+    let next = t.words(n, "tháng sau").is_some();
+    (today..today + 62).find(|n| { let l = of(*n); l.0 == day && !(next && l.1 == this) }).map(|n| (name.into(), n))
+}
 /// a day everybody knows: its name, when it is next (day_number)
 fn feast(t: &Text, today: i64) -> Option<(&'static str, i64)> {
     // (a day of the moon's year, or of the sun's)
@@ -211,7 +230,43 @@ pub fn read(s: &str, now: i64) -> Option<Order> {
     if let Some((r, _)) = sums::work(s) {
         return Some(Order::Say(format!("= {r}")));
     }
-    by_itself(s, now).or_else(|| many(s, now)).or_else(|| one(s, now))
+    by_itself(s, now).or_else(|| many(s, now)).or_else(|| a_while(s, now)).or_else(|| one(s, now))
+}
+
+/// how that is taken back: the steps, as one says it
+fn back(o: &Order) -> Option<(Vec<Value>, String)> {
+    let step = |d: &str, v: String, say: String| Some((vec![json!({"do": d, "value": v})], say));
+    match o {
+        Order::Many(l) => {
+            let l = l.iter().map(back).collect::<Option<Vec<_>>>()?;
+            Some((l.iter().flat_map(|x| x.0.clone()).collect(), l.into_iter().map(|x| x.1).collect::<Vec<_>>().join(", ")))
+        }
+        Order::Tool("self.phone.setting", a, _) => {
+            let (what, on) = (a["what"].as_str()?, a["value"] == "on");
+            let name = SWITCHES.iter().find(|w| w.0 == what)?.2;
+            let name = if name.starts_with("Wi") || name.starts_with("NF") || name.starts_with("Blue") { name.into() } else { name.to_lowercase() };
+            step("setting", format!("{what} {}", if on { "off" } else { "on" }), format!("{} {name}", if on { "tắt" } else { "bật lại" }))
+        }
+        Order::Tool("self.phone.torch", a, _) if a["on"] == true => step("torch", "off".into(), "tắt đèn".into()),
+        Order::Tool("self.phone.media", a, _) if a["action"] == "play" => step("media", "pause".into(), "dừng nhạc".into()),
+        Order::Tool("self.phone.media", a, _) if a["action"] == "pause" => step("media", "play".into(), "phát nhạc lại".into()),
+        Order::Tool("self.phone.launch", a, _) if a["kind"] == "music" => step("media", "pause".into(), "dừng nhạc".into()),
+        _ => None,
+    }
+}
+/// "im lặng 1 tiếng", "nghe nhạc 30 phút": now, and back again after that
+fn a_while(s: &str, now: i64) -> Option<Order> {
+    let t = Text::new(s);
+    let (secs, used) = when::span(s)?;
+    // ("30 phút nữa", "sau 1 tiếng" is another time)
+    if !(60..=86_400).contains(&secs) || question(s, &t) || (0..t.b.len()).any(|n| used[n] && t.any(n, &["nữa", "sau"])) {
+        return None;
+    }
+    let what = rest(s, &t, 0, &used);
+    let what = [" rồi tắt", " rồi thôi", " rồi dừng", " rồi bật lại", " rồi mở lại"].iter().fold(what.as_str(), |w, e| w.strip_suffix(e).unwrap_or(w)).to_string();
+    let o = many(&what, now).or_else(|| one(&what, now))?;
+    let (steps, name) = back(&o)?;
+    Some(Order::Many(vec![o, Order::Once(now + secs, json!(steps), name)]))
 }
 
 /// The steps of what may be done without anybody there (own::steps)
@@ -251,9 +306,17 @@ fn by_itself(s: &str, now: i64) -> Option<Order> {
     };
     for (e, words) in &HAPPENS {
         let Some((a, b)) = t.has_any(words) else { continue };
-        let Some(m) = (a.saturating_sub(4)..a).find(|k| t.any(*k, &["khi", "lúc", "hễ", "cứ", "nếu", "mỗi"])) else { continue };
+        // ("về nhà nhắc t tưới cây", too)
+        let first = a < 2 && t.any(b, &["thì", "nhắc"]);
+        let Some(m) = (a.saturating_sub(4)..a).find(|k| t.any(*k, &["khi", "lúc", "hễ", "cứ", "nếu", "mỗi"])).or(first.then_some(a)) else { continue };
         let before: Vec<bool> = (0..t.b.len()).map(|k| k >= m).collect();
         let text = bare(&if m < 2 { rest(s, &t, b, &none) } else { rest(s, &t, 0, &before) });
+        let w = Text::new(&text);
+        if let Some(n) = w.one(0, &["nhắc nhở", "nhắc"]) {
+            let what = rest(&text, &w, n, &[]);
+            let always = t.has_any(&["mỗi khi", "mỗi lần", "mỗi lúc", "hễ", "cứ", "lần nào", "luôn"]).is_some();
+            return (!what.is_empty()).then(|| Order::Waits(e, what, !always));
+        }
         let l = order(&text)?;
         let when = notes::EVENTS.iter().find(|x| x.0 == *e).map_or("", |x| x.1);
         return Some(Order::Tool("self.automation", json!({"action": "add", "name": text, "event": e, "steps": l}), format!("Rồi, {when} thì t tự {text}")));
@@ -262,7 +325,9 @@ fn by_itself(s: &str, now: i64) -> Option<Order> {
     // ("mở nhạc 30 phút" is not "in 30 minutes")
     let said = t.has_any(&["nữa", "sau", "lúc", "vào", "mỗi", "hàng", "hằng", "tới", "đúng", "mai"]).is_some() || w.used.first() == Some(&true);
     let text = bare(&rest(s, &t, 0, &w.used));
-    let l = order(&text).filter(|_| said)?;
+    // ("vào lớp lúc 7h": there is nothing to open)
+    let opens = Text::new(&text).one(0, &["mở", "bật", "vào app", "chạy app"]).is_some();
+    let l = order(&text).filter(|l| said && (opens || l.iter().all(|x| x["do"] != "open_app")))?;
     match w.every {
         Every::Once if w.at - now < 8 * 86_400 => Some(Order::Once(w.at, json!(l), text)),
         Every::Days(mask) => {
@@ -293,7 +358,7 @@ fn many(s: &str, now: i64) -> Option<Order> {
         return None;
     }
     let closed = |o: &Order| match o {
-        Order::Tool(n, a, _) => matches!(*n, "self.phone.setting" | "self.phone.torch" | "self.phone.media" | "self.audio_speaker.set_volume" | "self.phone.app" | "self.phone.alarm" | "self.pc.wake") || *n == "self.phone.launch" && matches!(a["kind"].as_str(), Some("camera" | "video" | "settings")),
+        Order::Tool(n, a, _) => matches!(*n, "self.phone.setting" | "self.phone.torch" | "self.phone.media" | "self.audio_speaker.set_volume" | "self.phone.app" | "self.phone.alarm" | "self.pc.wake" | "self.pc.shell") || *n == "self.phone.launch" && matches!(a["kind"].as_str(), Some("camera" | "video" | "settings")),
         Order::Louder(_) | Order::Tell(_) | Order::Face(_) => true,
         _ => false,
     };
@@ -370,7 +435,8 @@ fn one(s: &str, now: i64) -> Option<Order> {
     if at(&["bật", "mở", "đánh thức", "khởi động"]).and_then(|n| t.one(n, &COMPUTER)).is_some_and(&ends) {
         return tool("self.pc.wake", json!({}), "Gọi máy tính dậy rồi, chờ nó chút");
     }
-    if let Some(p) = at(&["tắt", "khoá", "cho", "khởi động lại"]).filter(|n| t.one(*n, &COMPUTER).is_some()) {
+    // ("tắt máy tính", "cho máy tính ngủ" and nothing more)
+    if let Some(p) = at(&["tắt", "khoá", "cho", "khởi động lại"]).filter(|n| t.one(*n, &COMPUTER).is_some_and(|m| ends(m) && !t.any(k, &["cho"]) || t.one(m, &["ngủ", "đi ngủ"]).is_some_and(&ends))) {
         let c = if t.any(k, &["khoá"]) { "loginctl lock-sessions" } else if some(&["ngủ"]) { "systemctl suspend" } else if p > k + 1 { "systemctl reboot" } else { "systemctl poweroff" };
         return tool("self.pc.shell", json!({"command": c}), "Xong, máy tính nghe lời rồi");
     }
@@ -383,6 +449,10 @@ fn one(s: &str, now: i64) -> Option<Order> {
     if let Some((a, _)) = COMPUTER.iter().find_map(|c| t.has(c)).filter(|(a, b)| t.b.len() > 2 && *a > 1 && *b >= t.b.len() && t.any(a - 1, &["trên", "bên", "qua", "sang"])) {
         let used: Vec<bool> = (0..t.b.len()).map(|n| n + 1 >= a).collect();
         return Some(Order::There(rest(s, &t, k, &used)));
+    }
+
+    if whole(&["tắt máy", "tắt nguồn", "tắt điện thoại", "khởi động lại", "khởi động lại máy", "khởi động lại điện thoại", "reboot", "restart"]) {
+        return Some(Order::Say("Nguồn thì m tự bấm nút, t không dám đụng".into()));
     }
 
     // ---- where they live, for the weather
@@ -401,10 +471,16 @@ fn one(s: &str, now: i64) -> Option<Order> {
             return tool("self.phone.alarm", json!({"action": "list"}), "");
         }
         return match &time {
-            Some(w) if w.at > now && w.at - now < 86_400 && w.every == Every::Once => {
+            Some(w) if w.at > now && (w.every == Every::Once && w.at - now < 86_400 || matches!(w.every, Every::Days(_))) => {
                 let l = own::local(w.at);
                 let what = rest(s, &t, n, &w.used);
-                Some(Order::Tool("self.phone.alarm", json!({"action": "add", "hour": l.tm_hour, "minute": l.tm_min, "label": if what.is_empty() || wake { "Dậy đi" } else { &what }}), format!("Báo thức {}", clock_of(w.at, now))))
+                let mut a = json!({"action": "add", "hour": l.tm_hour, "minute": l.tm_min, "label": if what.is_empty() || wake { "Dậy đi" } else { &what }});
+                let mut say = format!("Báo thức {}", clock_of(w.at, now));
+                if let Every::Days(mask) = w.every {
+                    a["days"] = json!((1..=7).filter(|d| mask >> (d % 7) & 1 == 1).collect::<Vec<i32>>());
+                    say = format!("Báo thức {}:{:02} {}. Ngó app đồng hồ coi đúng chưa", l.tm_hour, l.tm_min, when::repeats(w.every));
+                }
+                Some(Order::Tool("self.phone.alarm", a, say))
             }
             Some(_) => Some(Order::Say("Báo thức chỉ đặt được trong 24 giờ tới. Xa hơn thì gõ \"nhắc t …\"".into())),
             None if asks => Some(Order::Tell(About::Alarm)),
@@ -412,7 +488,7 @@ fn one(s: &str, now: i64) -> Option<Order> {
             None => None,
         };
     }
-    if some(&["tắt báo thức", "xoá báo thức", "huỷ báo thức", "xem báo thức"]) {
+    if some(&["tắt báo thức", "xoá báo thức", "huỷ báo thức", "xem báo thức"]) || at(&["huỷ", "xoá", "bỏ", "tắt"]).is_some_and(|n| t.one(n, &["hẹn giờ", "đếm ngược", "timer"]).is_some_and(&ends)) {
         return tool("self.phone.alarm", json!({"action": "list"}), "");
     }
     if let Some(n) = at(&["hẹn giờ", "đếm ngược", "bấm giờ", "canh giờ", "timer"]) {
@@ -424,11 +500,35 @@ fn one(s: &str, now: i64) -> Option<Order> {
             _ => Some(Order::Say("Bao lâu? Gõ kiểu: hẹn giờ 5 phút luộc trứng".into())),
         };
     }
-    // ("mai 9h họp với sếp", too: but only when it says so clearly)
+    if let Some(n) = at(&["huỷ nhắc", "bỏ nhắc", "xoá nhắc", "huỷ hẹn", "bỏ hẹn", "xoá hẹn", "xoá ghi chú", "bỏ ghi chú", "thôi nhắc", "đừng nhắc", "huỷ lịch"]).filter(|n| !t.is(*n, "nữa")) {
+        // (by its time, or by its words)
+        let what = about(n);
+        let due = time.as_ref().filter(|w| !w.guess && rest(s, &t, n, &w.used).is_empty()).map(|w| w.at);
+        return Some(match due {
+            Some(at) => Order::Tool("self.note", json!({"action": "delete", "at": at}), "Bỏ rồi".into()),
+            None if what.is_empty() => Order::Tell(About::Plans),
+            None => Order::Tool("self.note", json!({"action": "delete", "text": what.strip_suffix(" nữa").unwrap_or(&what)}), "Bỏ rồi".into()),
+        });
+    }
+    // "mai 9h họp với sếp", "gọi mẹ lúc 7h", "30 phút nữa ra ngoài": something to do
+    // that begins or ends with a clear time. Not what has words of its own to keep, to
+    // send or to look for
     let meet = at(&["đặt lịch", "lên lịch", "thêm lịch", "đặt hẹn", "có hẹn", "hẹn"]);
-    if let Some(w) = time.as_ref().filter(|w| !asks && w.at > now && !w.guess && !matches!(w.every, Every::Secs(_) | Every::Month(_)) && (meet.is_some() || when::meets(s, now).is_some() && t.b.len() < 16)) {
+    let words = at(&["nhắn tin cho", "nhắn cho", "nhắn", "trả lời", "rep"]).is_some_and(|n| to_whom(&named(n)).is_some())
+        || at(&["ghi", "note", "lưu", "nhớ là", "nhớ rằng", "nhớ giùm", "nhớ hộ", "nhớ giúp", "tìm", "tra", "google", "youtube", "dịch", "viết", "soạn", "kể", "giải thích", "chọn", "huỷ", "bỏ", "xoá", "quên", "đổi", "dời", "tính", "tóm tắt", "nghe bài", "phát bài", "mở bài", "bật bài", "chỉ đường"]).is_some();
+    let edge = |w: &when::When| {
+        let last = (0..t.b.len()).rev().find(|n| !tail(&t, *n));
+        let said = some(&["nữa", "sau", "lúc", "vào", "mỗi", "hàng", "hằng", "đúng", "mai", "mốt", "nay", "sáng", "trưa", "chiều", "tối", "đêm", "khuya"]);
+        let from = t.one(k, &["nhớ"]).unwrap_or(k);
+        w.used.get(from) == Some(&true) || last.is_some_and(|n| w.used[n]) && said
+    };
+    if let Some(w) = time.as_ref().filter(|w| !asks && w.at > now && !w.guess && (meet.is_some() || !words && t.b.len() < 16 && (when::meets(s, now).is_some() || edge(w)))) {
         let what = rest(s, &t, meet.unwrap_or(k), &w.used);
-        if !what.is_empty() {
+        // ("mỗi 2 tiếng nhắc t uống nước")
+        let x = Text::new(&what);
+        let what = x.one(0, &["nhắc nhở", "nhắc"]).map_or(what.clone(), |n| rest(&what, &x, n, &[]));
+        // ("7h rồi" is nothing to do)
+        if !self::ends(&Text::new(&what), 0) {
             return Some(Order::Remind(w.at, what, w.every));
         }
     }
@@ -455,16 +555,6 @@ fn one(s: &str, now: i64) -> Option<Order> {
             return tool("self.note", json!({"action": "list"}), "");
         }
         return Some(Order::Tool("self.note", json!({"action": "add", "text": what}), format!("Ghi rồi: {what}")));
-    }
-    if let Some(n) = at(&["huỷ nhắc", "bỏ nhắc", "xoá nhắc", "huỷ hẹn", "bỏ hẹn", "xoá hẹn", "xoá ghi chú", "bỏ ghi chú", "thôi nhắc", "huỷ lịch"]) {
-        // (by its time, or by its words)
-        let what = about(n);
-        let due = time.as_ref().filter(|w| !w.guess && rest(s, &t, n, &w.used).is_empty()).map(|w| w.at);
-        return Some(match due {
-            Some(at) => Order::Tool("self.note", json!({"action": "delete", "at": at}), "Bỏ rồi".into()),
-            None if what.is_empty() => Order::Tell(About::Plans),
-            None => Order::Tool("self.note", json!({"action": "delete", "text": what}), "Bỏ rồi".into()),
-        });
     }
     if whole(&["việc tự động", "tự động", "xem tự động", "xem việc tự động", "việc tự chạy"]) {
         return tool("self.automation", json!({"action": "list"}), "");
@@ -618,9 +708,9 @@ fn one(s: &str, now: i64) -> Option<Order> {
     }
     let today = day_of(now);
     // "còn mấy ngày nữa tới tết", "bao giờ noel"
-    if some(&["còn mấy ngày", "còn bao nhiêu ngày", "mấy ngày nữa", "bao nhiêu ngày nữa", "bao lâu nữa", "còn bao lâu", "bao giờ", "khi nào", "ngày nào", "hôm nào", "ngày mấy", "ngày bao nhiêu"]) && t.b.len() < k + 12 {
+    if some(&["còn mấy ngày", "còn bao nhiêu ngày", "mấy ngày nữa", "bao nhiêu ngày nữa", "bao lâu nữa", "còn bao lâu", "bao giờ", "khi nào", "ngày nào", "hôm nào", "ngày mấy", "ngày bao nhiêu", "thứ mấy"]) && t.b.len() < k + 12 {
         let date = time.as_ref().filter(|_| t.b.iter().any(|b| b.text == "/") || some(&["tháng"])).map(|w| ("Ngày đó", day_of(w.at)));
-        if let Some((name, at)) = feast(&t, today).or(date) {
+        if let Some((name, at)) = feast(&t, today).map(|x| (x.0.to_string(), x.1)).or_else(|| moon_day(&t, today)).or(date.map(|x| (x.0.into(), x.1))) {
             let (d, left) = (moon::date_of(at), at - today);
             // (1/1/2027 is a Friday)
             let week = when::WEEK[(at - moon::day_number(1, 1, 2027) + 5).rem_euclid(7) as usize];
@@ -785,7 +875,7 @@ fn tell(a: About) -> String {
             }
             Err(e) => e,
         },
-        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, khi cắm sạc thì bật tiết kiệm pin, gọi mẹ, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
+        About::Help => "Gõ kiểu: nhắc t 15h họp, hẹn giờ 5 phút, tắt wifi rồi mở zalo, 30 phút nữa dừng nhạc, im lặng 1 tiếng, khi về nhà nhắc t tưới cây, gọi mẹ, độ sáng 40, nhớ xe để tầng B2, mai mưa không, quán phở gần đây, còn mấy ngày tới tết, máy tính tắt tiếng. Câu nào khó thì t hỏi Claude trên máy tính.".into(),
     }
 }
 
@@ -819,6 +909,10 @@ fn run(o: Order) -> String {
         Order::Remind(at, what, every) => wits::noted(at, &what, every),
         Order::Once(at, steps, name) => match notes::once(at, &name, steps) {
             Ok(()) => format!("Ừ, {} t {name}", clock_of(at, own::now())),
+            Err(e) => format!("Không được: {e}"),
+        },
+        Order::Waits(e, what, once) => match notes::waits(e, &what, once) {
+            Ok(()) => format!("Ừ, {} t nhắc: {what}{}", notes::EVENTS.iter().find(|x| x.0 == e).map_or("", |x| x.1), if once { "" } else { ", lần nào cũng vậy" }),
             Err(e) => format!("Không được: {e}"),
         },
         Order::Many(l) => {
@@ -891,9 +985,9 @@ fn rules(now: i64) -> String {
     format!(
         "Bạn là DeskBot, một con mắt nhỏ sống ở mép màn hình điện thoại Android của người dùng. Xưng \"t\", gọi người dùng là \"m\"{}. Trả lời bằng tiếng Việt, thật ngắn: tối đa 3 câu, dưới 280 ký tự, không xuống dòng, không markdown, không emoji. Không biết chắc thì nói là không chắc.\n\
 Bạn không có công cụ nào. Nhưng nếu người dùng muốn điện thoại làm một trong các việc sau thì chỉ trả về đúng một dòng bắt đầu bằng \"{ORDER} \" rồi một câu theo mẫu:\n\
-nhắc t <lúc nào> <việc> | báo thức <giờ> | hẹn giờ <bao lâu> | ghi lại <nội dung> | nhớ <điều cần nhớ> | mở <tên app> | tìm <từ khoá> | youtube <từ khoá> | nghe <bài hát> | chỉ đường tới <nơi> | gọi <ai> | nhắn <ai> là <nội dung> | bật đèn pin | tắt đèn pin | âm lượng <0-100> | độ sáng <0-100> | bật/tắt wifi, bluetooth, không làm phiền, nền tối, tiết kiệm pin | bài sau | dừng nhạc | biến thành <con vật> | máy tính <câu lệnh cho máy tính>\n\
-Nhiều việc thì nối bằng \" rồi \". Hẹn để tự làm thì thêm giờ (\"30 phút nữa dừng nhạc\") hay \"khi cắm sạc thì …\" (cắm sạc, rút sạc, hết pin, cắm tai nghe, rút tai nghe, ngủ dậy, về nhà).\n\
-Thời gian trong câu lệnh viết kiểu \"10 phút nữa\", \"15h30\", \"mai 8h\", \"thứ sáu 9h\", \"mỗi ngày 7h\". Những việc khác thì trả lời bằng lời.\n\
+nhắc t <lúc nào> <việc> | khi về nhà nhắc t <việc> | báo thức <giờ> | hẹn giờ <bao lâu> | ghi lại <nội dung> | nhớ <điều cần nhớ> | mở <tên app> | tìm <từ khoá> | youtube <từ khoá> | nghe <bài hát> | chỉ đường tới <nơi> | gọi <ai> | nhắn <ai> là <nội dung> | bật đèn pin | tắt đèn pin | âm lượng <0-100> | độ sáng <0-100> | bật/tắt wifi, bluetooth, không làm phiền, nền tối, tiết kiệm pin | bài sau | dừng nhạc | biến thành <con vật> | máy tính <câu lệnh cho máy tính>\n\
+Nhiều việc thì nối bằng \" rồi \". Làm một lúc rồi thôi thì thêm bao lâu (\"im lặng 1 tiếng\", \"nghe nhạc 30 phút\"). Hẹn để tự làm thì thêm giờ (\"30 phút nữa dừng nhạc\") hay \"khi cắm sạc thì …\" (cắm sạc, rút sạc, pin đầy, hết pin, cắm tai nghe, rút tai nghe, ngủ dậy, về nhà).\n\
+Thời gian trong câu lệnh viết kiểu \"10 phút nữa\", \"15h30\", \"mai 8h\", \"thứ sáu 9h\", \"mỗi ngày 7h\", \"mỗi 2 tiếng\". Những việc khác thì trả lời bằng lời.\n\
 Bây giờ là {}:{:02}, {} {}/{}/{}.{pin}{}",
         if own::num("sass") >= 2 { ", giọng láo lỉnh, đanh đá mà tốt bụng" } else { ", giọng thân thiện" },
         t.tm_hour,
@@ -1091,6 +1185,60 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// it is 14:00 on Monday 28/12/2026
+    #[test]
+    fn later_and_again() {
+        let see = |s: &str| read(s, at(14, 0)).map_or("…".into(), |o| match o {
+            Order::Remind(t, w, e) => format!("{} {w}{}", clock_of(t, at(14, 0)), if e == Every::Once { String::new() } else { format!(" ({})", when::repeats(e)) }),
+            Order::Waits(e, w, once) => format!("{e} {w} {once}"),
+            Order::Once(t, l, _) => format!("{} {} {}", clock_of(t, at(14, 0)), l[0]["do"].as_str().unwrap(), l[0]["value"].as_str().unwrap()),
+            Order::Many(l) => format!("{} rồi {}", l.len(), match &l[l.len() - 1] { Order::Once(t, l, name) => format!("{} {name} {}", clock_of(*t, at(14, 0)), l.as_array().unwrap().len()), o => format!("{o:?}") }),
+            Order::Say(s) => s,
+            Order::Tool(n, a, _) => format!("{} {}", n.rsplit('.').next().unwrap(), if a["days"].is_array() { a["days"].to_string() } else { a["text"].as_str().or(a["action"].as_str()).unwrap_or("").to_string() }),
+            Order::Chat(_) => "chat".into(),
+            Order::Tell(a) => format!("{a:?}"),
+            o => format!("{o:?}"),
+        });
+        for (s, want) in [
+            ("gọi mẹ lúc 7h", "19:00 gọi mẹ"),
+            ("nhắn mẹ là mai 8h con về", "people mai 8h con về"),
+            ("tắt bếp 5 phút nữa", "14:05 tắt bếp"),
+            ("vào lớp lúc 7h", "19:00 vào lớp"),
+            ("mở zalo lúc 7h", "19:00 open_app Zalo"),
+            ("ngủ 8h", "…"),
+            ("7h rồi", "…"),
+            ("thứ hai hàng tuần 9h họp", "9:00 ngày 4/1 họp (mỗi thứ hai)"),
+            ("mỗi 2 tiếng nhắc t uống nước", "16:00 uống nước (mỗi 2 tiếng)"),
+            ("nhắc t ngày 5 hàng tháng 8h đóng tiền nhà", "8:00 ngày 5/1 đóng tiền nhà (ngày 5 hàng tháng)"),
+            ("nhắc t mai uống thuốc", "9:00 mai uống thuốc"),
+            ("nhớ 7h tối uống thuốc", "19:00 uống thuốc"),
+            ("nhớ là 7h tối có phim", "memory 7h tối có phim"),
+            ("xoá hẹn 9h sáng mai", "note delete"),
+            ("bỏ nhắc tưới cây", "note tưới cây"),
+            ("đừng nhắc nữa", "config set"),
+            ("hủy hẹn giờ", "alarm list"),
+            ("báo thức 6h từ thứ hai đến thứ sáu", "alarm [1,2,3,4,5]"),
+            ("im lặng 1 tiếng", "2 rồi 15:00 tắt không làm phiền 1"),
+            ("tắt wifi và bluetooth 1 tiếng", "2 rồi 15:00 bật lại Wi-Fi, bật lại Bluetooth 2"),
+            ("mở nhạc 30 phút", "2 rồi 14:30 dừng nhạc 1"),
+            ("nghe lofi 1 tiếng rồi tắt", "2 rồi 15:00 dừng nhạc 1"),
+            ("30 phút nữa dừng nhạc", "14:30 media pause"),
+            ("khi về nhà nhắc t tưới cây", "home tưới cây true"),
+            ("nhắc t rút sạc khi pin đầy", "battery_full rút sạc true"),
+            ("mỗi khi cắm sạc nhắc t rút sớm", "charging rút sớm false"),
+            ("tắt máy tính lúc 23h", "23:00 tắt máy tính"),
+            ("noel thứ mấy", "Noel: thứ bảy 25/12/2027, còn 362 ngày"),
+            ("rằm tháng này ngày mấy", "Rằm: thứ sáu 22/1/2027, còn 25 ngày"),
+            ("hôm nay thứ mấy", "Date(0)"),
+            ("ok", "chat"),
+            ("tắt máy", "Nguồn thì m tự bấm nút, t không dám đụng"),
+        ] {
+            assert_eq!(see(s), want, "{s}");
+        }
+        // (the computer first, with a touch of its own, then the light)
+        assert!(matches!(read("khoá máy tính rồi tắt đèn", at(14, 0)), Some(Order::Many(l)) if l.len() == 2));
     }
 
     /// SAY=file cargo test --lib -- --ignored --nocapture what_is: a sentence a line

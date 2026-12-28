@@ -293,7 +293,7 @@ tool self.phone.app '{"action":"home"}'; says "home" "ok"; sleep 1; top | grep -
 tool self.phone.alarm '{"action":"timer","seconds":300,"label":"trà"}'; says "a timer" "timer_seconds"; sleep 1; pic 29-timer
 adb shell input keyevent HOME; sleep 1
 say test write; asks "a field to ask in" "field.*Gửi"; keys "with a keyboard"; adb shell input text "'12*3+6'"; sleep 0.5; pic 29b-typed; press Gửi
-wait_for "mood Speak.*words true" 30; check "a sum needs nobody else" "mood Speak, feeling attentive.*words true"; pic 29c-sum
+wait_for "mood Speak.*words true" 30; check "a sum needs nobody else" "mood Speak.*words true"; pic 29c-sum
 wait_for "mood Idle" 60
 say test write "tại sao trời xanh"; soon "what is hard goes to Claude on the computer" "mood Speak.*words true"; pic 29d-claude; wait_for "mood Idle" 60
 say test write "máy tính âm lượng 30"; soon "the computer's own pet is told" "mood Speak.*words true"
@@ -302,6 +302,8 @@ say test write "t cần vào Settings chỉnh vài thứ, m lo giùm"; for _ in 
 top | grep -qi settings && is "Claude answers with something to do: it is done" 1 || is "Claude answers with something to do: it is done" 0
 adb shell input keyevent HOME; sleep 1
 say test write "mấy giờ rồi"; soon "what it knows by itself" "mood Speak.*words true"; wait_for "mood Idle" 60
+say test write "khi về nhà nhắc t tưới cây"; soon "what waits for something to happen" "mood Speak.*words true"; pic 29e-waits; wait_for "mood Idle" 60
+say test event home; soon "it rings when it does" "mood Speak.*words true"; pic 29f-home; wait_for "mood Idle" 60
 tool self.memory '{"action":"remember","text":"xe để ở tầng B2"}'; says "it keeps what it is told" "remembered"
 tool self.memory '{"action":"recall","text":"xe để đâu"}'; says "and knows it again" "tầng B2"
 tool self.brief '{}'; says "the day in one piece" "battery"

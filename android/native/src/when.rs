@@ -344,9 +344,16 @@ fn take(t: &Text, k: usize, f: &mut Found, loose: bool) -> Option<usize> {
             f.every = Every::Days(ALL_DAYS);
             return Some(n);
         }
-        if let Some(n) = t.one(k, &["ngày thường", "ngày trong tuần", "ngày đi làm", "ngày đi học", "thứ hai đến thứ sáu", "thứ 2 đến thứ 6"]) {
+        if let Some(n) = t.one(k, &["ngày thường", "ngày trong tuần", "ngày đi làm", "ngày đi học"]) {
             f.every = Every::Days(WORK);
             return Some(n);
+        }
+        // "từ thứ hai đến thứ sáu", "t2 - t7"
+        if let Some((a, n)) = t.weekday(k).filter(|w| t.any(w.1, &["đến", "tới", "-", "–"])) {
+            if let Some((b, n)) = t.weekday(n + 1).filter(|b| b.0 != a) {
+                f.every = Every::Days((0..7).filter(|d| (d + 7 - a) % 7 <= (b + 7 - a) % 7).fold(0, |m, d| m | 1 << d));
+                return Some(n);
+            }
         }
     }
     // "thứ hai hàng tuần", "ngày 5 hàng tháng"
@@ -780,7 +787,7 @@ pub mod tests {
         let now = at(14, 0);
         for (s, first, e) in [
             ("mỗi ngày 7h", "29/12 7:00", Every::Days(ALL_DAYS)), ("hàng ngày lúc 22h", "28/12 22:00", Every::Days(ALL_DAYS)), ("mỗi sáng", "29/12 8:00", Every::Days(ALL_DAYS)), ("mỗi tối 9h", "28/12 21:00", Every::Days(ALL_DAYS)), //
-            ("mỗi thứ hai 9h", "4/1 9:00", Every::Days(2)), ("thứ hai hàng tuần 9h", "4/1 9:00", Every::Days(2)), ("mỗi thứ ba và thứ năm 18h", "29/12 18:00", Every::Days(0b1_0100)), ("ngày thường 7h", "29/12 7:00", Every::Days(WORK)), //
+            ("mỗi thứ hai 9h", "4/1 9:00", Every::Days(2)), ("thứ hai hàng tuần 9h", "4/1 9:00", Every::Days(2)), ("mỗi thứ ba và thứ năm 18h", "29/12 18:00", Every::Days(0b1_0100)), ("ngày thường 7h", "29/12 7:00", Every::Days(WORK)), ("6h từ thứ hai đến thứ sáu", "29/12 6:00", Every::Days(WORK)), ("t7 tới cn 9h", "2/1 9:00", Every::Days(0b100_0001)), //
             ("cứ 45 phút", "28/12 14:45", Every::Secs(2700)), ("mỗi tiếng", "28/12 15:00", Every::Secs(3600)), ("mỗi 2 tiếng", "28/12 16:00", Every::Secs(7200)), ("ngày 5 hàng tháng", "5/1 9:00", Every::Month(5)),
         ] {
             let w = when(s, now).unwrap_or_else(|| panic!("{s}"));

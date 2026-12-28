@@ -33,8 +33,8 @@ public final class Brain extends VoiceInteractionService {
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             switch (String.valueOf(i.getAction())) {
-                case Intent.ACTION_POWER_CONNECTED: Native.event("charging"); return;
-                case Intent.ACTION_POWER_DISCONNECTED: Native.event("unplugged"); return;
+                case Intent.ACTION_POWER_CONNECTED: Native.event("charging"); fills(true); return;
+                case Intent.ACTION_POWER_DISCONNECTED: fills(false); Native.event("unplugged"); return;
                 case Intent.ACTION_BATTERY_LOW: Native.event("battery_low"); return;
                 case Intent.ACTION_SCREEN_OFF: if (talks) Stay.set(Brain.this, true); break;
                 default: break;
@@ -42,6 +42,26 @@ public final class Brain extends VoiceInteractionService {
             seen();
         }
     };
+    /** how full it is: told all the time, so listened to only while it is charged, until it is full */
+    private final BroadcastReceiver full = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int n = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0), of = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (n < of && i.getIntExtra(BatteryManager.EXTRA_STATUS, 0) != BatteryManager.BATTERY_STATUS_FULL) return;
+            boolean was = isInitialStickyBroadcast();
+            fills(false);
+            // (it was full when it was plugged in: nobody waits for that)
+            if (!was) Native.event("battery_full");
+        }
+    };
+    private boolean fills;
+
+    private void fills(boolean on) {
+        if (on == fills) return;
+        fills = on;
+        if (on) registerReceiver(full, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        else unregisterReceiver(full);
+    }
+
     /** headphones, with a wire or without */
     private final AudioDeviceCallback sound = new AudioDeviceCallback() {
         private boolean first = true;
@@ -100,6 +120,7 @@ public final class Brain extends VoiceInteractionService {
         f.addAction(Intent.ACTION_POWER_DISCONNECTED);
         f.addAction(Intent.ACTION_BATTERY_LOW);
         registerReceiver(power, f);
+        fills(getSystemService(BatteryManager.class).isCharging());
         getSystemService(AudioManager.class).registerAudioDeviceCallback(sound, MAIN);
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(net, MAIN);
         Reach.tidy(this);
@@ -125,6 +146,7 @@ public final class Brain extends VoiceInteractionService {
         gone = true;
         if (me != this) return;
         me = null;
+        fills(false);
         unregisterReceiver(power);
         getSystemService(AudioManager.class).unregisterAudioDeviceCallback(sound);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(net);

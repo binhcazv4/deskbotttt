@@ -12,6 +12,7 @@ import android.os.SystemClock;
 import android.provider.AlarmClock;
 import android.view.KeyEvent;
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.TreeSet;
@@ -68,11 +69,17 @@ final class Hands {
                 }
                 throw new IllegalStateException("máy không có đèn");
             }
-            case "alarm":
-                start(c, new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, j.getInt("h"))
-                        .putExtra(AlarmClock.EXTRA_MINUTES, j.getInt("m")).putExtra(AlarmClock.EXTRA_MESSAGE, j.optString("label"))
-                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true));
+            case "alarm": {
+                Intent i = new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, j.getInt("h"))
+                        .putExtra(AlarmClock.EXTRA_MINUTES, j.getInt("m")).putExtra(AlarmClock.EXTRA_MESSAGE, j.optString("label"));
+                // (1 = Monday .. 7 there, Sunday = 1 here; not every clock takes them, so it shows what it made of it)
+                ArrayList<Integer> days = new ArrayList<>();
+                JSONArray d = j.optJSONArray("days");
+                for (int k = 0; d != null && k < d.length(); k++) if (d.getInt(k) > 0 && d.getInt(k) < 8) days.add(d.getInt(k) % 7 + 1);
+                if (!days.isEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, days);
+                start(c, i.putExtra(AlarmClock.EXTRA_SKIP_UI, days.isEmpty()));
                 return new JSONObject().put("alarm", String.format(Locale.ROOT, "%02d:%02d", j.getInt("h"), j.getInt("m")));
+            }
             case "timer":
                 start(c, new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, j.getInt("secs"))
                         .putExtra(AlarmClock.EXTRA_MESSAGE, j.optString("label")).putExtra(AlarmClock.EXTRA_SKIP_UI, true));

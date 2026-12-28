@@ -1400,7 +1400,13 @@ impl Face {
             // (a talk that began meanwhile goes on: the answer comes after it)
             if std::mem::take(&mut self.typed) && self.wait.is_some() {
                 (self.wait, self.wait_at) = (None, NEVER);
-                if t.is_empty() { self.mood(Mood::Idle) } else { self.news_now(t) }
+                if t.is_empty() {
+                    self.mood(Mood::Idle);
+                } else {
+                    self.news_now(t);
+                    // (it has a face for what it says itself)
+                    self.island.feel = self.react.sentence(t);
+                }
             } else if !t.is_empty() {
                 self.line(&format!("@NOTE {t}"));
             }
