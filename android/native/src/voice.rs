@@ -855,7 +855,7 @@ mod tests {
         let l = d.lines.lock().unwrap().clone();
         let at = |s: &str| l.iter().position(|x| x == s).unwrap_or_else(|| panic!("no {s} in {l:?}"));
         assert!(at("LISTENING") < at("DANG NGHI") && at("DANG NGHI") < at("@TXT mở nhạc đi") && at("@TXT mở nhạc đi") < at("SPEAKING") && at("SPEAKING") < at("@TXT Haha, có ngay đây!"));
-        assert!(l.iter().any(|x| ["@EMO laughing", "@EMO giggling", "@EMO rofl"].contains(&x.as_str())), "{l:?}");
+        assert!(l.iter().any(|x| ["@EMO laughing", "@EMO giggling", "@EMO rofl", "@EMO gleeful", "@EMO cackling"].contains(&x.as_str())), "{l:?}");
         assert!(d.heard.lock().unwrap().len() >= 10 * 1440 && level(&d.heard.lock().unwrap()) > 40);
 
         // the end of it, and later the connection's

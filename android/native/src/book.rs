@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn every_frame_is_inside_its_cell() {
-        let all: Vec<usize> = (0..FEELS.len()).filter(|n| FEELS[*n].small).collect();
+        let all: Vec<usize> = (0..FEELS.len()).filter(|n| FEELS[*n].small && FEELS[*n].go.only_moves()).collect();
         for (s, size) in [(3.0, 1.0), (3.533, 1.0), (3.0, 1.3), (3.0, 0.85)] {
             let place = Place { size, px: s, ..Default::default() };
             let b = Book::new(place, &all, crate::luck::DAYS[(s * 7.0 + size * 10.0) as usize % 12]);

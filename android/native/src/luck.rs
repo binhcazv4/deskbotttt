@@ -17,7 +17,11 @@ pub struct Mind {
 pub struct Luck {
     seed: u32,
     last: [u8; 7],
+    /// what it played by itself
+    played: std::collections::VecDeque<usize>,
 }
+/// (so many of them do not come back)
+const PLAYED: usize = 40;
 
 /// how it wakes (Island::wakes)
 pub const PLAINLY: u8 = 0;
@@ -47,7 +51,7 @@ pub fn rare(dice: u32) -> &'static str {
 
 impl Luck {
     pub fn new(seed: u32) -> Luck {
-        Luck { seed: seed | 1, last: [u8::MAX; 7] }
+        Luck { seed: seed | 1, last: [u8::MAX; 7], played: Default::default() }
     }
     pub fn dice(&mut self, of: u32) -> u32 {
         self.seed ^= self.seed << 13;
@@ -103,9 +107,21 @@ impl Luck {
         skins::ALL.iter().find(|s| s.skin as u8 == n).map_or(No, |s| s.skin)
     }
     /// What it does, small, while nobody asks: 0 a face, 1 rare eyes, 2 it turns
-    /// into something, 3 dives, 4 crawls, 5 lets a drop hang, 6 there are two of it
+    /// into something, 3 dives, 4 crawls, 5 lets a drop hang, 6 there are two of it,
+    /// 7 some faces one after the other
     pub fn trick(&mut self, worn: bool) -> u8 {
-        self.one(6, if worn { &[(3, 3), (4, 3), (6, 2), (0, 2)] } else { &[(0, 7), (1, 3), (2, 4), (3, 3), (4, 3), (5, 3), (6, 3)] })
+        self.one(6, if worn { &[(3, 3), (4, 3), (6, 2), (0, 2)] } else { &[(0, 7), (1, 3), (2, 7), (3, 3), (4, 3), (5, 2), (6, 3), (7, 5)] })
+    }
+    /// It was not seen among the last ones (and now it is)
+    pub fn fresh(&mut self, n: usize) -> bool {
+        if self.played.contains(&n) {
+            return false;
+        }
+        self.played.push_back(n);
+        if self.played.len() > PLAYED {
+            self.played.pop_front();
+        }
+        true
     }
     /// 0 a plain blink, 1 twice, 2 slowly, 3 and 4 with one eye
     pub fn blinks(&mut self) -> u8 {
@@ -287,7 +303,8 @@ mod tests {
             }
         }
         assert_eq!((0..200).map(|_| l.spin()).collect::<BTreeSet<_>>().len(), SPINS as usize);
-        assert_eq!((0..300).map(|_| l.trick(false)).collect::<BTreeSet<_>>(), (0..7).collect());
+        assert_eq!((0..300).map(|_| l.trick(false)).collect::<BTreeSet<_>>(), (0..8).collect());
+        assert!(l.fresh(7) && !l.fresh(7) && (100..100 + PLAYED).all(|n| l.fresh(n)) && l.fresh(7));
         assert!((0..300).all(|_| l.trick(true) != 2) && (0..300).map(|_| l.blinks()).collect::<BTreeSet<_>>().len() == 5);
         assert_eq!((0..200).map(|_| l.talks()).collect::<BTreeSet<_>>(), [1, 3, 4].into());
     }

@@ -1,11 +1,13 @@
-//! The feelings: 198 of them. 130 are held eyes, 56 are movements (clips.rs),
-//! 12 are the famous eyes (sigil.rs). The first 65 are the MORPH engine's, in its
+//! The feelings: 421 of them. 130 are held eyes, 56 are movements (clips.rs),
+//! 12 are the famous eyes (sigil.rs), 223 are drawn with strokes: signs, little
+//! shows, acts (scenes.rs). The first 65 are the MORPH engine's, in its
 //! order; the other 65 are made here from the same eyes with what robots'
 //! eyes can do besides changing their shape: lids that cut into them, a head
 //! that tilts. (The eyes are light and nothing else.) Each has its own way to move and may
 //! drop something (a tear, hearts, a note) into the room beside the eyes.
 use crate::clips::CLIPS;
 use crate::morph_engine::EXPR;
+use crate::scenes::{self, scene};
 use crate::sigil::WAYS;
 use std::f32::consts::{PI, TAU};
 
@@ -104,6 +106,8 @@ pub enum Go {
     Seek,
     /// clips.rs
     Clip(u8),
+    /// scenes.rs: what it draws is not here, only how it moves meanwhile
+    Draw(u16),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,7 +150,7 @@ use Mark::*;
 const P: Look = PLAIN;
 const NE: &str = "neutral";
 
-pub const FEELS: [Feel; 198] = [
+const HELD: [Feel; 198] = [
     // ---- the engine's, in its order
     e("neutral", No, Still, 0.0, 0),
     e("happy", No, Hop, 0.35, 1),
@@ -361,6 +365,37 @@ pub const FEELS: [Feel; 198] = [
     w(11, Look { up: [0.13; 2], slant: [13.0; 2], ..P }, No, Breathe, 0.8),
 ];
 
+/// where the drawn ones begin
+pub const DRAWN: usize = HELD.len();
+/// All of them: those above, then the scenes in their order
+pub static FEELS: [Feel; HELD.len() + scenes::N] = {
+    let mut all = [HELD[0]; HELD.len() + scenes::N];
+    let mut n = 0;
+    while n < all.len() {
+        all[n] = if n < HELD.len() {
+            HELD[n]
+        } else {
+            let s = scene(n - HELD.len());
+            Feel { name: s.name, base: NE, look: P, mark: s.mark, go: Go::Draw((n - HELD.len()) as u16), amp: s.amp, small: s.small, tint: 0, form: 0 }
+        };
+        n += 1;
+    }
+    all
+};
+
+/// Seconds it takes to see all of it
+pub fn long(n: usize) -> f32 {
+    let f = &FEELS[n.min(FEELS.len() - 1)];
+    match f.go {
+        // (all of it, if it is a story)
+        Go::Draw(k) if scene(k as usize).secs > 0.0 => scene(k as usize).secs,
+        Go::Clip(k) if (50..54).contains(&k) => CLIPS[k as usize].len(),
+        _ if f.name == "awakening" => 13.5,
+        _ if f.form > 0 => 6.5,
+        _ => 4.6,
+    }
+}
+
 /// a feeling by its name (the engine's other names for some of them too)
 pub fn find(name: &str) -> Option<usize> {
     let n = name.trim().to_lowercase();
@@ -375,10 +410,42 @@ pub fn find(name: &str) -> Option<usize> {
     FEELS.iter().position(|x| x.name == n).or_else(|| {
         // as the user calls it
         let n = n.trim_start_matches("mắt ").trim_start_matches("mặt ");
-        let vi = CLIPS.iter().map(|c| (c.name, c.vi)).chain(WAYS.iter().map(|w| (w.0, w.1)));
-        let name = vi.filter(|_| n.chars().count() > 1).find(|v| v.1.to_lowercase().trim_start_matches("mắt ") == n)?.0;
+        let name = called().filter(|_| n.chars().count() > 1).find(|v| v.1.to_lowercase().trim_start_matches("mắt ") == n)?.0;
         FEELS.iter().position(|x| x.name == name)
     })
+}
+
+/// what people call them: the movements, the famous eyes, all that is drawn
+fn called() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CLIPS.iter().map(|c| (c.name, c.vi)).chain(WAYS.iter().map(|w| (w.0, w.1))).chain(scenes::all().map(|s| (s.name, s.vi)))
+}
+fn plain(text: &str) -> String {
+    format!(" {} ", text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+}
+/// One that is called by its whole name in this text, the longest name first
+pub fn named_in(text: &str) -> Option<usize> {
+    let t = plain(text);
+    find(called().filter(|c| t.contains(&plain(c.1))).max_by_key(|c| c.1.len())?.0)
+}
+/// The one that is meant most likely: by its name, or by the words that it
+/// shares with it or with what it goes with ("mưa to", "party music")
+pub fn near(text: &str) -> Option<usize> {
+    if let Some(n) = find(text).or_else(|| named_in(text)) {
+        return Some(n);
+    }
+    let t = plain(text);
+    let (mut best, mut most) = (None, 0);
+    for (name, vi) in called() {
+        let name_vi = plain(vi);
+        let mut n: usize = t.split(' ').filter(|w| w.chars().count() > 1 && name_vi.contains(&format!(" {w} "))).map(|w| 4 + w.chars().count()).sum();
+        if let Some(s) = scenes::all().find(|s| s.name == name) {
+            n += 3 * s.fits.split(' ').filter(|w| t.contains(&format!(" {w} "))).count();
+        }
+        if n > most {
+            (best, most) = (Some(name), n);
+        }
+    }
+    find(best?)
 }
 
 /// where the engine has it
@@ -403,6 +470,10 @@ pub struct Pose {
     /// the body: moved down (dp), scaled
     pub by: f32,
     pub bs: f32,
+    /// moved towards the middle of the screen (dp); flat (> 0) or tall, its feet
+    /// stay where they are
+    pub bx: f32,
+    pub bq: f32,
     /// upper lids further down (0..1 of the eye)
     pub lid: [f32; 2],
     /// it runs down, it bursts into drops (0..1)
@@ -410,7 +481,7 @@ pub struct Pose {
     pub burst: f32,
 }
 
-pub const REST: Pose = Pose { lid: [0.0; 2], melt: 0.0, burst: 0.0, d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, by: 0.0, bs: 1.0 };
+pub const REST: Pose = Pose { lid: [0.0; 2], melt: 0.0, burst: 0.0, d: [(0.0, 0.0); 2], s: [(1.0, 1.0); 2], shut: [0.0; 2], tilt: 0.0, orbit: 0.0, turn: 0.0, by: 0.0, bs: 1.0, bx: 0.0, bq: 0.0 };
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -424,6 +495,11 @@ fn window(t: f32, a: f32, b: f32, e: f32) -> f32 {
     smooth((t - a) / e) * smooth((b - t) / e)
 }
 
+impl Default for Pose {
+    fn default() -> Pose {
+        REST
+    }
+}
 impl Pose {
     pub fn mix(a: &Pose, b: &Pose, t: f32) -> Pose {
         let p = |a: (f32, f32), b: (f32, f32)| (mix(a.0, b.0, t), mix(a.1, b.1, t));
@@ -436,6 +512,8 @@ impl Pose {
             turn: if t < 0.5 { a.turn } else { b.turn },
             by: mix(a.by, b.by, t),
             bs: mix(a.bs, b.bs, t),
+            bx: mix(a.bx, b.bx, t),
+            bq: mix(a.bq, b.bq, t),
             lid: [mix(a.lid[0], b.lid[0], t), mix(a.lid[1], b.lid[1], t)],
             melt: mix(a.melt, b.melt, t),
             burst: mix(a.burst, b.burst, t),
@@ -478,6 +556,7 @@ impl Go {
         match self {
             Go::Still => r,
             Go::Clip(n) => CLIPS[n as usize % CLIPS.len()].pose(t),
+            Go::Draw(n) => scene(n as usize).go.pose(t, a),
             Go::Nod => {
                 let k = t % 1.7;
                 let y = 0.36 * a * (TAU * k / 0.52).sin().max(-0.35) * window(k, 0.0, 1.04, 0.1);
@@ -655,7 +734,7 @@ impl Go {
     }
     /// pictures of the eyes can do it: nothing changes but their places
     pub fn only_moves(self) -> bool {
-        !matches!(self, Go::Beat | Go::Drowse | Go::Pop | Go::Wink | Go::Swap | Go::Spin | Go::Peek | Go::Zoom | Go::Twitch | Go::Puff | Go::Yawn | Go::Glitch | Go::Sigh | Go::Clip(_))
+        !matches!(self, Go::Beat | Go::Drowse | Go::Pop | Go::Wink | Go::Swap | Go::Spin | Go::Peek | Go::Zoom | Go::Twitch | Go::Puff | Go::Yawn | Go::Glitch | Go::Sigh | Go::Clip(_) | Go::Draw(_))
     }
     /// it goes on by itself; false: at rest after its beginning
     pub fn runs(self, t: f32) -> bool {

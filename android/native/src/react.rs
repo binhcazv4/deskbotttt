@@ -6,6 +6,7 @@
 //! hears.
 use crate::feel;
 use crate::pet::Deed;
+use crate::scenes;
 use std::collections::VecDeque;
 
 /// the server's 21 names, and the faces that go with each
@@ -65,25 +66,25 @@ const DARK: [&str; 5] = ["angry", "confident", "cool", "shocked", "winking"];
 
 /// More words (as CUES, and before them): what a sharp tongue says
 const SAYS: [(&[&str], &[&str]); 27] = [
-    (&["đm", "đmm", "vl", "vcl", "vãi", "đệt", "chết tiệt", "khốn kiếp", "mẹ kiếp", "đéo", "chửi"], &["swearing", "boiling", "gritting", "exploding"]),
-    (&["nổ tung", "điên tiết", "tức chết", "phát điên", "tức á"], &["exploding", "boiling", "swearing"]),
-    (&["khinh", "coi thường", "tầm thường", "ngu", "ngốc", "đần", "óc chó", "gà mờ", "phế", "thảm hại"], &["contempt", "sneer", "sizeup", "judging", "tsk"]),
+    (&["đm", "đmm", "vl", "vcl", "vãi", "đệt", "chết tiệt", "khốn kiếp", "mẹ kiếp", "đéo", "chửi"], &["swearing", "boiling", "gritting", "exploding", "hashes"]),
+    (&["nổ tung", "điên tiết", "tức chết", "phát điên", "tức á"], &["exploding", "boiling", "swearing", "volcano", "ablaze"]),
+    (&["khinh", "coi thường", "tầm thường", "ngu", "ngốc", "đần", "óc chó", "gà mờ", "phế", "thảm hại"], &["contempt", "sneer", "sizeup", "judging", "tsk", "sidelong", "stern"]),
     (&["kệ m", "kệ", "mặc kệ", "liên quan gì", "ai hỏi", "ai quan tâm", "không quan tâm", "không rảnh"], &["deaf", "turnaway", "whatever", "eyeroll"]),
-    (&["xạo", "bịa", "nói dối", "ảo quá", "ảo tưởng", "có thật không", "chắc chưa", "điêu"], &["doubtful", "sideeye", "skeptical"]),
-    (&["giỏi ghê", "giỏi quá ha", "ờ giỏi", "vỗ tay", "ghê chưa", "hay ghê", "tưởng gì"], &["slowclap", "yeahright", "sneer"]),
-    (&["t thắng", "vô địch", "dễ ợt", "quá dễ", "trùm", "đẳng cấp", "t mà", "chuyện nhỏ"], &["victorious", "showoff", "confident", "sixeyes"]),
+    (&["xạo", "bịa", "nói dối", "ảo quá", "ảo tưởng", "có thật không", "chắc chưa", "điêu"], &["doubtful", "sideeye", "skeptical", "sidelong", "twofaced", "eyebrow"]),
+    (&["giỏi ghê", "giỏi quá ha", "ờ giỏi", "vỗ tay", "ghê chưa", "hay ghê", "tưởng gì"], &["slowclap", "yeahright", "sneer", "equals", "eyebrow"]),
+    (&["t thắng", "vô địch", "dễ ợt", "quá dễ", "trùm", "đẳng cấp", "t mà", "chuyện nhỏ"], &["victorious", "showoff", "confident", "sixeyes", "crowned", "shades", "stonks", "moonwalk", "laser"]),
     (&["siri", "alexa", "chatgpt", "gemini", "trợ lý khác", "ghen"], &["jealous", "contempt", "turnaway"]),
     (&["thù", "nhớ mặt", "nhớ đấy", "đợi đấy", "coi chừng t"], &["grudge", "glaring", "sharingan"]),
     (&["dỗi", "hờn", "không chơi với m"], &["turnaway", "sulky", "pouting"]),
-    (&["khen t", "dẻo miệng", "ngại quá", "ngại ghê"], &["flattered", "coveredeyes", "blushing"]),
+    (&["khen t", "dẻo miệng", "ngại quá", "ngại ghê"], &["flattered", "coveredeyes", "blushing", "blushlines", "lashes"]),
     (&["nhớ m", "nhớ bạn"], &["missingyou", "coaxing", "nuzzle"]),
-    (&["drama", "phốt", "hóng", "nghe đồn", "bóc phốt", "kể nghe"], &["nosy", "sneakyjoy", "sideeye"]),
-    (&["bị lag", "treo máy", "đơ máy", "bị treo", "loading"], &["laggy", "frozen", "glitching"]),
+    (&["drama", "phốt", "hóng", "nghe đồn", "bóc phốt", "kể nghe"], &["nosy", "sneakyjoy", "sideeye", "upclose", "framing"]),
+    (&["bị lag", "treo máy", "đơ máy", "bị treo", "loading"], &["laggy", "frozen", "glitching", "staticky", "loading", "almostdone"]),
     (&["hắt xì", "cảm cúm", "sổ mũi"], &["sneeze"]),
     (&["nấc"], &["hiccup"]),
-    (&["đập tay", "quá đã", "quẩy lên", "chiến thôi", "triển"], &["highfive", "hyped", "overjoyed"]),
-    (&["xỉu", "hết cứu", "bất lực", "cạn lời", "mệt với m", "chịu m"], &["soulout", "speechless", "shattered", "tsk"]),
-    (&["lười", "dậy đi", "trễ", "muộn rồi"], &["judging", "tsk", "sizeup"]),
+    (&["đập tay", "quá đã", "quẩy lên", "chiến thôi", "triển"], &["highfive", "hyped", "overjoyed", "headbang", "boxing", "liftoff"]),
+    (&["xỉu", "hết cứu", "bất lực", "cạn lời", "mệt với m", "chịu m"], &["soulout", "speechless", "shattered", "tsk", "flatline", "deflating", "flopping", "equals"]),
+    (&["lười", "dậy đi", "trễ", "muộn rồi"], &["judging", "tsk", "sizeup", "clockwatch"]),
     (&["sharingan", "uchiha", "sasuke", "itachi"], &["awakening", "sharingan", "mangekyou", "eternal"]),
     (&["rinnegan", "nagato", "madara"], &["rinnegan", "rinnetomoe", "rinnesharingan"]),
     (&["byakugan", "hinata", "nhìn thấu", "nhìn xuyên"], &["byakugan"]),
@@ -91,83 +92,106 @@ const SAYS: [(&[&str], &[&str]); 27] = [
     (&["geass", "lelouch", "ra lệnh cho m"], &["geass"]),
     (&["death note", "ryuk", "tử thần"], &["shinigami"]),
     (&["ghoul", "kaneki"], &["ghoul"]),
-    (&["trốn", "núp", "lén"], &["hiding", "peeking", "sneakyjoy"]),
+    (&["trốn", "núp", "lén"], &["hiding", "peeking", "sneakyjoy", "ninja", "hideseek", "sneaking", "burglar"]),
 ];
 
 /// what the user says, and what it thinks of that before it has an answer
 static HEARS: [(&[&str], &[&str]); 12] = [
-    (&["ngu", "dốt", "đồ ngu", "vô dụng", "tệ", "dở", "phế", "óc chó", "ngáo", "điếc"], &["swearing", "boiling", "grudge", "contempt", "gritting", "turnaway", "mangekyou"]),
-    (&["đm", "đmm", "vl", "vcl", "cmm", "đéo", "đệt", "mẹ m", "cút"], &["exploding", "swearing", "glaring", "sharingan", "sneer"]),
-    (&["im đi", "im", "câm", "nín", "ồn quá"], &["turnaway", "deaf", "gritting", "judging"]),
+    (&["ngu", "dốt", "đồ ngu", "vô dụng", "tệ", "dở", "phế", "óc chó", "ngáo", "điếc"], &["swearing", "boiling", "grudge", "contempt", "gritting", "turnaway", "mangekyou", "stern", "hashes", "cracked"]),
+    (&["đm", "đmm", "vl", "vcl", "cmm", "đéo", "đệt", "mẹ m", "cút"], &["exploding", "swearing", "glaring", "sharingan", "sneer", "denied", "ablaze"]),
+    (&["im đi", "im", "câm", "nín", "ồn quá"], &["turnaway", "deaf", "gritting", "judging", "zipped"]),
     (&["siri", "alexa", "chatgpt", "gemini", "google"], &["jealous", "contempt", "sideeye"]),
-    (&["yêu m", "thương m", "thích m", "nhớ m", "người yêu"], &["skipbeat", "flattered", "coveredeyes", "nuzzle"]),
-    (&["giỏi", "thông minh", "dễ thương", "đáng yêu", "đẹp", "xịn", "cute", "đỉnh"], &["flattered", "showoff", "smug", "victorious", "skipbeat", "ticklish"]),
-    (&["cảm ơn", "cám ơn", "thank"], &["smug", "showoff", "flattered", "yeahright"]),
+    (&["yêu m", "thương m", "thích m", "nhớ m", "người yêu"], &["skipbeat", "flattered", "coveredeyes", "nuzzle", "cupid", "blushlines", "loveshot"]),
+    (&["giỏi", "thông minh", "dễ thương", "đáng yêu", "đẹp", "xịn", "cute", "đỉnh"], &["flattered", "showoff", "smug", "victorious", "skipbeat", "ticklish", "crowned", "lashes", "shades", "blushlines"]),
+    (&["cảm ơn", "cám ơn", "thank"], &["smug", "showoff", "flattered", "yeahright", "pleased"]),
     (&["xin lỗi", "sorry"], &["turnaway", "judging", "doubtful", "sulky"]),
-    (&["buồn", "khóc", "mệt", "chán", "cô đơn", "thất tình"], &["pitying", "nuzzle", "attentive", "coaxing"]),
-    (&["kể", "nghe nè", "biết gì không", "drama", "phốt"], &["nosy", "curious", "thrilled"]),
+    (&["buồn", "khóc", "mệt", "chán", "cô đơn", "thất tình"], &["pitying", "nuzzle", "attentive", "coaxing", "umbrella"]),
+    (&["kể", "nghe nè", "biết gì không", "drama", "phốt"], &["nosy", "curious", "thrilled", "upclose"]),
     (&["làm ơn", "giúp t", "giúp với", "nhờ m"], &["sizeup", "smug", "agreeing", "victorious"]),
-    (&["ma", "sợ", "kinh dị"], &["cowering", "hiding", "coldsweat"]),
+    (&["ma", "sợ", "kinh dị"], &["cowering", "hiding", "coldsweat", "ghosts", "trembling"]),
 ];
 /// nothing in it that says more
-const HMM: &[&str] = &["judging", "sizeup", "sideeye", "doubtful", "nosy", "yeahright", "attentive", "curious", "wondering", "observing", "scheming", "calculating"];
+const HMM: &[&str] = &["judging", "sizeup", "sideeye", "doubtful", "nosy", "yeahright", "attentive", "curious", "wondering", "observing", "scheming", "calculating", "eyebrow", "sidelong", "framing", "asking", "bookworm"];
 
 /// It waits for something: for an answer, for what a tool does
 const WAITS: [(&str, &[&str]); 5] = [
-    ("", &["thinking", "wondering", "calculating", "counting", "crosseyed", "daydream", "observing", "sizeup", "chasefly", "hiccup", "peeking", "singing", "slowclap", "holdlaugh"]),
-    ("web", &["searching", "reading", "nosy", "byakugan", "observing", "sizeup", "doubtful"]),
-    ("work", &["working", "focused", "robot", "calculating", "laggy", "magic", "boiling", "gritting", "hyped"]),
-    ("look", &["byakugan", "reading", "sizeup", "sixeyes", "observing"]),
-    ("touch", &["waiting", "pleading", "coaxing", "sideeye", "judging", "peeking"]),
+    ("", &["thinking", "wondering", "calculating", "counting", "crosseyed", "daydream", "observing", "sizeup", "chasefly", "hiccup", "peeking", "singing", "slowclap", "holdlaugh", "loading", "composing", "hourglass", "gearing", "juggling", "metronome", "cradle", "yoyo", "pingpong", "stacking", "dicing", "bubblegum", "asking"]),
+    ("web", &["searching", "reading", "nosy", "byakugan", "observing", "sizeup", "doubtful", "radar", "magnifying", "signal", "digitfall", "loading", "bookworm"]),
+    ("work", &["working", "focused", "robot", "calculating", "laggy", "magic", "boiling", "gritting", "hyped", "gearing", "hacker", "braces", "loading", "almostdone", "stacking", "lifting", "panflip", "drumming"]),
+    ("look", &["byakugan", "reading", "sizeup", "sixeyes", "observing", "magnifying", "framing", "lockon", "facescan", "snapshot"]),
+    ("touch", &["waiting", "pleading", "coaxing", "sideeye", "judging", "peeking", "pointing", "facescan", "clockwatch", "trafficlight", "password"]),
 ];
 /// and it is taking long
-const LONG: &[&str] = &["bored", "whatever", "soulout", "sleepwalk", "yawning", "judging", "laggy", "counting", "deaf", "nodoff", "playdead", "sneeze", "chasefly", "lurking"];
+const LONG: &[&str] = &["bored", "whatever", "soulout", "sleepwalk", "yawning", "judging", "laggy", "counting", "deaf", "nodoff", "playdead", "sneeze", "chasefly", "lurking", "snoring", "sheepcount", "hourglass", "almostdone", "ricochet", "flopping", "cradle", "bubblegum", "elevator", "caterpillar", "tictactoe", "hurdling", "fourfold"];
 
 /// Words of a sentence (whole words, small letters) and the faces they bring;
 /// the first that is found counts, so what is said about a feeling ("đừng
 /// buồn") stands before the feeling itself
-const CUES: [(&[&str], &[&str]); 41] = [
-    (&["đừng buồn", "đừng khóc", "đừng lo", "không sao", "yên tâm", "cố lên", "sẽ ổn", "mọi chuyện sẽ", "don't worry"], &["encouraging", "hopeful", "pitying"]),
-    (&["haha", "hahaha", "hihi", "hehe", "kkk", "hí hí", "buồn cười", "cười xỉu", "cười đau bụng", "lol"], &["laughing", "giggling", "rofl"]),
-    (&["xin lỗi", "sorry", "thứ lỗi", "lỗi của t", "lỗi của tôi", "lỗi của mình", "thông cảm"], &["sorry", "pleading", "sad"]),
-    (&["cảm ơn", "cám ơn", "thank", "thanks", "biết ơn"], &["thankful", "grateful", "moved"]),
-    (&["chúc mừng", "hoan hô", "congratulations", "sinh nhật", "năm mới", "giáng sinh", "quẩy"], &["celebrating", "overjoyed", "dancing", "starstruck"]),
-    (&["tạm biệt", "hẹn gặp", "gặp lại sau", "bye", "goodbye"], &["farewell", "greeting"]),
-    (&["ngủ ngon", "đi ngủ", "buồn ngủ", "good night", "khuya rồi"], &["night", "sleepy", "yawning", "dozing"]),
-    (&["xin chào", "chào", "hello", "alo", "hí lô"], &["greeting", "cheerful", "beaming"]),
-    (&["cẩn thận", "nguy hiểm", "cảnh báo", "coi chừng", "khẩn cấp"], &["panicked", "scared", "determined"]),
-    (&["không được phép", "từ chối", "không thể", "không làm được", "bị chặn", "thất bại", "không mở được"], &["refusing", "disappointed", "sorry"]),
-    (&["chờ xác nhận", "xác nhận", "bấm vào", "chạm để", "giữ để", "cho phép"], &["waiting", "pleading", "attentive"]),
-    (&["không hiểu", "chưa hiểu", "chưa rõ", "không rõ", "nghe không ra", "nói lại", "nghĩa là sao"], &["puzzled", "confused", "wondering"]),
-    (&["không biết", "chưa biết", "không chắc", "chịu thôi", "bó tay"], &["puzzled", "whatever", "embarrassed"]),
-    (&["đang tìm", "để t tìm", "để tôi tìm", "để mình tìm", "tìm thử", "tra thử", "tìm kiếm"], &["searching", "reading", "curious"]),
-    (&["đợi chút", "chờ chút", "đợi xíu", "chờ xíu", "chờ một chút", "đợi một chút", "một lát", "để t xem", "để xem", "kiểm tra", "đang chạy", "đang làm"], &["working", "focused", "reading", "waiting"]),
-    (&["xong rồi", "đã xong", "hoàn thành", "hoàn tất", "thành công", "làm xong"], &["proud", "beaming", "healing", "relieved"]),
-    (&["đã mở", "đã tắt", "đã bật", "đã đặt", "đã gửi", "đã lưu", "đã xóa", "được rồi", "okay", "ok", "có ngay", "rồi nhé", "rồi nha"], &["agreeing", "cheerful", "smiling", "winking"]),
-    (&["không phải", "sai rồi", "không đúng", "đâu có"], &["refusing", "skeptical"]),
-    (&["đúng rồi", "chính xác", "chuẩn", "đúng vậy", "đồng ý"], &["agreeing", "proud", "confident"]),
-    (&["yêu", "thương", "crush", "người yêu", "trái tim"], &["loving", "adoring", "heartbeat", "flirty"]),
-    (&["khóc", "nước mắt", "mất rồi", "qua đời"], &["crying", "teary", "sobbing", "tears"]),
-    (&["buồn", "tiếc quá", "đáng tiếc", "rất tiếc", "cô đơn", "chia tay"], &["sad", "gloomy", "pitying", "lonely"]),
-    (&["tức", "bực", "ghét", "điên", "giận"], &["grumpy", "irritated", "annoyed", "angry"]),
+const CUES: [(&[&str], &[&str]); 64] = [
+    (&["đừng buồn", "đừng khóc", "đừng lo", "không sao", "yên tâm", "cố lên", "sẽ ổn", "mọi chuyện sẽ", "don't worry"], &["encouraging", "hopeful", "pitying", "umbrella", "rainbow"]),
+    (&["haha", "hahaha", "hihi", "hehe", "kkk", "hí hí", "buồn cười", "cười xỉu", "cười đau bụng", "lol"], &["laughing", "giggling", "rofl", "gleeful", "cackling"]),
+    (&["xin lỗi", "sorry", "thứ lỗi", "lỗi của t", "lỗi của tôi", "lỗi của mình", "thông cảm"], &["sorry", "pleading", "sad", "bowing"]),
+    (&["cảm ơn", "cám ơn", "thank", "thanks", "biết ơn"], &["thankful", "grateful", "moved", "loveshot"]),
+    (&["sinh nhật", "thổi nến", "tuổi mới"], &["birthday", "partyhat", "blowout", "balloons", "celebrating"]),
+    (&["năm mới", "giao thừa", "tết", "lì xì", "mừng tuổi"], &["luckymoney", "lanterns", "fireworks", "countdown", "celebrating"]),
+    (&["giáng sinh", "noel", "ông già noel"], &["xmastree", "snowman", "snowing", "unboxing", "celebrating"]),
+    (&["chúc mừng", "hoan hô", "congratulations", "quẩy"], &["celebrating", "overjoyed", "dancing", "starstruck", "fireworks", "leaping"]),
+    (&["tạm biệt", "hẹn gặp", "gặp lại sau", "bye", "goodbye"], &["farewell", "greeting", "saluting"]),
+    (&["ngủ ngon", "đi ngủ", "buồn ngủ", "good night", "khuya rồi"], &["night", "sleepy", "yawning", "dozing", "nightcap", "snoring", "lullaby", "sheepcount", "snotbubble"]),
+    (&["chào buổi sáng", "buổi sáng", "sáng sớm", "bình minh", "dậy chưa"], &["sunrise", "birds", "stretching", "coffee", "cheerful"]),
+    (&["xin chào", "chào", "hello", "alo", "hí lô"], &["greeting", "cheerful", "beaming", "saluting", "peekaboo"]),
+    (&["cẩn thận", "nguy hiểm", "cảnh báo", "coi chừng", "khẩn cấp"], &["panicked", "scared", "determined", "siren", "exclaiming"]),
+    (&["không được phép", "từ chối", "không thể", "không làm được", "bị chặn", "thất bại", "không mở được"], &["refusing", "disappointed", "sorry", "denied"]),
+    (&["mật khẩu", "mở khoá", "mở khóa", "vân tay", "bảo mật"], &["password", "facescan"]),
+    (&["chờ xác nhận", "xác nhận", "bấm vào", "chạm để", "giữ để", "cho phép"], &["waiting", "pleading", "attentive", "pointing"]),
+    (&["không hiểu", "chưa hiểu", "chưa rõ", "không rõ", "nghe không ra", "nói lại", "nghĩa là sao"], &["puzzled", "confused", "wondering", "asking"]),
+    (&["không biết", "chưa biết", "không chắc", "chịu thôi", "bó tay"], &["puzzled", "whatever", "embarrassed", "equals", "asking"]),
+    (&["đang tìm", "để t tìm", "để tôi tìm", "để mình tìm", "tìm thử", "tra thử", "tìm kiếm"], &["searching", "reading", "curious", "magnifying", "radar"]),
+    (&["đợi chút", "chờ chút", "đợi xíu", "chờ xíu", "chờ một chút", "đợi một chút", "một lát", "để t xem", "để xem", "kiểm tra", "đang chạy", "đang làm"], &["working", "focused", "reading", "waiting", "loading", "gearing"]),
+    (&["xong rồi", "đã xong", "hoàn thành", "hoàn tất", "thành công", "làm xong"], &["proud", "beaming", "healing", "relieved", "approved", "hoops"]),
+    (&["hẹn giờ", "báo thức", "đếm ngược", "phút nữa", "sẽ nhắc"], &["clockwatch", "hourglass", "countdown", "agreeing"]),
+    (&["chụp", "tấm ảnh", "tấm hình", "bức ảnh", "selfie"], &["snapshot", "framing", "observing"]),
+    (&["đã mở", "đã tắt", "đã bật", "đã đặt", "đã gửi", "đã lưu", "đã xóa", "được rồi", "okay", "ok", "có ngay", "rồi nhé", "rồi nha"], &["agreeing", "cheerful", "smiling", "winking", "approved"]),
+    (&["không phải", "sai rồi", "không đúng", "đâu có"], &["refusing", "skeptical", "denied"]),
+    (&["đúng rồi", "chính xác", "chuẩn", "đúng vậy", "đồng ý"], &["agreeing", "proud", "confident", "approved"]),
+    (&["yêu", "thương", "crush", "người yêu", "trái tim"], &["loving", "adoring", "heartbeat", "flirty", "loveshot", "cupid", "smooching"]),
+    (&["khóc", "nước mắt", "mất rồi", "qua đời"], &["crying", "teary", "sobbing", "tears", "teetee", "whimper"]),
+    (&["buồn", "tiếc quá", "đáng tiếc", "rất tiếc", "cô đơn", "chia tay"], &["sad", "gloomy", "pitying", "lonely", "raining", "wipers"]),
+    (&["tức", "bực", "ghét", "điên", "giận"], &["grumpy", "irritated", "annoyed", "angry", "stern", "stomping", "ablaze"]),
     (&["ghê", "gớm", "kinh dị", "hôi", "dơ"], &["disgusted", "queasy"]),
-    (&["sợ", "ma", "kinh hoàng", "rùng mình"], &["scared", "terrified", "nervous"]),
-    (&["wow", "ồ", "ôi", "trời ơi", "bất ngờ", "không ngờ", "thật sao", "không thể tin", "kinh ngạc"], &["amazed", "surprised", "startled", "mindblown"]),
-    (&["tuyệt vời", "tuyệt", "xuất sắc", "đỉnh", "giỏi", "hay quá", "great", "awesome", "perfect"], &["thrilled", "starstruck", "overjoyed", "beaming"]),
-    (&["nhạc", "bài hát", "hát", "giai điệu", "ca sĩ", "playlist"], &["singing", "dancing"]),
-    (&["ăn", "ngon", "món", "đói", "phở", "cơm", "trà sữa", "cà phê"], &["delicious", "hungry"]),
+    (&["sợ", "ma", "kinh hoàng", "rùng mình"], &["scared", "terrified", "nervous", "ghosts", "trembling", "shuddering"]),
+    (&["wow", "ồ", "ôi", "trời ơi", "bất ngờ", "không ngờ", "thật sao", "không thể tin", "kinh ngạc"], &["amazed", "surprised", "startled", "mindblown", "starryeyed", "recoiling", "exclaiming"]),
+    (&["tuyệt vời", "tuyệt", "xuất sắc", "đỉnh", "giỏi", "hay quá", "great", "awesome", "perfect"], &["thrilled", "starstruck", "overjoyed", "beaming", "stonks", "starryeyed", "crowned"]),
+    (&["nhạc", "bài hát", "hát", "giai điệu", "ca sĩ", "playlist"], &["singing", "dancing", "disco", "equalizer", "keyboardist", "drumming", "headbang", "wiggling"]),
+    (&["cà phê", "cafe", "buồn ngủ quá"], &["coffee"]),
+    (&["trà sữa", "trân châu"], &["bobatea"]),
+    (&["phở", "bún", "mì tôm", "mì", "miến", "ramen"], &["noodles", "delicious"]),
+    (&["kem", "ăn kem"], &["icecream", "delicious"]),
+    (&["nấu", "nấu ăn", "công thức", "chiên", "xào"], &["chef", "panflip"]),
+    (&["ăn", "ngon", "món", "đói", "cơm"], &["delicious", "hungry", "munching", "chef"]),
     (&["mèo", "chó", "thú cưng", "cún"], &["cat", "paw", "puppy", "cuddly"]),
-    (&["lạnh", "rét", "tuyết", "mùa đông"], &["cold", "scared"]),
-    (&["nóng", "nắng", "oi bức", "mùa hè"], &["hot", "exhausted"]),
-    (&["tiền", "giá", "đồng", "đô", "lương", "vàng"], &["rich", "scheming"]),
-    (&["pin", "sạc"], &["charging"]),
-    (&["mạng", "wifi", "kết nối", "máy chủ", "tailscale"], &["connecting", "robot"]),
-    (&["phép thuật", "ảo thuật", "bí mật", "kỳ diệu"], &["magic", "hypnotized", "mischievous"]),
-    (&["mệt", "kiệt sức", "đuối"], &["exhausted", "yawning", "relaxed"]),
-    (&["chán", "nhàm"], &["bored", "eyeroll", "whatever"]),
-    (&["bằng", "cộng", "trừ", "nhân", "chia", "phần trăm", "tính ra", "tổng"], &["calculating", "thinking"]),
-    (&["ý tưởng", "hay là", "thử xem", "gợi ý"], &["inspired", "scheming", "curious"]),
-    (&["hoa", "mùa xuân", "vườn"], &["spring", "relaxed"]),
+    (&["mưa", "giông", "bão", "sấm", "sét"], &["raining", "umbrella", "lightning", "wipers"]),
+    (&["lạnh", "rét", "tuyết", "mùa đông"], &["cold", "scared", "snowing", "icebound", "trembling"]),
+    (&["ốm", "sốt", "bệnh", "cảm lạnh", "uống thuốc"], &["feverish", "bandaged", "pitying"]),
+    (&["nóng", "nắng", "oi bức", "mùa hè"], &["hot", "exhausted", "sweating", "icecream"]),
+    (&["cổ phiếu", "chứng khoán", "lãi", "tăng giá", "bitcoin", "đầu tư"], &["stonks", "percent", "slumping", "jackpot"]),
+    (&["tiền", "giá", "đồng", "đô", "lương", "vàng"], &["rich", "scheming", "cointoss", "jackpot"]),
+    (&["pin", "sạc"], &["charging", "charged", "drained"]),
+    (&["mạng", "wifi", "kết nối", "máy chủ", "tailscale"], &["connecting", "robot", "signal", "loading"]),
+    (&["code", "lập trình", "bug", "lệnh", "terminal", "github", "claude", "build"], &["braces", "hacker", "digitfall", "binary", "working"]),
+    (&["phép thuật", "ảo thuật", "bí mật", "kỳ diệu"], &["magic", "hypnotized", "mischievous", "shellgame", "hypnotic"]),
+    (&["bóng đá", "bóng rổ", "trận đấu", "thể thao", "tập gym", "gym", "tập thể dục", "hít đất", "chạy bộ"], &["hoops", "tennis", "pushups", "lifting", "jumprope", "boxing"]),
+    (&["game", "chơi game", "leo rank", "chơi trò"], &["pingpong", "clams", "caterpillar", "stacking", "hurdling", "firehoop", "rps", "tictactoe"]),
+    (&["vũ trụ", "tên lửa", "hành tinh", "phi thuyền", "trăng", "ngôi sao", "điều ước"], &["liftoff", "abducted", "satellites", "moonphase", "shootingstar"]),
+    (&["biển", "bơi", "lặn", "con cá", "sóng"], &["seawave", "surfing", "scuba", "goldfish"]),
+    (&["máy bay", "du lịch", "đi chơi", "chuyến đi"], &["paperplane", "ballooning", "liftoff", "swinging"]),
+    (&["quà", "tặng", "đơn hàng", "giao hàng"], &["unboxing", "thrilled"]),
+    (&["sách", "đọc", "học", "bài tập", "thi"], &["bookworm", "reading", "pondering"]),
+    (&["mệt", "kiệt sức", "đuối"], &["exhausted", "yawning", "relaxed", "flopping", "drained", "deflating"]),
+    (&["chán", "nhàm"], &["bored", "eyeroll", "whatever", "yoyo", "cradle", "ricochet"]),
+    (&["bằng", "cộng", "trừ", "nhân", "chia", "phần trăm", "tính ra", "tổng"], &["calculating", "thinking", "plusminus", "percent"]),
+    (&["ý tưởng", "hay là", "thử xem", "gợi ý"], &["inspired", "scheming", "curious", "brightidea"]),
+    (&["hoa", "mùa xuân", "vườn"], &["spring", "relaxed", "bloom", "butterfly"]),
 ];
 
 /// signs anywhere in it
@@ -196,7 +220,7 @@ pub struct React {
 }
 
 /// it is not seen again before so many others
-const AGO: usize = 14;
+const AGO: usize = 26;
 /// said in a second: letters
 const SPEED: usize = 16;
 
@@ -238,8 +262,19 @@ impl React {
         let often = [0, 2, 4, 6][self.sass.min(3) as usize];
         self.dice(10) < often
     }
+    /// Something drawn (scenes.rs) that says this; nothing if all were seen just now
+    fn drawn(&mut self, tag: &str) -> Option<usize> {
+        let l: Vec<usize> = scenes::with(tag).map(|k| feel::DRAWN + k).filter(|n| !self.last.contains(n)).collect();
+        let n = *l.get(self.dice(l.len().max(1) as u32) as usize)?;
+        Some(self.one_of(&[feel::FEELS[n].name]))
+    }
     fn mood(&mut self) -> usize {
         let n = self.pool;
+        if self.dice(10) < 4 {
+            if let Some(n) = self.drawn(POOLS[n].0) {
+                return n;
+            }
+        }
         if self.sharp() { self.one_of(SHARP[n].1) } else { self.one_of(POOLS[n].1) }
     }
 
@@ -375,17 +410,24 @@ pub enum Wish {
     Face(usize),
     /// any of the rare eyes: chance decides (luck.rs)
     Any,
+    /// whatever it likes to do
+    Play,
 }
 pub fn wanted(text: &str) -> Option<Wish> {
     if let Some(p) = known(&EYES, text) {
         return if p.len() > 1 { Some(Wish::Any) } else { feel::find(p[0]).map(Wish::Face) };
     }
-    // "làm mặt khinh bỉ đi"
+    const PLAY: [Row; 1] = [(
+        &["làm trò đi", "làm trò gì đi", "làm trò gì vui", "làm gì vui đi", "diễn trò", "diễn gì đi", "quậy đi", "nghịch đi", "giỡn đi", "múa đi", "biểu diễn đi", "mặt ngẫu nhiên", "biểu cảm khác", "mặt khác đi", "đổi mặt đi"],
+        &["wiggling"],
+    )];
+    if known(&PLAY, text).is_some() {
+        return Some(Wish::Play);
+    }
+    // "làm mặt khinh bỉ đi", "diễn cảnh bắn pháo hoa", "làm trò xếp gạch đi"
     let t = text.to_lowercase();
-    let from = ["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "biểu cảm"].iter().find_map(|w| t.find(w).map(|a| a + w.len()))?;
-    let t = format!(" {} ", t[from..].split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
-    let c = crate::clips::CLIPS.iter().filter(|c| t.contains(&format!(" {} ", c.vi.to_lowercase()))).max_by_key(|c| c.vi.len())?;
-    feel::find(c.name).map(Wish::Face)
+    let from = ["làm mặt", "làm cái mặt", "làm bộ mặt", "bày mặt", "biểu cảm", "diễn cảnh", "làm cảnh", "làm trò", "diễn", "làm động tác"].iter().find_map(|w| t.find(w).map(|a| a + w.len()))?;
+    feel::named_in(&t[from..]).map(Wish::Face)
 }
 
 type Row = (&'static [&'static str], &'static [&'static str]);
@@ -445,10 +487,11 @@ mod tests {
 
     #[test]
     fn asked_for_by_voice() {
-        let name = |s: &str| wanted(s).map(|n| match n { Wish::Face(n) => FEELS[n].name, Wish::Any => "any" });
+        let name = |s: &str| wanted(s).map(|n| match n { Wish::Face(n) => FEELS[n].name, Wish::Any => "any", Wish::Play => "play" });
         for (s, n) in [
             ("Sau này gà đâu?", "sharingan"), ("Ừ, mất sơ ghé đâu.", "sharingan"), ("Mắt đỏ đâu rồi?", "sharingan"), ("Cái mắt mà mắt của Uchiha", "sharingan"), ("Lục nhãn đâu?", "sixeyes"),
             ("bật Rinne Sharingan lên", "rinnesharingan"), ("Mangekyou Sharingan", "mangekyou"), ("rinnegan sáu phẩy", "rinnetomoe"), ("đổi mắt đi", "any"), ("quay gacha đi", "any"), ("Làm mặt khinh bỉ đi!", "contempt"),
+            ("làm trò xếp tháp đi", "stacking"), ("Diễn cảnh pháo hoa đi", "fireworks"), ("làm trò gì đi", "play"), ("làm mặt mếu máo coi", "whimper"),
         ] {
             assert_eq!(name(s), Some(n), "{s}");
         }
@@ -460,6 +503,10 @@ mod tests {
         }
     }
 
+    fn row(w: &str) -> &'static [&'static str] {
+        CUES.iter().find(|c| c.0.contains(&w)).unwrap().1
+    }
+
     #[test]
     fn sentences() {
         let name = |s: &str, emotion: &str| {
@@ -469,23 +516,30 @@ mod tests {
             FEELS[r.sentence(s)].name
         };
         for (s, emotion, any) in [
-            ("Xin chào, t là DeskBot đây!", "neutral", &["greeting", "cheerful", "beaming"][..]),
-            ("Haha, câu này hay đó.", "neutral", &["laughing", "giggling", "rofl"]),
-            ("Đừng buồn nữa, mai lại vui thôi.", "sad", &["encouraging", "hopeful", "pitying"]),
-            ("T xin lỗi, mạng nhà mình đang chậm.", "neutral", &["sorry", "pleading", "sad"]),
-            ("Đã tắt màn hình máy tính rồi nhé.", "happy", &["agreeing", "cheerful", "smiling", "winking"]),
-            ("Để t xem máy tính đang chạy gì đã.", "neutral", &["working", "focused", "reading", "waiting"]),
+            ("Xin chào, t là DeskBot đây!", "neutral", row("xin chào")),
+            ("Haha, câu này hay đó.", "neutral", row("haha")),
+            ("Đừng buồn nữa, mai lại vui thôi.", "sad", row("đừng buồn")),
+            ("T xin lỗi, mạng nhà mình đang chậm.", "neutral", row("xin lỗi")),
+            ("Mưa rồi, mang ô đi nhé.", "neutral", row("mưa")),
+            ("Mua một ly cà phê, 30 nghìn đồng.", "neutral", &["coffee"]),
+            ("Để t xem máy tính đang chạy gì đã.", "neutral", row("để t xem")),
             ("Bạn muốn mở bản nào?", "neutral", ASKS),
             ("Kệ m chứ, liên quan gì tới t.", "neutral", &["deaf", "turnaway", "whatever", "eyeroll"]),
             ("Coi Sharingan của t đây.", "neutral", &["awakening", "sharingan", "mangekyou", "eternal"]),
-            ("Hôm nay là thứ tư.", "loving", POOLS[7].1),
             ("Chúc mừng sinh nhật 🎂", "neutral", &["celebrating", "overjoyed"]),
         ] {
             let n = name(s, emotion);
             assert!(any.contains(&n), "{s}: {n}");
         }
-        // a word is not a part of another one: "ma" in "màn", "ăn" in "trăng"
-        assert!(words("Vầng trăng trên màn hình").is_none());
+        // nothing in it: as the answer feels, held or drawn
+        let mut r = React::new(8);
+        (r.sass, r.rare) = (0, false);
+        r.answer("loving");
+        let seen: BTreeSet<&str> = (0..40).map(|_| FEELS[r.sentence("Hôm nay là thứ tư.")].name).collect();
+        let drawn: BTreeSet<&str> = scenes::with("loving").map(|k| scenes::scene(k).name).collect();
+        assert!(seen.iter().all(|n| POOLS[7].1.contains(n) || drawn.contains(n)) && seen.intersection(&drawn).count() > 3, "{seen:?}");
+        // a word is not a part of another one: "ăn" in "ngăn"
+        assert!(words("Cái màng mỏng trong ngăn kéo").is_none());
     }
 
     /// what was seen does not come back soon, and with a sharp tongue there is
@@ -515,7 +569,7 @@ mod tests {
         let b = r.beats("Haha, câu này hay phết đấy, nhưng mà thôi kệ m chứ, t đi ngủ đây.");
         let n: Vec<_> = b.iter().map(|b| FEELS[b.1].name).collect();
         assert!(b.len() >= 2 && b[0].0 == 0 && b.windows(2).all(|w| w[1].0 >= w[0].0 + 1300), "{b:?}");
-        assert!(["laughing", "giggling", "rofl"].contains(&n[0]) && ["deaf", "turnaway", "whatever", "eyeroll"].contains(&n[1]), "{n:?}");
+        assert!(row("haha").contains(&n[0]) && ["deaf", "turnaway", "whatever", "eyeroll"].contains(&n[1]), "{n:?}");
         assert_eq!(r.beats("Ừ.").len(), 1);
         assert_eq!(r.beats("").len(), 1);
         assert_eq!(r.beats("😂").len(), 1);
@@ -540,10 +594,11 @@ mod tests {
     /// most of them are seen in talks; the rest is for states and for rest
     #[test]
     fn most_are_used() {
-        let used: BTreeSet<&str> = all().collect();
+        let drawn = POOLS.iter().flat_map(|p| scenes::with(p.0)).map(|k| scenes::scene(k).name);
+        let used: BTreeSet<&str> = all().chain(drawn).collect();
         let not: Vec<_> = FEELS.iter().map(|f| f.name).filter(|n| !used.contains(n)).collect();
         println!("{} used, not: {not:?}", used.len());
-        assert!(used.len() >= 175, "{} only; not: {not:?}", used.len());
+        assert!(used.len() >= 390, "{} only; not: {not:?}", used.len());
         assert!(crate::clips::CLIPS.iter().all(|c| used.contains(c.name) || c.name == "lightsout"), "{not:?}");
     }
 }

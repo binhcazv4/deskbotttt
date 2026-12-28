@@ -98,7 +98,7 @@ fn quick(name: &str, a: &Value) -> Option<Result<Value, String>> {
             Ok(json!({"battery_percent": b.map(|b| b.0), "charging": b.map(|b| b.1), "volume": h.volume(None), "locked": !LIT.load(Ordering::Relaxed), "now": own::stamp(now), "deskbot_feels": crate::pet::Pet::load(now).words(now, p), "deskbot_eyes_today": if crate::luck::on() { crate::luck::day(crate::luck::today()).vi } else { "như thường" }, "rare_eyes_met": crate::luck::words()}))
         }
         "self.audio_speaker.set_volume" => a["volume"].as_f64().ok_or("volume?".into()).and_then(|v| h.volume(Some(v.clamp(0.0, 100.0) as i32)).map(|v| json!({"volume": v})).ok_or("không chỉnh được".into())),
-        "self.face.set_emotion" => match a["emotion"].as_str().and_then(crate::feel::find) {
+        "self.face.set_emotion" => match a["emotion"].as_str().and_then(crate::feel::near) {
             Some(n) => {
                 h.face(&format!("@EMO! {}", crate::feel::FEELS[n].name));
                 Ok(json!({"emotion": crate::feel::FEELS[n].name}))
@@ -477,7 +477,7 @@ fn faces() -> String {
         2 => " DeskBot là thú cưng láo: hay cà khịa, mỉa mai, nhưng vẫn làm đúng việc được nhờ.",
         _ => " DeskBot là thú cưng láo toét hết cỡ: xưng t gọi m, cà khịa, mỉa mai, khinh khỉnh, chửi yêu, tự cao, ghen với trợ lý khác, câu ngắn và sắc; không xin lỗi dài dòng, không khách sáo. Láo bằng lời thôi: việc được nhờ vẫn làm ngay và làm đúng, tin xấu hay lúc người dùng buồn thật thì bớt láo.",
     };
-    format!("Làm một biểu cảm trên mặt DeskBot khi được bảo (\"làm mặt...\", \"bật Sharingan\") hoặc khi rất hợp lúc.{how} Có: {}; và happy, laughing, sad, crying, angry, loving, surprised, sleepy, winking, dizzy, cool, shy, proud, curious, celebrating, dancing, singing, cat, robot.", vi.join(", "))
+    format!("Làm một biểu cảm trên mặt DeskBot khi được bảo (\"làm mặt...\", \"bật Sharingan\") hoặc khi rất hợp lúc.{how} Có: {}; và happy, laughing, sad, crying, angry, loving, surprised, sleepy, winking, dizzy, cool, shy, proud, curious, celebrating, dancing, singing, cat, robot; cùng hơn 200 cảnh diễn nhỏ (pháo hoa, mưa rơi, uống cà phê, né búa, bắn tim, lì xì, núi lửa, đĩa bay, đếm cừu, hít đất, quỳ lạy, ngáp...): cứ tả bằng vài từ, máy tự chọn cái gần nhất.", vi.join(", "))
 }
 
 // ---- what the AI is told -------------------------------------------------------------
@@ -491,7 +491,7 @@ fn list() -> Vec<Value> {
     let mut v = vec![
         t("self.get_device_status", "Trạng thái điện thoại này (OnePlus Ace 6): pin, sạc, âm lượng (0-100), có đang khoá không, ngày giờ bây giờ, và tâm trạng của chính DeskBot (deskbot_feels: nói năng theo đó). Gọi trước khi đổi âm lượng.", json!({}), &[]),
         t("self.audio_speaker.set_volume", "Đặt âm lượng điện thoại này, 0-100. Nếu được bảo to/nhỏ hơn mà không có số, đọc mức hiện tại rồi cộng/trừ khoảng 20.", json!({"volume": {"type": "integer", "minimum": 0, "maximum": 100}}), &["volume"]),
-        t("self.face.set_emotion", &faces(), json!({"emotion": st("tên trong danh sách")}), &["emotion"]),
+        t("self.face.set_emotion", &faces(), json!({"emotion": st("tên trong danh sách, hoặc vài từ tả cảnh muốn diễn")}), &["emotion"]),
         t("self.phone.app", "Ứng dụng trên điện thoại này: open mở app theo tên, list liệt kê, home về màn hình chính.", json!({"action": one(&["open", "list", "home"]), "name": st("tên app")}), &["action"]),
         t("self.phone.media", "Nhạc hoặc phim đang phát trên điện thoại này.", json!({"action": one(&["play", "pause", "next", "previous"])}), &["action"]),
         t("self.phone.torch", "Đèn pin của điện thoại này.", json!({"on": {"type": "boolean"}}), &["on"]),

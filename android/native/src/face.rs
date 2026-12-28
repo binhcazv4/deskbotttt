@@ -7,7 +7,7 @@
 //! the GPU draws it live, a frame only while something moves; a while later the
 //! GPU's context is gone again.
 use crate::book::{self, Book, Eyes};
-use crate::feel::{self, Go, FEELS};
+use crate::feel::{self, long, Go, FEELS};
 use crate::gpu::{Gl, Paper};
 use crate::island::{clip, style, Hears, Island, Mood, Place, Talks, Trick};
 use crate::life::{Event, Life};
@@ -268,6 +268,8 @@ struct Face {
     later: Option<(i64, usize, f32)>,
     /// the next small trick, soon after another: this one, or any
     soon: Option<(i64, Option<Trick>)>,
+    /// and so many more after that
+    acts: u8,
     /// told not to turn into anything; or by itself, until then
     told: Option<Skin>,
     undress: i64,
@@ -321,6 +323,7 @@ fn run() {
         pinned: 0,
         later: None,
         soon: None,
+        acts: 0,
         told: told(),
         undress: NEVER,
         taps: VecDeque::new(),
@@ -835,16 +838,27 @@ impl Face {
             4 => Trick::Crawl,
             5 => Trick::Drip,
             6 => Trick::Split,
+            7 => {
+                self.acts = 1 + self.luck.dice(3) as u8;
+                return self.acts();
+            }
             _ => Trick::Face(self.little(p, n)),
         };
         self.trick(what);
     }
+    /// One face, and when it is over the next one, as many as are left
+    fn acts(&mut self) {
+        let n = self.rand();
+        let f = self.little(phone(), n);
+        self.trick(Trick::Face(f));
+        self.soon = (self.acts > 0).then(|| (now() + (long(f).min(7.5) * 1000.0) as i64 * MS + 700 * MS, None));
+    }
     /// a face for now that says something without words and marks
     fn little(&mut self, p: pet::Phone, n: u32) -> usize {
-        for k in 0..12 {
+        for k in 0..24 {
             let n = pet::face(self.pet.plays(own::now(), p, n.wrapping_add(k * 7)));
             // (the stories are told by the eyes alone)
-            if FEELS[n].small || matches!(FEELS[n].go, Go::Clip(_)) {
+            if (FEELS[n].small || matches!(FEELS[n].go, Go::Clip(_))) && self.luck.fresh(n) {
                 return n;
             }
         }
@@ -1214,6 +1228,10 @@ impl Face {
             if let Some((_, what)) = self.soon.take() {
                 match what {
                     Some(w) => self.trick(w),
+                    None if self.acts > 0 => {
+                        self.acts -= 1;
+                        self.acts();
+                    }
                     None => {
                         let n = self.rand();
                         self.play(n);
@@ -1256,6 +1274,7 @@ impl Face {
             (s.feel, s.wag) = (None, None);
         }
         self.soon = None;
+        self.acts = 0;
         self.awake();
         self.pad();
     }
@@ -1330,6 +1349,12 @@ impl Face {
                         let name = luck::rare(self.luck.dice(100));
                         luck::met(name);
                         pet::face(name)
+                    }
+                    Wish::Play => {
+                        // (large: any of them)
+                        let l: Vec<usize> = crate::scenes::with("play").map(|k| feel::DRAWN + k).collect();
+                        let n = self.luck.dice(l.len() as u32) as usize;
+                        l[n..].iter().chain(&l).copied().find(|n| self.luck.fresh(*n)).unwrap_or(l[n])
                     }
                 };
                 self.asked(n);
@@ -1629,19 +1654,6 @@ impl Face {
             self.gl = None;
             self.drop_gl = NEVER;
         }
-    }
-}
-
-/// seconds it takes to see all of it
-fn long(n: usize) -> f32 {
-    match FEELS[n].form {
-        0 => match FEELS[n].go {
-            // (all of it, if it is a story)
-            Go::Clip(k) if (50..54).contains(&k) => crate::clips::CLIPS[k as usize].len(),
-            _ => 4.6,
-        },
-        _ if FEELS[n].name == "awakening" => 13.5,
-        _ => 6.5,
     }
 }
 

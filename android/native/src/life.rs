@@ -40,11 +40,11 @@ impl Life {
             (0, _) => (3.5, 5.0),
             (1, 2..) => (3.0, 4.0),
             (1, _) => (7.0, 9.0),
-            (2, 2..) => (9.0, 8.0),
-            (2, _) => (28.0, 30.0),
+            (2, 2..) => (7.0, 7.0),
+            (2, _) => (16.0, 20.0),
             // (sometimes soon, sometimes a long time nothing)
-            (_, 2..) => (30.0, 90.0),
-            _ => (90.0, 270.0),
+            (_, 2..) => (16.0, 50.0),
+            _ => (36.0, 110.0),
         };
         now + ((least + more * self.rand()) * S as f32) as i64
     }
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn calm_life() {
-        for (lively, most) in [(0, 0), (1, 22), (2, 45)] {
+        for (lively, most) in [(0, 0), (1, 24), (2, 48)] {
             let mut l = Life::new(0, 7);
             l.lively = lively;
             let (mut n, mut feels) = (0, 0);
@@ -110,7 +110,7 @@ mod tests {
             let mut l = Life::new(0, 9);
             l.lively = lively;
             let shows = (0..18_000i64).filter(|t| matches!(l.next(t * 100_000_000), Some(Event::Show(_)))).count();
-            assert!([0..=0, 5..=12, 17..=40][lively as usize].contains(&shows), "{shows} in half an hour");
+            assert!([0..=0, 14..=28, 35..=70][lively as usize].contains(&shows), "{shows} in half an hour");
         }
     }
 }
