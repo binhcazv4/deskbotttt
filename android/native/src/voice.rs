@@ -542,11 +542,38 @@ impl<B: Body> Voice<B> {
         let send = |ws: &mut Ws, v: Value| ws.send(Message::text(v.to_string())).map_err(|e| format!("ws: {e}"));
         let listen = |ws: &mut Ws, state: &str, mode: &str| send(ws, json!({"type": "listen", "session_id": sid, "state": state, "mode": mode}));
         // (words instead of sound: as if it had heard the word that wakes it)
+        let way = crate::conf::get("typing").unwrap_or_default();
+        // (its own encoder: the other one is in the middle of a voice)
+        let hush = |ws: &mut Ws, n: usize| -> Result<(), String> {
+            let mut enc = opus::Encoder::new()?;
+            for _ in 0..n {
+                ws.send(Message::binary(enc.encode(&[0i16; FRAME])?)).map_err(|e| format!("ws: {e}"))?;
+            }
+            Ok(())
+        };
         let detect = |ws: &mut Ws, t: &str| {
             note(format!("gõ: {t}"));
-            send(ws, json!({"type": "listen", "session_id": sid, "state": "detect", "text": t}))
+            let words = json!({"type": "listen", "session_id": sid, "state": "detect", "text": t});
+            match way.as_str() {
+                "manual" => {
+                    listen(ws, "start", "manual")?;
+                    send(ws, words)?;
+                    listen(ws, "stop", "manual")
+                }
+                "auto" => {
+                    send(ws, words)?;
+                    listen(ws, "start", "auto")?;
+                    hush(ws, 4)
+                }
+                "first" => {
+                    hush(ws, 8)?;
+                    send(ws, words)
+                }
+                _ => send(ws, words),
+            }
         };
         let silent = || crate::own::num("voice") == 0;
+        let trace = crate::conf::get("trace").is_some();
         let mut mute = typed.is_some() || silent();
         patience(&ws, Duration::from_millis(30));
 
@@ -595,6 +622,9 @@ impl<B: Body> Voice<B> {
                 }
                 Ok(Message::Text(t)) => {
                     let m: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                    if trace {
+                        note(format!("< {}", t.chars().take(220).collect::<String>()));
+                    }
                     last = Instant::now();
                     match (m["type"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or("")) {
                         ("stt", _) => {

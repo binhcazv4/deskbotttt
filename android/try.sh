@@ -53,7 +53,7 @@ fits() { # the live layer is as small as the head: Android gives other apps no t
 }
 top() { adb shell dumpsys activity activities | grep -oE "topResumedActivity=.*" | head -1; }
 # the cards (Card.java)
-tool() { N=$(grep -ac "DeskBot.*tool: " $O/log.txt); adb shell "dumpsys activity service $S test tool $1 '$2'" > /dev/null; }
+tool() { N=$(grep -ac "DeskBot.*tool: " $O/log.txt); adb shell "dumpsys activity service $S test tool $1 '$2'" > $O/tool.txt; }
 card() { adb shell dumpsys activity service $S | grep card | tee $O/state.txt; }
 wait_card() { for _ in $(seq "${2:-60}"); do card | grep -qE "$1" && break; sleep 0.3; done; sleep 0.7; card | grep -qE "$1"; }
 asks() { wait_card "$2" && is "$1" 1 || is "$1" 0; }
@@ -234,8 +234,11 @@ adb shell dumpsys activity service $S test reach > $O/state.txt; sed 's/^/      
 N=0
 says() { # name, what the tool answers
 	local n
-	for _ in $(seq 80); do n=$(grep -ac "DeskBot.*tool: " $O/log.txt); [ "$n" -gt $N ] && break; sleep 0.3; done
-	N=$n; grep -a "DeskBot.*tool: " $O/log.txt | tail -1 > $O/state.txt
+	# (what takes no time is answered at once, the rest is in the log)
+	if grep -q '"isError"' $O/tool.txt; then cp $O/tool.txt $O/state.txt; else
+		for _ in $(seq 80); do n=$(grep -ac "DeskBot.*tool: " $O/log.txt); [ "$n" -gt $N ] && break; sleep 0.3; done
+		N=$n; grep -a "DeskBot.*tool: " $O/log.txt | tail -1 > $O/state.txt
+	fi
 	grep -qE "$2" $O/state.txt && is "$1" 1 || is "$1" 0
 }
 there() { if [ "$1" = no ]; then [ ! -e "$3" ]; else [ -e "$3" ]; fi && is "$2" 1 || is "$2" 0; }
