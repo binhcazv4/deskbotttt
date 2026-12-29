@@ -110,6 +110,9 @@ may() { # the phone's own question: the picture's name, the check's
 		sleep 2; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 		read -r a b c d <<<"$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -iE 'text="(while using the app|only this time)"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')"
 		[ -n "${d:-}" ] && break
+		# (this machine is so slow that the phone gives its own question up: "isn't responding", "Wait")
+		read -r a b c d <<<"$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'text="Wait"' | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE "[0-9]+" | paste -sd' ')"
+		[ -n "${d:-}" ] && adb shell input tap $(((a + c) / 2)) $(((b + d) / 2)); d=
 	done
 	pic $1
 	[ -n "${d:-}" ] && is "$2" 1 || { is "$2" 0; return; }
