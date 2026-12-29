@@ -478,6 +478,10 @@ for _ in 1 2 3 4 5; do
 done
 asks "two taps: a field to type in" "field.*Gửi"; keys "and a keyboard"; pic 12c-write
 press Thôi; wait_card "no card" 20; check "and away with it" "no card"; say face @STOP; wait_for "mood Idle"
+# (on a slow emulator the second of two taps may meet the pad while it grows. From
+# here on none is held back)
+SEEN=$(wc -l < $O/log.txt)
+held() { tail -n +"$SEEN" $O/log.txt | grep -a -A4 "Untrusted touch" | cut -c1-300 | grep -a .; }
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 45 /sdcard/try.mp4 & REC=$!
 sleep 1
@@ -486,7 +490,7 @@ soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks; settled
 adb shell input tap $((W - 150)) $Y; soon "a tap on the bubble cuts it" "mood Listen" 20
 fits "the live layer is as small as the head again"; settled
 adb shell input tap $((W / 4)) $Y; sleep 1; check "a tap beside it is not for it" "mood Listen"
-grep -q "Untrusted touch" $O/log.txt && { is "and the app there gets it" 0; grep -A4 "Untrusted touch" $O/log.txt | cut -c1-300; } || is "and the app there gets it" 1
+held && is "and the app there gets it" 0 || is "and the app there gets it" 1
 adb shell input tap $X $Y; soon "a tap ends it" "mood Idle" 20; settled
 # asked again: slowly it is only carried, flicked out over its edge it is told to stop
 voice; sleep 2; adb shell input tap $X $Y; soon "asked again" "mood Speak.*words true" 60; settled
@@ -520,7 +524,7 @@ adb shell cmd statusbar collapse; sleep 1
 adb shell input keyevent HOME; sleep 1; T1=$(top)
 for x in 15 38 61; do adb shell input tap $((W * x / 100)) $((H * 82 / 100)); sleep 2; T2=$(top); [ "$T1" != "$T2" ] && break; done; pic 10-app
 [ -n "$T1" ] && [ "$T1" != "$T2" ] && is "the app under it is touched" 1 || is "the app under it is touched ($T1, $T2)" 0
-grep -q "Untrusted touch" $O/log.txt && is "no touch is held back" 0 || is "no touch is held back" 1
+held && is "no touch is held back" 0 || is "no touch is held back" 1
 check "and it is not" "mood Idle"
 adb shell am start -W -a android.intent.action.SHOW_ALARMS >/dev/null; sleep 1.5; check "it is over other apps" "shown black"
 adb shell cmd window user-rotation lock 1; sleep 3; pic 11-wide

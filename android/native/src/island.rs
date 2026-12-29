@@ -755,6 +755,11 @@ impl Island {
             self.sticks = self.mood == Mood::Idle && !self.flying;
             self.grip = [Spring::at(self.body[0].x - x), Spring::at(self.body[1].x - y)];
             self.flying = false;
+            if !self.open {
+                // (the layer that goes with it has no room for a bubble: only what is
+                // left of one that is nearly closed)
+                self.bubble[0] = Spring::at(self.bubble[0].x.min(0.13));
+            }
         }
         self.finger = Some((x, y));
     }
@@ -1263,7 +1268,7 @@ impl Island {
         let mood = self.acting();
         // the bubble: it comes out of the face and goes back into it
         let open = self.words.is_some() && mood != Mood::Idle;
-        on |= self.bubble[0].to(dt, if open { 1.0 } else { 0.0 }, if open { 9.5 } else if self.carried() { 48.0 } else { 17.0 }, if open { 0.9 } else { 1.0 }, 0.002);
+        on |= self.bubble[0].to(dt, if open { 1.0 } else { 0.0 }, if open { 9.5 } else if self.carried() || matches!(self.trick, Some((Trick::Dive, ..))) { 48.0 } else { 17.0 }, if open { 0.9 } else { 1.0 }, 0.002);
         if let (Some((w, h)), true) = (self.words, open) {
             let to = (w + 2.0 * PAD.0, (h + 2.0 * PAD.1).max(40.0));
             let shut = self.bubble[0].x < 0.02;
@@ -2812,15 +2817,23 @@ mod tests {
             rest(&mut i, 1.0 / 60.0);
             let (home, y) = (i.body(), i.place.y);
             i.set(Mood::Speak);
-            i.words = Some((150.0, 38.0));
-            for _ in 0..60 {
+            i.words = Some((222.0, 60.0));
+            for _ in 0..90 {
                 i.step(1.0 / 120.0);
             }
+            // (what is left of the bubble is on the small layer that goes with it)
+            let whole = |i: &Island| {
+                let (Some((q, o)), Some(f)) = (i.bubble(), &i.wet.bubble) else { return };
+                let (q, x) = (wet::form(&q), i.middle().0 - i.place.out() * Island::HEAD.0 / 2.0);
+                let cut = (-6..=6).map(|n| (x, q.c.1 + q.b.1 * n as f32 / 7.0)).any(|p| q.far(p).0.clamp(-f.most, f.most) + f.more(p) < 0.0);
+                assert!(!cut, "a bubble that is cut, {o:.2} of it is there ({right}, {size})");
+            };
             let (x, out) = (i.middle().0, i.place.out());
-            for k in 0..14 {
+            for k in 0..8 {
                 if carried {
-                    i.carry(x + out * 4.5 * k as f32, y + k as f32);
+                    i.carry(x + out * 8.0 * k as f32, y + k as f32);
                     i.step(1.0 / 120.0);
+                    whole(&i);
                 }
             }
             i.set(Mood::Idle);
@@ -2841,6 +2854,9 @@ mod tests {
                 let at = AWAY + n as f32 / 120.0;
                 assert!(!(AWAY + 0.25..2.1).contains(&at) || seen(&i) < 2.0, "{:.1} dp are seen {n} frames later ({right}, {size}, {skin:?})", seen(&i));
                 on_stage(&i, "away");
+                if carried {
+                    whole(&i);
+                }
             }
             let b = i.body();
             assert!(!i.busy() && i.place.y == y && (b.c.0 - home.c.0).abs() < 0.1 && (b.c.1 - home.c.1).abs() < 0.1, "not at home: {b:?}, {home:?}");
@@ -3141,11 +3157,13 @@ mod tests {
         jobs.push(("away".into(), 5.0, Box::new(|i, t| match t {
             t if t < 0.5 => {
                 i.set(Mood::Speak);
+                i.words = Some((150.0, 38.0));
                 i.voice(voice(t + 1.4));
             }
             t if t < 0.62 => i.carry(289.0 + 62.0 * (t - 0.5) / 0.12, 460.0),
             t if t < 0.62 + 1.0 / 61.0 => {
                 i.set(Mood::Idle);
+                i.words = None;
                 i.dive((520.0, 40.0));
             }
             _ => {}
