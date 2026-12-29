@@ -130,7 +130,7 @@ chmod +x out/mock
 # (how often it wants a code, how often it answers, how long: the emulator is slow)
 MOCK=
 if [ $PART = talk ]; then out/mock 10.0.2.2 3 2 90 > $O/mock.txt 2>&1 & MOCK=$!; fi
-voice() { [ -n "$MOCK" ] && kill $MOCK; out/mock 10.0.2.2 0 1 200 >> $O/mock.txt 2>&1 & MOCK=$!; }
+voice() { [ -n "$MOCK" ] && { kill $MOCK; wait $MOCK 2>/dev/null; }; out/mock 10.0.2.2 0 1 250 >> $O/mock.txt 2>&1 & MOCK=$!; }
 [ $PART = hands ] && voice
 # (what it understands, what it does before it answers)
 eyes() { [ -n "$MOCK" ] && { kill $MOCK; wait $MOCK 2>/dev/null; }; out/mock 10.0.2.2 0 "$1" 50 "$2" "${3:-}" >> $O/mock.txt 2>&1 & MOCK=$!; sleep 1; }
@@ -285,8 +285,9 @@ press Gửi; soon "it is taken like typed words" "mood Speak.*words true"; pic 3
 tool self.note '{"action":"list"}'; sleep 2; grep -aq "mua sữa" $O/log.txt $O/tool.txt && is "and done" 1 || is "and done" 0
 # a talk of another kind
 eyes 1 "bắt đầu đi"
-say test write; asks "the field again" "field.*Phiên dịch"; keys "and the keyboard"; press "Phiên dịch"; soon "an interpreter" "mood (Listen|Think|Show|Speak).*words true"; pic 40-role
-soon "it answers" "mood Speak"; say face @STOP; wait_for "mood Idle"
+say test write; asks "the field again" "field.*Phiên dịch"; keys "and the keyboard"; press "Phiên dịch"; soon "an interpreter" "mood (Listen|Think|Show|Speak).*words true"
+# (a picture of something that moves can take the emulator 8 s: longer than an answer)
+soon "it answers" "mood Speak"; pic 40-role; say face @STOP; wait_for "mood Idle"
 say test write; asks "it can be ended" "field.*Thôi phiên dịch"; keys "and the keyboard again"; press "Thôi phiên dịch hai chiều"; wait_for "mood Idle" 40
 sort $O/mock.txt | uniq -c | sed 's/^/        /'
 adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java Heap:" | sed 's/^ */        /'
@@ -432,7 +433,8 @@ asks "the second question" "Ace 6.*Xong"; press "Ace 6"; press J2; sleep 0.5; pi
 wait_for "mood Speak.*words true" 40; check "it says when Claude is done" "mood Speak, feeling attentive.*words true"; pic 27-news
 grep -q "Giọt nước.*Ace 6, J2" $D/home/answers && is "Claude has the answers" 1 || { is "Claude has the answers" 0; cat $D/home/answers; }
 wait_for "mood Idle" 60
-tool self.claude.read '{"aloud":true}'; says "read aloud" "tự đọc to"; wait_for "mood Speak" 30; check "it does" "mood Speak"; sleep 1; pic 27b-aloud
+tool self.claude.read '{"aloud":true}'; says "read aloud" "tự đọc to"; wait_for "mood Speak" 30; check "it does" "mood Speak"; sleep 1; pic 27b-aloud &
+sleep 0.5
 adb shell input tap $X $Y; wait_for "mood Idle" 12; check "a touch: quiet" "mood Idle"
 adb shell am start -W -a android.intent.action.SHOW_ALARMS >/dev/null; shell v50s "touch $D/t"; asks "asks" "asks"
 adb shell cmd window user-rotation lock 1; sleep 3; asks "it asks on its side too" "asks"; pic 28-wide
@@ -466,7 +468,7 @@ adb shell dumpsys meminfo $A | grep -E "TOTAL PSS|Graphics:|Native Heap:|Java He
 else
 # what it offers
 say "test event notice '{\"app\":\"Zalo\",\"title\":\"Lan\",\"text\":\"mai 8h cà phê nhé\",\"can_reply\":true}'"
-soon "a date in a message: it offers to remind" "mood Speak, feeling curious.*offers [1-9]"; pic 12-offer; sleep 1; settled
+soon "a date in a message: it offers to remind" "mood Speak, feeling curious.*offers [1-9]"; pic 12-offer; settled
 adb shell input tap $X $Y; soon "a touch takes it" "mood Speak, feeling attentive.*words true, offers 0"; pic 12b-taken
 wait_for "mood Idle" 40
 # (each tap is a program that starts first: on a slow emulator the second one comes
@@ -485,7 +487,7 @@ held() { tail -n +"$SEEN" $O/log.txt | grep -a -A4 "Untrusted touch" | cut -c1-3
 # the finger
 adb shell screenrecord --bit-rate 8000000 --time-limit 45 /sdcard/try.mp4 & REC=$!
 sleep 1
-adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Show|Speak)"; pic 6-tapped
+adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Show|Speak)"
 soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks; settled
 adb shell input tap $((W - 150)) $Y; soon "a tap on the bubble cuts it" "mood Listen" 20
 fits "the live layer is as small as the head again"; settled
