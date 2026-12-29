@@ -326,6 +326,12 @@ impl Place {
         self.right = x > self.w / 2.0;
         self.y = self.fit(y, 38.0 * self.size);
     }
+    /// A finger went from `a` to `b` in so many seconds: was that a flick, out over
+    /// the edge it sits at? (Up, down, inwards or slowly, it is only carried)
+    pub fn flicked(&self, a: (f32, f32), b: (f32, f32), secs: f32) -> bool {
+        let (x, y) = ((b.0 - a.0) * self.out(), (b.1 - a.1).abs());
+        x > 14.0 && y < 1.2 * x && x > 100.0 * secs
+    }
 }
 
 /// A spring: the exact solution, so a slow frame lands where two quick ones would
@@ -410,6 +416,8 @@ pub enum Trick {
     /// a small one comes out; they look at each other
     Split,
 }
+/// when all of it is behind the edge, in a dive
+const AWAY: f32 = 1.3;
 impl Trick {
     pub fn secs(self) -> f32 {
         match self {
@@ -764,6 +772,20 @@ impl Island {
         }
     }
 
+    /// Flicked out over its edge, with this speed: gone behind it at once, and it
+    /// stays where it lived. After a moment one eye looks whether that was all
+    pub fn dive(&mut self, v: (f32, f32)) {
+        if let Some((x, y)) = self.finger.take() {
+            (self.body[0].x, self.body[1].x) = (x + self.grip[0].x, y + self.grip[1].x);
+        }
+        let out = self.place.out();
+        self.flying = false;
+        self.body[0].v = out * (v.0 * out).clamp(700.0, 2600.0);
+        self.body[1].v = v.1.clamp(-600.0, 600.0);
+        self.play(Trick::Dive);
+        self.trick = Some((Trick::Dive, AWAY, Trick::Dive.secs()));
+    }
+
     // ---- small and by itself -------------------------------------------------------
 
     pub fn skin(&self) -> Skin {
@@ -999,7 +1021,9 @@ impl Island {
             // (the edges themselves stop it)
             [left - 8.0, top + 2.0, left + wide + 8.0, top + high - 2.0]
         };
-        let room = [room[0].max(-8.0), room[1], room[2].min(self.place.w + 8.0), room[3]];
+        // (what dives goes through the edge)
+        let (out, deep) = (self.place.out(), if matches!(self.trick, Some((Trick::Dive, ..))) { 90.0 } else { 0.0 });
+        let room = [room[0].max(-8.0) - deep, room[1], room[2].min(self.place.w + 8.0) + deep, room[3]];
         // (only while it is wet: that is little work, but not nothing)
         let eyes = if self.wet.live() || self.carried() {
             let d = self.wet.drift;
@@ -1012,7 +1036,7 @@ impl Island {
             [crate::goo::Form { c: form.c, b: (2.0, 2.0), r: 2.0 }; 2]
         };
         let sticks = std::mem::take(&mut self.sticks);
-        let mut on = self.wet.step(dt, &Now { eyes, sticks, flies: self.flying, form, held: self.carried(), edge: (self.place.edge(), self.place.out()), room, nature: n });
+        let mut on = self.wet.step(dt, &Now { eyes, sticks, flies: self.flying, form, held: self.carried(), edge: (self.place.edge() + deep * out, out), room, nature: n });
         match self.bubble() {
             Some((q, o)) => {
                 let from = (self.body[1].x - q.c.1) / q.b.1.max(1.0);
@@ -1136,8 +1160,9 @@ impl Island {
         match t {
             Trick::Dive => {
                 let far = match at {
-                    t if t < 1.3 => 19.0,
-                    t if t < 2.1 => 34.5,
+                    t if t < AWAY => 19.0,
+                    // (with some room: its rubber swings)
+                    t if t < 2.1 => 46.0,
                     t if t < 3.7 => 19.0,
                     t if t < 4.05 => -4.0,
                     _ => 0.0,
@@ -2765,6 +2790,63 @@ mod tests {
         }
     }
 
+    /// Flicked out over its edge in the middle of a talk: gone at once, after a
+    /// moment one eye, and then it is at home as if nothing was
+    #[test]
+    fn flicked_away() {
+        let p = Place::default();
+        // (from the middle of the face it has in a talk)
+        let a = (289.0, 460.0);
+        for (from, to, secs) in [(a, (352.0, 470.0), 0.12), (a, (306.0, 466.0), 0.05), (a, (358.0, 440.0), 0.5), ((110.0, 460.0), (350.0, 480.0), 0.9)] {
+            assert!(p.flicked(from, to, secs), "{from:?} to {to:?}");
+            // (the same at the other side)
+            let left = |a: (f32, f32)| (p.w - a.0, a.1);
+            assert!(Place { right: false, ..p }.flicked(left(from), left(to), secs) && !p.flicked(left(from), left(to), secs));
+        }
+        for (what, to, secs) in [("slowly", (352.0, 464.0), 0.9), ("a tap that slips", (300.0, 461.0), 0.04), ("inwards", (230.0, 460.0), 0.1), ("up", (300.0, 300.0), 0.2), ("down", (330.0, 560.0), 0.3)] {
+            assert!(!p.flicked(a, to, secs), "{what}");
+        }
+        for (right, size, carried, skin) in [(true, 1.0, true, Skin::No), (false, 1.6, true, Skin::No), (true, 0.7, false, Skin::Cat), (true, 1.0, true, Skin::Venom)] {
+            let mut i = Island::new(Place { right, size, ..p });
+            i.wear(skin);
+            rest(&mut i, 1.0 / 60.0);
+            let (home, y) = (i.body(), i.place.y);
+            i.set(Mood::Speak);
+            i.words = Some((150.0, 38.0));
+            for _ in 0..60 {
+                i.step(1.0 / 120.0);
+            }
+            let (x, out) = (i.middle().0, i.place.out());
+            for k in 0..14 {
+                if carried {
+                    i.carry(x + out * 4.5 * k as f32, y + k as f32);
+                    i.step(1.0 / 120.0);
+                }
+            }
+            i.set(Mood::Idle);
+            i.words = None;
+            i.dive((out * 520.0, 60.0));
+            assert!(!i.carried());
+            // how much of it is seen
+            let seen = |i: &Island| {
+                let b = i.body();
+                let (l, r) = i.wet.body.as_ref().map_or((b.c.0 - b.b.0, b.c.0 + b.b.0), |f| (f.used[0], f.used[2]));
+                if right { p.w - l } else { r }
+            };
+            let mut n = 0;
+            while i.step(1.0 / 120.0) {
+                n += 1;
+                assert!(n < 1200, "never over");
+                // (a quarter of a second, and it is not there)
+                let at = AWAY + n as f32 / 120.0;
+                assert!(!(AWAY + 0.25..2.1).contains(&at) || seen(&i) < 2.0, "{:.1} dp are seen {n} frames later ({right}, {size}, {skin:?})", seen(&i));
+                on_stage(&i, "away");
+            }
+            let b = i.body();
+            assert!(!i.busy() && i.place.y == y && (b.c.0 - home.c.0).abs() < 0.1 && (b.c.1 - home.c.1).abs() < 0.1, "not at home: {b:?}, {home:?}");
+        }
+    }
+
     /// let go on a window: it hops over its end, down to the floor, and back
     #[test]
     fn over_the_edge() {
@@ -3053,6 +3135,19 @@ mod tests {
             t if t < 0.6 => i.carry(225.0, 460.0 - 20.0 * (t - 0.35)),
             t if t < 0.7 => i.carry(225.0 + 100.0 * ((t - 0.6) / 0.05).min(1.0), 455.0),
             t if t < 0.7 + 1.0 / 61.0 => i.drop((2600.0, -300.0)),
+            _ => {}
+        })));
+        // (it talks; a thumb flicks it out over its edge)
+        jobs.push(("away".into(), 5.0, Box::new(|i, t| match t {
+            t if t < 0.5 => {
+                i.set(Mood::Speak);
+                i.voice(voice(t + 1.4));
+            }
+            t if t < 0.62 => i.carry(289.0 + 62.0 * (t - 0.5) / 0.12, 460.0),
+            t if t < 0.62 + 1.0 / 61.0 => {
+                i.set(Mood::Idle);
+                i.dive((520.0, 40.0));
+            }
             _ => {}
         })));
         jobs.push(("poke".into(), 1.4, Box::new(|i, t| {

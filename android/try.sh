@@ -479,7 +479,7 @@ done
 asks "two taps: a field to type in" "field.*Gửi"; keys "and a keyboard"; pic 12c-write
 press Thôi; wait_card "no card" 20; check "and away with it" "no card"; say face @STOP; wait_for "mood Idle"
 # the finger
-adb shell screenrecord --bit-rate 8000000 --time-limit 25 /sdcard/try.mp4 & REC=$!
+adb shell screenrecord --bit-rate 8000000 --time-limit 45 /sdcard/try.mp4 & REC=$!
 sleep 1
 adb shell input tap $X $Y; soon "a tap wakes it" "mood (Listen|Think|Show|Speak)"; pic 6-tapped
 soon "it answers" "mood Speak.*words true" 40; pic 6b-speaks; settled
@@ -488,6 +488,13 @@ fits "the live layer is as small as the head again"; settled
 adb shell input tap $((W / 4)) $Y; sleep 1; check "a tap beside it is not for it" "mood Listen"
 grep -q "Untrusted touch" $O/log.txt && { is "and the app there gets it" 0; grep -A4 "Untrusted touch" $O/log.txt | cut -c1-300; } || is "and the app there gets it" 1
 adb shell input tap $X $Y; soon "a tap ends it" "mood Idle" 20; settled
+# asked again: slowly it is only carried, flicked out over its edge it is told to stop
+voice; sleep 2; adb shell input tap $X $Y; soon "asked again" "mood Speak.*words true" 60; settled
+F=$((W * 82 / 100)); adb shell input swipe $F $Y $F $((Y + 240)) 900; sleep 1.2; check "carried along its edge it goes on" "mood Speak"; settled
+P=$(state | grep -oE "at the right [0-9]+ of [0-9]+"); Y=$(echo "$P" | awk -v h="$H" '{print int(h * $4 / $6)}')
+adb shell input swipe $F "$Y" $((W - 3)) $((Y + 15)) 130; soon "flicked out over its edge: enough" "mood Idle.*words false" 10; pic 6c-away
+sleep 3; check "it stays quiet, and at its place" "mood (Idle|Show).*$P"
+adb shell cmd appops get $A RECORD_AUDIO | grep -q running && is "and does not listen" 0 || is "and does not listen" 1
 sleep 1.5
 adb shell input swipe $X $Y $((W / 4)) $((H / 4)) 700; sleep 1.5
 check "carried to the other side" "mood Idle.*at the left"; pic 7-left

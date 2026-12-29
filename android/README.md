@@ -1,6 +1,6 @@
 # DeskBot cho OnePlus Ace 6
 
-Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện (nó đang nói mà chen vào thì nó im và nghe), chạm hai cái để gõ thay vì nói, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Điện thoại nằm ngang thì nó tự ẩn.
+Một cái đầu nhỏ ló ra từ cạnh màn hình, nằm trên mọi ứng dụng. Chạm để nói chuyện (nó đang nói mà chen vào thì nó im và nghe), chạm hai cái để gõ thay vì nói, giữ để nói rồi thả để gửi, kéo để đổi chỗ (thả ra thì nó bám vào cạnh gần nhất). Đang nói chuyện mà vuốt nhanh nó ra cạnh nó đang bám thì nó im và chui vào mép. Điện thoại nằm ngang thì nó tự ẩn.
 
 Phần chính là Rust (`native/`), Java chỉ là lớp vỏ mỏng để gọi hệ thống Android. Không dùng Gradle, quyền trợ năng chỉ tự bật trong lúc bấm hộ.
 
@@ -47,6 +47,8 @@ Micro mở theo kiểu "gọi thoại", vì trên Ace 6 chỉ kiểu này có kh
 **Nói chen** (`ears.rs`): đang nói thì micro vẫn mở, nhưng không gửi gì đi. Máy học xem tiếng loa lọt vào micro bao nhiêu, riêng từng dải âm (học lại khi đổi âm lượng hay tai nghe), nghe thấy ai nói to hơn mức đó thì nhỏ tiếng trước, người ta nói tiếp thì im hẳn và gửi luôn từ chữ đầu tiên. Lỡ nhầm (không ai nói, hoặc nghe lại chính lời mình) thì lần sau khó tính hơn. Tiếng xe, quạt, còi kêu đều đều thì bỏ qua. Chạm vẫn ngắt được như cũ. Không thích thì "đừng nghe lúc đang nói nữa".
 
 **Tạm biệt**: "thôi t đi ngủ đây", "ok cảm ơn" thì nó chào rồi nghỉ, không chờ nghe tiếp.
+
+**Vuốt vào cạnh** (`Place::flicked`, `Island::dive`, `away` trong `face.rs`): nó đang nghe, nghĩ, nói hay hiện bong bóng mà bị vuốt ra cạnh (hơn 14 dp, nhanh hơn 100 dp một giây, ngang nhiều hơn dọc) thì im ngay, đóng mic, chui khuất vào mép rồi hé một mắt; chỗ ở không đổi. Câu trả lời máy chủ gửi tới sau đó cũng bỏ, tới khi được hỏi lại. Đang ghi chép thì là xong, chữ vẫn còn. Kéo chậm, kéo lên xuống hay kéo sang bên kia vẫn chỉ là dời chỗ.
 
 `test heard` cho xem những câu cuối máy chủ nghe được, độ to, độ ồn và việc DeskBot đã làm. Chỉ nằm trong bộ nhớ.
 

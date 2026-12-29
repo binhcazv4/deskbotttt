@@ -189,6 +189,8 @@ struct Finger {
     down: (f32, f32),
     at: (f32, f32),
     t: i64,
+    /// when it went away from where it came down
+    left: i64,
     /// dp per second
     v: (f32, f32),
     what: Hold,
@@ -259,6 +261,8 @@ struct Face {
     day: i64,
     /// on its way back to sleep, until then
     bye: i64,
+    /// it was flicked away: until then, what still comes of that talk is not shown
+    told_off: i64,
     wait: Option<Wait>,
     wait_at: i64,
     /// the rest of the sentence's faces
@@ -326,6 +330,7 @@ fn run() {
         luck: Luck::new((t / 333) as u32),
         day: -1,
         bye: 0,
+        told_off: 0,
         wait: None,
         wait_at: NEVER,
         beats: VecDeque::new(),
@@ -1339,6 +1344,13 @@ impl Face {
     /// a line of DeskBot's face protocol
     fn line(&mut self, s: &str) {
         let arg = |p: &str| s.strip_prefix(p).map(str::trim);
+        // (it was told to stop, and this was on its way already)
+        if now() < self.told_off && (!s.starts_with('@') || ["@TXT", "@LVL", "@EMO", "@SAID", "@BUSY"].iter().any(|p| s.starts_with(p))) {
+            if s == "READY" {
+                self.told_off = 0;
+            }
+            return;
+        }
         if let Some(l) = arg("@LVL ") {
             self.island.voice(l.parse::<f32>().unwrap_or(0.0) / 100.0);
             self.tick();
@@ -1423,6 +1435,7 @@ impl Face {
                 self.line(&format!("@NOTE {t}"));
             }
         } else if s == "@CALL" {
+            self.told_off = 0;
             device::tell(Ev::Tap);
         } else if s == "@STOP" {
             // (a call, another app that talks)
@@ -1535,12 +1548,13 @@ impl Face {
         let s = self.island.place.px;
         let (p, t) = ((x / s, y / s), now());
         if what == 0 {
-            self.finger = Some(Finger { down: p, at: p, t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0), rubs: [(0, 0, 0.0); 2] });
+            self.finger = Some(Finger { down: p, at: p, t, left: t, v: (0.0, 0.0), what: Hold::Press, turns: (0, 0, 0.0), rubs: [(0, 0, 0.0); 2] });
             self.island.stop();
             self.soon = None;
             self.island.poke(0.5);
             self.hold_at = t + own::num("hold") as i64 * MS;
             self.fling = None;
+            self.told_off = 0;
             self.island.held = true;
             return self.awake();
         }
@@ -1553,6 +1567,10 @@ impl Face {
             let k = (dt / 0.035).min(1.0);
             let v = ((p.0 - f.at.0) / dt, (p.1 - f.at.1) / dt);
             f.v = (f.v.0 + (v.0 - f.v.0) * k, f.v.1 + (v.1 - f.v.1) * k);
+            // (until now it was still there)
+            if (f.at.0 - f.down.0).hypot(f.at.1 - f.down.1) <= FAR {
+                f.left = t;
+            }
             (f.at, f.t) = (p, t);
             match f.what {
                 Hold::Carry => self.carry(t),
@@ -1572,6 +1590,10 @@ impl Face {
         self.island.held = false;
         // (one that rested before it let go does not throw)
         let v = if t - f.t > 70 * MS || what == 3 { (0.0, 0.0) } else { f.v };
+        // (shaken, it goes to and fro; and who holds it to talk may slip)
+        if f.what != Hold::Talk && f.turns.1 < 2 && self.island.mood != Mood::Idle && self.island.place.flicked(f.down, f.at, (f.t - f.left) as f32 / 1e9) {
+            return self.away(v);
+        }
         match f.what {
             Hold::Carry => {
                 self.island.drop(v);
@@ -1591,6 +1613,29 @@ impl Face {
         }
         self.pad();
         self.tick();
+    }
+
+    /// Flicked out over its edge while it listens, thinks, talks or shows
+    /// something: enough. It is quiet at once, the microphone is closed, and it is
+    /// gone behind the edge for a moment
+    fn away(&mut self, v: (f32, f32)) {
+        if let Some((n, _)) = self.offer.take() {
+            let _ = std::thread::Builder::new().name("wits".into()).spawn(move || wits::passed(n));
+        }
+        device::tell(Ev::Cancel);
+        self.told_off = now() + 1500 * MS;
+        (self.later, self.wait, self.wait_at) = (None, None, NEVER);
+        (self.typed, self.pinned, self.calm_at, self.type_at) = (false, 0, NEVER, NEVER);
+        self.taps.clear();
+        self.beats.clear();
+        self.mood(Mood::Idle);
+        if self.calm_at != NEVER {
+            // (news that waited: not into the face of whoever wants it quiet)
+            self.calm_at = now() + 6000 * MS;
+        }
+        self.island.dive(v);
+        self.awake();
+        self.pad();
     }
 
     /// a tap: a talk begins or ends. Tap after tap: it is being poked

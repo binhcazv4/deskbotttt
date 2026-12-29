@@ -528,6 +528,9 @@ pub struct Voice<B: Body> {
     /// the user said goodbye; and wants it to be quiet for a while
     bye: bool,
     doze: bool,
+    /// told to stop: what still comes of that talk is for nobody, until the next
+    /// question
+    away: bool,
     tape: Tape,
     /// where what is written down goes to, and how long it waits for more
     pen: Option<Sender<String>>,
@@ -561,7 +564,7 @@ enum End {
 impl<B: Body> Voice<B> {
     pub fn new(body: B, rx: Receiver<Ev>, ota: &str, times: Times, seed: u32) -> Self {
         let margin = conf::get("cut_margin").and_then(|s| s.parse().ok()).unwrap_or(ears::MARGIN);
-        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, doze: false, tape: Tape::default(), pen: None, wait: Duration::ZERO, wrote: Instant::now(), hint: String::new(), later: None }
+        Voice { body, rx, react: React::new(seed), ota: ota.into(), times, n: 0, on: false, ears: Ears::new(margin), asked: String::new(), answer: String::new(), bye: false, doze: false, away: false, tape: Tape::default(), pen: None, wait: Duration::ZERO, wrote: Instant::now(), hint: String::new(), later: None }
     }
 
     pub fn run(&mut self) {
@@ -583,7 +586,7 @@ impl<B: Body> Voice<B> {
             // (a server that hangs up at the first word is asked once more)
             let mut turn = 0;
             while turn < 2 {
-                (self.bye, self.doze) = (false, false);
+                (self.bye, self.doze, self.away) = (false, false, false);
                 WISHES.lock().unwrap().clear();
                 let r = self.talk(how);
                 self.shut();
@@ -809,6 +812,9 @@ impl<B: Body> Voice<B> {
                     }
                     last = Instant::now();
                     match (m["type"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or("")) {
+                        // (a sentence that was over just before: it need not answer)
+                        ("stt", _) if self.away => send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?,
+                        ("llm" | "tts", _) if self.away => {}
                         ("stt", _) => {
                             let t = m["text"].as_str().unwrap_or("").replace(['\n', '\r'], " ");
                             note(format!("nghe: {t} (to {loud}, ồn {:.0}, tăng {:.1})", agc.floor, agc.gain));
@@ -1080,6 +1086,7 @@ impl<B: Body> Voice<B> {
                     }
                     Ev::Tap | Ev::Hold if out.is_some() || waiting.is_some() || turn => {
                         // enough of this answer
+                        self.away = false;
                         out = None;
                         (enough, turn) = (Some(Instant::now()), false);
                         waiting = None;
@@ -1100,6 +1107,7 @@ impl<B: Body> Voice<B> {
                     }
                     Ev::Tap | Ev::Hold => {
                         // another question, the connection is still there
+                        self.away = false;
                         talk = matches!(e, Ev::Tap);
                         open = true;
                         last = Instant::now();
@@ -1120,6 +1128,7 @@ impl<B: Body> Voice<B> {
                             send(&mut ws, json!({"type": "abort", "session_id": sid, "reason": "tap"}))?;
                         }
                         out = None;
+                        self.away = true;
                         (enough, turn) = (Some(Instant::now()), false);
                         waiting = None;
                         (talk, open) = (false, false);
@@ -1147,6 +1156,7 @@ impl<B: Body> Voice<B> {
                 Wish::Doze => (self.bye, self.doze) = (true, true),
                 // (it is opened again when it is needed next)
                 Wish::Mic => self.shut(),
+                Wish::Replay(_) if self.away => {}
                 Wish::Replay(n) => {
                     let Some(pcm) = self.tape.play(n, rate) else { continue };
                     if out.is_none() {
@@ -1482,6 +1492,50 @@ mod tests {
         wait("by itself: it does not answer that", &d, |l| l.last().unwrap() == "READY");
         assert_eq!((count(&d.lines.lock().unwrap(), "SPEAKING"), count(&log.lock().unwrap(), "abort")), (1, 2));
         assert!(conf::get("cut_margin").unwrap().parse::<f32>().unwrap() > ears::MARGIN);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Told to stop right after a sentence: it is understood only then, and the
+    /// answer to it is for nobody. Asked again, it is there again
+    #[test]
+    fn told_to_stop() {
+        let (d, tx, log, dir, _one) = room("stop", crate::mock::Manner { answers: 9, frames: 10, late: 350, ..Default::default() });
+        tx.send(Ev::Tap).unwrap();
+        wait("listens", &d, |l| l.last().is_some_and(|l| l == "LISTENING"));
+        std::thread::sleep(Duration::from_millis(250));
+        tx.send(Ev::Cancel).unwrap();
+        wait("quiet", &d, |l| l.last().unwrap() == "READY");
+        assert_eq!(*d.mic.lock().unwrap(), 0);
+        d.lines.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_millis(450));
+        let l = d.lines.lock().unwrap().clone();
+        assert!(l.is_empty(), "{l:?}");
+        assert_eq!((count(&log.lock().unwrap(), "abort"), *d.mic.lock().unwrap()), (1, 0));
+        tx.send(Ev::Tap).unwrap();
+        wait("it answers again", &d, |l| count(l, "SPEAKING") == 1);
+        // (in the middle of it: no more, and nothing of it comes later)
+        tx.send(Ev::Cancel).unwrap();
+        wait("quiet again", &d, |l| l.last().unwrap() == "READY");
+        assert!(!d.room.as_ref().unwrap().lock().unwrap().0);
+        assert_eq!((count(&log.lock().unwrap(), "hello"), *d.mic.lock().unwrap()), (1, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// told to stop while a tool works: what that wants to be heard is not
+    #[test]
+    fn told_to_stop_a_tool() {
+        let (d, tx, log, dir, _one) = room("stop-tool", crate::mock::Manner { answers: 1, frames: 10, call: Some(r#"{"name": "self.talk", "arguments": {"action": "replay"}}"#), ..Default::default() });
+        *d.takes.lock().unwrap() = Some((Duration::from_millis(300), tx.clone()));
+        tx.send(Ev::Tap).unwrap();
+        wait("it thinks", &d, |l| count(l, "DANG NGHI") == 1);
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(Ev::Cancel).unwrap();
+        wait("quiet", &d, |l| l.last().unwrap() == "READY");
+        std::thread::sleep(Duration::from_millis(400));
+        let l = d.lines.lock().unwrap().clone();
+        assert!(l.last().unwrap() == "READY" && count(&l, "SPEAKING") == 0, "{l:?}");
+        // (the server gets its answer all the same)
+        assert!(log.lock().unwrap().iter().any(|l| l.starts_with("used ")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

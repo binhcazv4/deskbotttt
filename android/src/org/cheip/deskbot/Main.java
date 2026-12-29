@@ -121,7 +121,7 @@ public final class Main extends Activity {
         watch.setVisibility(More.mayWatch(this) ? View.GONE : View.VISIBLE);
         debug.setVisibility(Adb.mayWrite(this) ? View.GONE : View.VISIBLE);
         text.setText(on && hears && floats
-                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nChạm hai cái: gõ thay vì nói.\nGiữ yên: nói tới khi thả.\nĐang nói mà m chen vào: nó im và nghe.\n\"Nhìn cái này đi\": nó mở camera.\n\"T đang ở đâu\": nó xem vị trí.\n\"Lướt TikTok hộ t\": nó tự lướt, chạm nó là dừng.\n\"Tắt mày đi\": nó thôi nghe và nằm im.\nChia sẻ ảnh hay chữ cho DeskBot rồi hỏi nó.\nBong bóng ghi \"chạm t\": chạm là nó làm.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
+                ? "DeskBot đang ló ra ở mép màn hình.\n\nChạm: nói chuyện.\nChạm hai cái: gõ thay vì nói.\nGiữ yên: nói tới khi thả.\nĐang nói mà m chen vào: nó im và nghe.\nVuốt nhanh nó ra cạnh: nó im và chui vào mép.\n\"Nhìn cái này đi\": nó mở camera.\n\"T đang ở đâu\": nó xem vị trí.\n\"Lướt TikTok hộ t\": nó tự lướt, chạm nó là dừng.\n\"Tắt mày đi\": nó thôi nghe và nằm im.\nChia sẻ ảnh hay chữ cho DeskBot rồi hỏi nó.\nBong bóng ghi \"chạm t\": chạm là nó làm.\nKéo: dời đi chỗ khác.\nVuốt ve: nó thích. Chọc nhiều lần: nó chửi.\n"
                 : "DeskBot còn cần:");
     }
 

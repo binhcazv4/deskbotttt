@@ -27,6 +27,8 @@ pub struct Manner {
     pub call: Option<&'static str>,
     /// after each sentence it hangs up
     pub hangs: bool,
+    /// so many milliseconds until it knows what was said
+    pub late: u64,
 }
 
 /// Its WebSocket is at `ws`. After eight frames of sound it answers with two
@@ -113,6 +115,7 @@ fn talk(s: std::net::TcpStream, log: &Log, how: Manner, left: &Mutex<usize>, eye
                 }
                 *left.lock().unwrap() -= 1;
                 answered = true;
+                std::thread::sleep(Duration::from_millis(how.late));
                 ws.send(Message::text(json!({"type": "stt", "text": if how.text.is_empty() { "mở nhạc đi" } else { how.text }}).to_string()))?;
                 if how.hangs {
                     ws.close(None)?;
