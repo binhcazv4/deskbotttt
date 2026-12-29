@@ -750,18 +750,21 @@ impl Island {
     }
     /// a finger carries it, and is here now
     pub fn carry(&mut self, x: f32, y: f32) {
-        if self.finger.is_none() {
-            self.stop();
-            self.sticks = self.mood == Mood::Idle && !self.flying;
-            self.grip = [Spring::at(self.body[0].x - x), Spring::at(self.body[1].x - y)];
-            self.flying = false;
-            if !self.open {
-                // (the layer that goes with it has no room for a bubble: only what is
-                // left of one that is nearly closed)
-                self.bubble[0] = Spring::at(self.bubble[0].x.min(0.13));
-            }
+        if self.finger.is_some() {
+            self.finger = Some((x, y));
+            return;
         }
+        self.stop();
+        self.sticks = self.mood == Mood::Idle && !self.flying;
+        self.grip = [Spring::at(self.body[0].x - x), Spring::at(self.body[1].x - y)];
+        self.flying = false;
         self.finger = Some((x, y));
+        if !self.open {
+            // (the layer that goes with it, and is drawn at once, has no room for a
+            // bubble: only what is left of one that is nearly closed)
+            self.bubble[0] = Spring::at(self.bubble[0].x.min(0.13));
+            self.pour(0.0);
+        }
     }
     /// let go while carried, with this speed (dp/s): to the nearer edge
     pub fn drop(&mut self, v: (f32, f32)) {
@@ -1042,15 +1045,15 @@ impl Island {
         };
         let sticks = std::mem::take(&mut self.sticks);
         let mut on = self.wet.step(dt, &Now { eyes, sticks, flies: self.flying, form, held: self.carried(), edge: (self.place.edge() + deep * out, out), room, nature: n });
-        match self.bubble() {
-            Some((q, o)) => {
-                let from = (self.body[1].x - q.c.1) / q.b.1.max(1.0);
-                let opens = self.words.is_some() && mood != Mood::Idle;
-                on |= self.wet.pours(dt, o, opens, from, wet::form(&q), !self.place.right);
-            }
-            None => _ = self.wet.pours(0.0, 0.0, false, 0.0, Default::default(), false),
-        }
+        on |= self.pour(dt);
         on
+    }
+    /// the bubble, as far as it is open now
+    fn pour(&mut self, dt: f32) -> bool {
+        let Some((q, o)) = self.bubble() else { return self.wet.pours(0.0, 0.0, false, 0.0, Default::default(), false) };
+        let from = (self.body[1].x - q.c.1) / q.b.1.max(1.0);
+        let opens = self.words.is_some() && self.acting() != Mood::Idle;
+        self.wet.pours(dt, o, opens, from, wet::form(&q), !self.place.right)
     }
 
     /// what the head has to offer for ears, tails and hats
@@ -2823,15 +2826,18 @@ mod tests {
             }
             // (what is left of the bubble is on the small layer that goes with it)
             let whole = |i: &Island| {
-                let (Some((q, o)), Some(f)) = (i.bubble(), &i.wet.bubble) else { return };
+                let Some((q, o)) = i.bubble() else { return };
                 let (q, x) = (wet::form(&q), i.middle().0 - i.place.out() * Island::HEAD.0 / 2.0);
-                let cut = (-6..=6).map(|n| (x, q.c.1 + q.b.1 * n as f32 / 7.0)).any(|p| q.far(p).0.clamp(-f.most, f.most) + f.more(p) < 0.0);
+                let far = |p| i.wet.bubble.as_ref().map_or(q.far(p).0, |f| q.far(p).0.clamp(-f.most, f.most) + f.more(p));
+                let cut = (-6..=6).map(|n| (x, q.c.1 + q.b.1 * n as f32 / 7.0)).any(|p| far(p) < 0.0);
                 assert!(!cut, "a bubble that is cut, {o:.2} of it is there ({right}, {size})");
             };
             let (x, out) = (i.middle().0, i.place.out());
             for k in 0..8 {
                 if carried {
+                    // (it is drawn at once, before the first step)
                     i.carry(x + out * 8.0 * k as f32, y + k as f32);
+                    whole(&i);
                     i.step(1.0 / 120.0);
                     whole(&i);
                 }
