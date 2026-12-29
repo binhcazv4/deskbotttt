@@ -10,7 +10,7 @@ fn main() {
     let host = a.get(1).map_or("127.0.0.1", |s| s);
     let word = |n: usize| a.get(n).map(|s| &*s.clone().leak());
     let port = |p| TcpListener::bind(("0.0.0.0", p)).expect("the port is taken");
-    let log = serve(port(8000), port(8001), format!("ws://{host}:8001/"), Manner { codes: num(2, 0), answers: num(3, 9), frames: num(4, 40), slow: true, text: word(5).unwrap_or(""), call: word(6), hangs: false });
+    let log = serve(port(8000), port(8001), format!("ws://{host}:8001/"), Manner { codes: num(2, 0), answers: num(3, 9), frames: num(4, 40), slow: true, text: word(5).unwrap_or(""), call: word(6), ..Default::default() });
     let mut n = 0;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(300));
