@@ -761,8 +761,8 @@ impl Island {
         self.finger = Some((x, y));
         if !self.open {
             // (the layer that goes with it, and is drawn at once, has no room for a
-            // bubble: only what is left of one that is nearly closed)
-            self.bubble[0] = Spring::at(self.bubble[0].x.min(0.13));
+            // bubble)
+            self.bubble[0] = Spring::at(0.0);
             self.pour(0.0);
         }
     }
@@ -2824,22 +2824,14 @@ mod tests {
             for _ in 0..90 {
                 i.step(1.0 / 120.0);
             }
-            // (what is left of the bubble is on the small layer that goes with it)
-            let whole = |i: &Island| {
-                let Some((q, o)) = i.bubble() else { return };
-                let (q, x) = (wet::form(&q), i.middle().0 - i.place.out() * Island::HEAD.0 / 2.0);
-                let far = |p| i.wet.bubble.as_ref().map_or(q.far(p).0, |f| q.far(p).0.clamp(-f.most, f.most) + f.more(p));
-                let cut = (-6..=6).map(|n| (x, q.c.1 + q.b.1 * n as f32 / 7.0)).any(|p| far(p) < 0.0);
-                assert!(!cut, "a bubble that is cut, {o:.2} of it is there ({right}, {size})");
-            };
             let (x, out) = (i.middle().0, i.place.out());
             for k in 0..8 {
                 if carried {
-                    // (it is drawn at once, before the first step)
+                    // (it is drawn at once, before the first step, on a layer without
+                    // room for a bubble)
                     i.carry(x + out * 8.0 * k as f32, y + k as f32);
-                    whole(&i);
+                    assert!(i.bubble().is_none() && i.wet.bubble.is_none(), "a bubble that is cut");
                     i.step(1.0 / 120.0);
-                    whole(&i);
                 }
             }
             i.set(Mood::Idle);
@@ -2860,9 +2852,7 @@ mod tests {
                 let at = AWAY + n as f32 / 120.0;
                 assert!(!(AWAY + 0.25..2.1).contains(&at) || seen(&i) < 2.0, "{:.1} dp are seen {n} frames later ({right}, {size}, {skin:?})", seen(&i));
                 on_stage(&i, "away");
-                if carried {
-                    whole(&i);
-                }
+                assert!(!carried || i.bubble().is_none(), "a bubble while it leaves");
             }
             let b = i.body();
             assert!(!i.busy() && i.place.y == y && (b.c.0 - home.c.0).abs() < 0.1 && (b.c.1 - home.c.1).abs() < 0.1, "not at home: {b:?}, {home:?}");
